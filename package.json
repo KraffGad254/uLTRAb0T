@@ -1,0 +1,25 @@
+{
+  "name": "workspace",
+  "version": "0.0.0",
+  "license": "MIT",
+  "private": true,
+  "workspaces": [
+    "artifacts/*",
+    "lib/*",
+    "scripts"
+  ],
+  "scripts": {
+    "dev": "node ./artifacts/api-server/build.mjs && node --enable-source-maps ./artifacts/api-server/dist/index.mjs",
+    "start": "node --enable-source-maps ./artifacts/api-server/dist/index.mjs",
+    "build": "npm run typecheck && npm run --workspaces --if-present build",
+    "typecheck:libs": "tsc --build",
+    "typecheck": "npm run typecheck:libs && npm run --workspace=@workspace/api-server --if-present typecheck && npm run --workspace=@workspace/mockup-sandbox --if-present typecheck && npm run --workspace=@workspace/scripts --if-present typecheck"
+  },
+  "dependencies": {
+    "@replit/connectors-sdk": "^0.7.0"
+  },
+  "devDependencies": {
+    "prettier": "^3.9.10",
+    "typescript": "~5.9.3"
+  }
+}
