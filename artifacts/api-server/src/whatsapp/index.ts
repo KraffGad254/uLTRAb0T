@@ -3,9 +3,10 @@ import http from 'node:http';
 import pg from 'pg';
 import { logger } from '../lib/logger.js';
 import { getWorkerDatabaseUrl, getWorkerSigningSecret } from './neon-auth-state.js';
-import { WhatsAppSessionManager } from './session-manager.js';
+import { normalizeWhatsAppPhone, WhatsAppSessionManager } from './session-manager.js';
+import { hasAdminSession } from './admin-auth.js';
 import { handleAdminApiRequest } from './admin-api.js';
-import { adminPage, appIconSvg, pwaManifest, securityHeaders, serviceWorkerScript } from './admin-page.js';
+import { adminPage, appIconSvg, loginPage, pwaManifest, securityHeaders, serviceWorkerScript } from './admin-page.js';
 import { getPwaIcons } from './pwa-icons.js';
 
 const { Pool } = pg;
@@ -170,7 +171,32 @@ const server = http.createServer(async (req, res) => {
     return;
   }
 
+  if ((req.method === 'GET' || req.method === 'HEAD') && pathname === '/login') {
+    if (req.method === 'GET' && hasAdminSession(req)) {
+      res.writeHead(302, {
+        ...securityHeaders,
+        Location: '/',
+      });
+      res.end();
+      return;
+    }
+    res.writeHead(200, {
+      ...securityHeaders,
+      'Content-Type': 'text/html; charset=utf-8',
+    });
+    res.end(req.method === 'HEAD' ? undefined : loginPage);
+    return;
+  }
+
   if ((req.method === 'GET' || req.method === 'HEAD') && pathname === '/') {
+    if (req.method === 'GET' && !hasAdminSession(req)) {
+      res.writeHead(302, {
+        ...securityHeaders,
+        Location: '/login',
+      });
+      res.end();
+      return;
+    }
     res.writeHead(200, {
       ...securityHeaders,
       'Content-Type': 'text/html; charset=utf-8',
@@ -276,25 +302,40 @@ const server = http.createServer(async (req, res) => {
       return;
     }
 
-    const method = body.method ?? 'qr';
+    let method = body.method;
+    let resolvedPhone = normalizeWhatsAppPhone(typeof body.phoneNumber === 'string' ? body.phoneNumber : null);
+
+    if (isReconnect && (!method || !resolvedPhone)) {
+      const savedRes = await pool.query<{ connection_method: string | null; phone_number: string | null }>(
+        `SELECT connection_method, phone_number FROM bot_connections WHERE session_id = $1 LIMIT 1`,
+        [sessionId]
+      );
+      const saved = savedRes.rows[0];
+      if (!method) {
+        method = saved?.connection_method === 'pairing_code' ? 'pairing_code' : 'qr';
+      }
+      if (!resolvedPhone) {
+        resolvedPhone = normalizeWhatsAppPhone(saved?.phone_number);
+      }
+    }
+
+    if (!method) method = 'qr';
     if (method !== 'qr' && method !== 'pairing_code') {
       sendJson(res, 400, { error: 'Invalid WhatsApp connection method' });
       return;
     }
-    if (
-      method === 'pairing_code' &&
-      (typeof body.phoneNumber !== 'string' || !/^\d{6,15}$/.test(body.phoneNumber.replace(/\D/g, '')))
-    ) {
+
+    const isInitialConnect = isConnect;
+    if (isInitialConnect && method === 'pairing_code' && (!resolvedPhone || !/^\d{6,15}$/.test(resolvedPhone))) {
       sendJson(res, 400, { error: 'A valid phone number is required for pairing code setup' });
       return;
     }
 
-    const isInitialConnect = isConnect;
     const result = await manager.startSession({
       userId,
       sessionId,
       method,
-      phoneNumber: body.phoneNumber,
+      phoneNumber: resolvedPhone ?? undefined,
       freshAuth: isInitialConnect ? Boolean(body.freshAuth ?? true) : false,
       waitForCodeMs: isInitialConnect ? 8_000 : 0,
     });

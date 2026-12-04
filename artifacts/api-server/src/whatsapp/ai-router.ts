@@ -227,8 +227,9 @@ export async function generateClientAiReply(
     return `*${cfg.bot_name}*\nPreset: ${cfg.persona_preset || 'smart_assistant'}\nTone: ${cfg.tone}\nLanguage: ${cfg.language || 'Auto-detect'}`;
   }
 
+  const escapedPrefix = prefix.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
   let extraContext = '';
-  const dlMatch = raw.match(new RegExp(`^(?:\\${prefix}(?:dl|download|fetch|link)|\\/dl)\\s+(https?:\\/\\/\\S+)`, 'i'));
+  const dlMatch = raw.match(new RegExp(`^(?:${escapedPrefix}(?:dl|download|fetch|link)|\\/dl)\\s+(https?:\\/\\/\\S+)`, 'i'));
   const inlineUrlMatch = !dlMatch ? raw.match(/(https?:\/\/[^\s]+)/i) : null;
   const targetUrl = dlMatch?.[1] || (cfg.enable_url_download !== false && inlineUrlMatch ? inlineUrlMatch[1] : null);
 
@@ -251,7 +252,7 @@ export async function generateClientAiReply(
     }
   }
 
-  const searchMatch = raw.match(new RegExp(`^(?:\\${prefix}search|\\${prefix}find|\\/search)\\s+(.+)`, 'i'));
+  const searchMatch = raw.match(new RegExp(`^(?:${escapedPrefix}search|${escapedPrefix}find|\\/search)\\s+(.+)`, 'i'));
   if (
     cfg.enable_web_search !== false &&
     (searchMatch || /\b(latest|today|current|news|weather|price of|exchange rate|202[5-9])\b/i.test(raw))
@@ -360,7 +361,12 @@ export async function generateClientAiReply(
             ? cfg.model_id
             : p.default_model;
 
-        const res = await fetch(`${p.base_url.replace(/\/$/, '')}/chat/completions`, {
+        const normalizedBase = p.base_url.replace(/\/+$/, '');
+        const chatCompletionsUrl = normalizedBase.endsWith('/chat/completions')
+          ? normalizedBase
+          : `${normalizedBase}/chat/completions`;
+
+        const res = await fetch(chatCompletionsUrl, {
           method: 'POST',
           headers: {
             'Content-Type': 'application/json',

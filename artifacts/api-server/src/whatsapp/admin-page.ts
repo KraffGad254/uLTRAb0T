@@ -54,7 +54,7 @@ export const appIconSvg = `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 
   <circle cx="317" cy="242" r="16" fill="#080d0a"/>
 </svg>`;
 
-export const serviceWorkerScript = `const CACHE_NAME = "ultimate-bot-shell-v1";
+export const serviceWorkerScript = `const CACHE_NAME = "ultimate-bot-shell-v2";
 const STATIC_ASSETS = [
   "/manifest.webmanifest",
   "/pwa-192x192.png",
@@ -117,29 +117,16 @@ self.addEventListener("fetch", (event) => {
   }
 
   event.respondWith(
-    fetch(event.request, { cache: "no-store" })
-      .then((response) => {
-        if (response && response.ok && url.pathname === "/") {
-          const copy = response.clone();
-          caches.open(CACHE_NAME).then((cache) => cache.put(event.request, copy)).catch(() => {});
-        }
-        return response;
-      })
-      .catch(async () => {
-        const cached = await caches.match(event.request);
-        if (cached) return cached;
-        return new Response(
-          "<!doctype html><html><head><meta charset=utf-8><meta name=viewport content='width=device-width,initial-scale=1'><title>UltimateBot Offline</title><style>body{margin:0;min-height:100vh;display:grid;place-items:center;background:#080d0a;color:#e9f4ec;font-family:system-ui,sans-serif;padding:20px;text-align:center}main{max-width:420px;padding:24px;border:1px solid #1e3828;border-radius:18px;background:#0e1b13}h1{margin:0 0 8px;font-size:20px;color:#00e676}p{margin:0;color:#9eafa2;font-size:14px;line-height:1.5}</style></head><body><main><h1>Worker Offline</h1><p>No internet connection is available. Reconnect to manage WhatsApp pairing and AI provider settings.</p></main></body></html>",
-          { status: 503, headers: { "Content-Type": "text/html; charset=utf-8" } }
-        );
-      })
+    fetch(event.request, { cache: "no-store" }).catch(() =>
+      new Response(
+        "<!doctype html><html><head><meta charset=utf-8><meta name=viewport content='width=device-width,initial-scale=1'><title>UltimateBot Offline</title><style>body{margin:0;min-height:100vh;display:grid;place-items:center;background:#080d0a;color:#e9f4ec;font-family:system-ui,sans-serif;padding:20px;text-align:center}main{max-width:420px;padding:24px;border:1px solid #1e3828;border-radius:18px;background:#0e1b13}h1{margin:0 0 8px;font-size:20px;color:#00e676}p{margin:0;color:#9eafa2;font-size:14px;line-height:1.5}</style></head><body><main><h1>Worker Offline</h1><p>No internet connection is available. Reconnect to access the Ultimate Bot console.</p></main></body></html>",
+        { status: 503, headers: { "Content-Type": "text/html; charset=utf-8" } }
+      )
+    )
   );
 });`;
 
-export const adminPage = `<!doctype html>
-<html lang="en">
-<head>
-  <meta charset="utf-8">
+const sharedHeadMeta = `  <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
   <meta name="theme-color" content="#080d0a">
   <meta name="mobile-web-app-capable" content="yes">
@@ -150,13 +137,14 @@ export const adminPage = `<!doctype html>
   <link rel="manifest" href="/manifest.webmanifest">
   <link rel="apple-touch-icon" href="/apple-touch-icon.png">
   <link rel="icon" href="/icon.svg" type="image/svg+xml">
-  <link rel="icon" href="/pwa-192x192.png" sizes="192x192" type="image/png">
-  <title>Ultimate Bot WhatsApp Admin</title>
-  <style>
+  <link rel="icon" href="/pwa-192x192.png" sizes="192x192" type="image/png">`;
+
+const sharedStyles = `  <style>
     :root { color-scheme: dark; font-family: Inter, ui-sans-serif, system-ui, -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif; background: #080d0a; color: #e9f4ec; }
     * { box-sizing: border-box; }
     body { margin: 0; min-height: 100vh; padding: max(20px, env(safe-area-inset-top)) 15px max(44px, env(safe-area-inset-bottom)); background: radial-gradient(ellipse at 50% -28%, rgba(0, 255, 136, .15), transparent 54%), #080d0a; }
     main { width: min(100%, 780px); margin: 0 auto; }
+    main.narrow { width: min(100%, 500px); }
     .topbar { display: flex; align-items: center; justify-content: space-between; gap: 12px; flex-wrap: wrap; }
     .topbar-tools { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
     .brand { display: flex; align-items: center; gap: 10px; color: #a8b9ac; font-size: 12px; letter-spacing: .12em; text-transform: uppercase; font-weight: 700; }
@@ -170,10 +158,11 @@ export const adminPage = `<!doctype html>
     .panel-head { display: flex; align-items: flex-start; justify-content: space-between; gap: 14px; }
     .panel-copy { margin: 6px 0 0; color: #8fa092; font-size: 12px; line-height: 1.55; }
     .status-row { display: flex; align-items: center; gap: 12px; }
+    .status-strip { display: flex; align-items: center; justify-content: space-between; gap: 12px; margin-top: 16px; padding: 12px 14px; border: 1px solid #1c3324; border-radius: 13px; background: rgba(5, 12, 7, .55); }
     .light { width: 11px; height: 11px; flex: none; border-radius: 50%; background: #839087; box-shadow: 0 0 0 5px rgba(131, 144, 135, .1); }
     .light.online { background: #00e676; box-shadow: 0 0 0 5px rgba(0, 230, 118, .12), 0 0 18px rgba(0, 230, 118, .42); }
     .light.offline { background: #ff5f56; box-shadow: 0 0 0 5px rgba(255, 95, 86, .12); }
-    .status-title { font-size: 15px; font-weight: 750; letter-spacing: .04em; }
+    .status-title { font-size: 14px; font-weight: 750; letter-spacing: .04em; }
     .status-detail { margin-top: 3px; color: #97a79a; font-size: 12px; }
     .metrics { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 10px; margin-top: 17px; }
     .metric { min-width: 0; padding: 13px; border: 1px solid #1c3324; border-radius: 13px; background: rgba(5, 12, 7, .55); }
@@ -267,247 +256,15 @@ export const adminPage = `<!doctype html>
       .copy-row { flex-direction: column; }
       .copy-row button { width: 100%; }
     }
-  </style>
-</head>
-<body>
-  <main>
-    <div class="topbar">
-      <div class="brand"><span class="brand-mark" aria-hidden="true"></span> Ultimate Bot</div>
-      <div class="topbar-tools">
-        <button id="install-app" class="small hidden" type="button">Install App</button>
-        <button id="open-guide" class="small" type="button">Install &amp; WebView Guide</button>
-        <button id="logout" class="small hidden" type="button">Lock Console</button>
-      </div>
-    </div>
-    <div id="offline-banner" class="offline-banner hidden" role="status" aria-live="polite">
-      You are currently offline. Live WhatsApp pairing and provider updates require an active connection to the worker.
-    </div>
-    <p id="install-hint" class="hint hidden" role="status" aria-live="polite"></p>
-    <h1>WhatsApp Worker</h1>
-    <p class="intro">Admin console, installation center, and step-by-step configuration guide for your WhatsApp worker powered by one shared Neon PostgreSQL database.</p>
+  </style>`;
 
-    <section class="panel" aria-label="Worker status">
-      <div class="panel-head">
-        <div class="status-row">
-          <span id="light" class="light" aria-hidden="true"></span>
-          <div>
-            <div id="status" class="status-title" role="status" aria-live="polite">CHECKING</div>
-            <div id="detail" class="status-detail">Checking worker process and shared Neon database</div>
-          </div>
-        </div>
-        <button id="refresh" class="small" type="button">Refresh</button>
-      </div>
-      <div class="metrics">
-        <div class="metric">
-          <span class="metric-label">Worker &amp; Neon DB</span>
-          <strong id="health" class="metric-value">Checking</strong>
-          <span class="metric-sub">Runs live PostgreSQL SELECT 1 against NEON_DATABASE_URL.</span>
-        </div>
-        <div class="metric">
-          <span class="metric-label">Active WhatsApp sockets</span>
-          <strong id="sessions" class="metric-value">—</strong>
-          <span class="metric-sub">Number of Baileys WhatsApp sessions currently connected in memory.</span>
-        </div>
-      </div>
-      <div class="url-block">
-        <div id="url-label" class="eyebrow">Worker URL</div>
-        <div id="url" class="url-box">Loading address…</div>
-        <div class="copy-row"><button id="copy" class="primary" type="button">Copy worker URL</button></div>
-        <p id="url-hint" class="hint">Set this published HTTPS URL as WHATSAPP_WORKER_URL in your main app so Vercel and the worker stay synchronized on the same Neon database.</p>
-      </div>
-    </section>
-
-    <section id="admin-gate" class="panel" aria-label="Admin access">
-      <h2>Admin Access</h2>
-      <p class="panel-copy">By default, whoever has access to this admin console and unlocks it with the Worker Admin PIN operates as the system administrator for WhatsApp device linking and AI providers.</p>
-      <div class="callout">
-        <strong>Security &amp; WebView Sessions:</strong> Your PIN is verified strictly on the server (with brute-force rate limiting) and never stored in browser storage or returned in responses. Once unlocked, a secure <code>HttpOnly; SameSite=None; Partitioned</code> session cookie keeps you signed in inside standard browsers, installed PWAs, and Android/iOS WebViews.
-      </div>
-      <form id="login-form">
-        <div class="form-grid">
-          <div class="field full">
-            <label for="admin-pin">Worker Admin PIN</label>
-            <input name="username" type="text" value="worker-admin" autocomplete="username" hidden aria-hidden="true" tabindex="-1">
-            <div class="input-row">
-              <input id="admin-pin" name="pin" type="password" minlength="8" maxlength="256" autocomplete="current-password" placeholder="Enter your admin PIN (8+ characters)" required>
-              <button id="toggle-pin" type="button" class="small" aria-pressed="false">Show</button>
-            </div>
-            <p class="field-doc">Matches <code>WORKER_ADMIN_PIN</code> from your server environment secrets (8+ characters).</p>
-          </div>
-        </div>
-        <div class="actions"><button id="login-button" class="primary" type="submit">Unlock Admin Controls</button></div>
-      </form>
-      <form id="setup-form" class="hidden">
-        <div class="form-grid">
-          <div class="field full">
-            <label for="setup-pin">Create First-Run Admin PIN</label>
-            <div class="input-row">
-              <input id="setup-pin" name="setupPin" type="password" minlength="8" maxlength="256" autocomplete="new-password" placeholder="Choose an admin PIN (8+ characters)" required>
-              <button id="toggle-setup-pin" type="button" class="small" aria-pressed="false">Show</button>
-            </div>
-            <p class="field-doc">No <code>WORKER_ADMIN_PIN</code> env secret is set yet. Create a temporary PIN for this session, or set <code>WORKER_ADMIN_PIN</code> in your environment secrets for permanent restarts.</p>
-          </div>
-        </div>
-        <div class="actions"><button id="setup-button" class="primary" type="submit">Set PIN &amp; Unlock Console</button></div>
-      </form>
-      <div id="login-notice" class="notice" role="status" aria-live="polite"></div>
-    </section>
-
-    <div id="admin-workspace" class="hidden">
-      <section class="panel" aria-label="How the dashboard works">
-        <div class="panel-head">
-          <div>
-            <h2>Dashboard Instructions &amp; Architecture</h2>
-            <p class="panel-copy">Everything on this page writes directly to your single shared Neon PostgreSQL database used by the main app.</p>
-          </div>
-        </div>
-        <div class="guide-grid">
-          <div class="guide-card">
-            <div class="guide-step">Step 1 · Database</div>
-            <h3>Single Shared Neon DB</h3>
-            <p>All admin accounts (<code>users</code>), WhatsApp sessions (<code>bot_connections</code> &amp; <code>whatsapp_auth_keys</code>), and encrypted AI keys (<code>ai_providers</code>) live in one Neon database.</p>
-          </div>
-          <div class="guide-card">
-            <div class="guide-step">Step 2 · Link WhatsApp</div>
-            <h3>Pair Admin Number</h3>
-            <p>Enter your registered admin phone number below, choose Pairing Code or QR Code, and confirm in WhatsApp → Linked Devices. Saved credentials auto-restore on server restarts.</p>
-          </div>
-          <div class="guide-card">
-            <div class="guide-step">Step 3 · AI &amp; Commands</div>
-            <h3>Configure Providers</h3>
-            <p>Add one or more AI providers sorted by Priority. Incoming WhatsApp messages automatically route to your enabled top-priority provider with failover.</p>
-          </div>
-        </div>
-        <details class="doc-details">
-          <summary><span>WhatsApp Bot Commands &amp; Behavior Reference</span><span>Tap to expand ▾</span></summary>
-          <div class="cmd-list">
-            <div class="cmd-item"><code>!help</code><br>Displays available bot commands and active worker instructions in WhatsApp chat.</div>
-            <div class="cmd-item"><code>!search &lt;query&gt;</code><br>Performs a live web search and summarizes findings directly into the WhatsApp thread.</div>
-            <div class="cmd-item"><code>!dl &lt;url&gt;</code><br>Downloads supported media/videos from a link and sends them back in WhatsApp.</div>
-            <div class="cmd-item"><code>!persona &lt;style&gt;</code><br>Updates the AI assistant reply style/system persona for the active chat session.</div>
-          </div>
-          <p class="field-doc">Regular messages (without a <code>!</code> command) are answered by the highest-priority enabled AI provider below.</p>
-        </details>
-      </section>
-
-      <section class="panel" aria-label="WhatsApp device">
-        <div class="panel-head">
-          <div>
-            <h2>WhatsApp Device</h2>
-            <p class="panel-copy">Link, reconnect, or wipe the WhatsApp session bound to an active admin user in Neon.</p>
-          </div>
-          <span id="wa-state" class="eyebrow">Not checked</span>
-        </div>
-        <form id="connect-form">
-          <div class="form-grid">
-            <div class="field">
-              <label for="wa-phone">Admin WhatsApp Number</label>
-              <input id="wa-phone" name="phoneNumber" type="tel" inputmode="tel" autocomplete="tel" value="0746100508" required>
-              <p class="field-doc">Must match an active admin user (<code>role='admin'</code>) in the Neon <code>users</code> table. Local Kenyan numbers starting with <code>0</code> (e.g. <code>0746100508</code>) are automatically normalized to <code>254...</code>; for other countries enter full digits with country code.</p>
-            </div>
-            <div class="field">
-              <label for="wa-method">Link Method</label>
-              <select id="wa-method" name="method">
-                <option value="pairing_code">Pairing code (recommended for mobile / WebView)</option>
-                <option value="qr">QR code (scan from another screen)</option>
-              </select>
-              <p class="field-doc"><strong>Pairing code:</strong> generates an 8-character code you type into WhatsApp on the same phone. <strong>QR code:</strong> renders a scannable image when linking from a laptop or second device.</p>
-            </div>
-          </div>
-          <div class="actions">
-            <button id="connect-button" class="primary" type="submit">Start new pairing</button>
-            <button id="reconnect-button" type="button" class="hidden">Reconnect saved session</button>
-            <button id="disconnect-button" type="button" class="danger hidden">Disconnect and clear session</button>
-          </div>
-        </form>
-        <div id="pairing-code" class="code-box" aria-live="polite"></div>
-        <div id="qr-box" class="qr-box"><img id="qr-image" alt="WhatsApp device linking QR code"></div>
-        <p id="pairing-hint" class="hint">Open WhatsApp on your phone, choose Linked devices, then enter the code or scan the QR.</p>
-        <details class="doc-details">
-          <summary><span>Button &amp; Session Lifecycle Guide</span><span>Tap to expand ▾</span></summary>
-          <ul class="doc-list">
-            <li><strong>Start new pairing:</strong> Creates fresh Baileys encryption keys and requests a pairing code or QR code. Disabled when a saved session already exists to prevent accidental overwrite.</li>
-            <li><strong>Reconnect saved session:</strong> Resumes the existing encrypted credentials stored in Neon <code>bot_connections</code> &amp; <code>whatsapp_auth_keys</code> without requiring a new QR/code scan.</li>
-            <li><strong>Disconnect and clear session:</strong> Logs out the device from WhatsApp Linked Devices and wipes all saved session keys from Neon so you can link a different phone or start fresh.</li>
-          </ul>
-        </details>
-        <div id="wa-notice" class="notice" role="status" aria-live="polite"></div>
-      </section>
-
-      <section class="panel" aria-label="AI provider settings">
-        <div class="panel-head">
-          <div>
-            <h2>AI Provider Settings</h2>
-            <p class="panel-copy">Manage LLM endpoints and failover priority. API keys are encrypted with AES-256-GCM using <code>APP_SECRET</code> before saving to Neon <code>ai_providers</code>.</p>
-          </div>
-        </div>
-        <div class="provider-list">
-          <select id="provider-select" aria-label="Saved AI providers"></select>
-          <button id="new-provider" class="small" type="button">Add New Provider</button>
-        </div>
-        <p id="provider-key-note" class="provider-key-note"></p>
-        <form id="provider-form">
-          <div class="form-grid">
-            <div class="field">
-              <label for="provider-name">Provider Name</label>
-              <input id="provider-name" name="name" maxlength="60" placeholder="e.g. OpenRouter Primary" required>
-              <p class="field-doc">Unique friendly label (2–60 chars) to identify this route.</p>
-            </div>
-            <div class="field">
-              <label for="provider-type">Provider Type</label>
-              <select id="provider-type" name="providerType">
-                <option value="openrouter">OpenRouter</option>
-                <option value="openai">OpenAI</option>
-                <option value="groq">Groq</option>
-                <option value="deepseek">DeepSeek</option>
-                <option value="gemini">Gemini</option>
-                <option value="together">Together</option>
-                <option value="custom">Custom OpenAI-compatible</option>
-              </select>
-              <p class="field-doc">Selects request/header formatting. Choosing a preset on a new entry fills its standard Base URL and model.</p>
-            </div>
-            <div class="field full">
-              <label for="provider-url">API Base URL</label>
-              <input id="provider-url" name="baseUrl" type="url" inputmode="url" maxlength="300" placeholder="https://openrouter.ai/api/v1" required>
-              <p class="field-doc">Must use <code>https://</code> with no query string or embedded username/password (e.g. <code>https://api.openai.com/v1</code>, <code>https://api.groq.com/openai/v1</code>, <code>https://generativelanguage.googleapis.com/v1beta/openai</code>).</p>
-            </div>
-            <div class="field">
-              <label for="provider-model">Default Model ID</label>
-              <input id="provider-model" name="defaultModel" maxlength="120" placeholder="openai/gpt-4o-mini" required>
-              <p class="field-doc">Exact model identifier with no spaces (e.g. <code>openai/gpt-4o-mini</code>, <code>gemini-2.5-flash</code>, <code>llama-3.3-70b-versatile</code>, <code>deepseek-chat</code>).</p>
-            </div>
-            <div class="field">
-              <label for="provider-key">API Key</label>
-              <input id="provider-key" name="apiKey" type="password" maxlength="400" autocomplete="new-password">
-              <p id="provider-key-help" class="provider-key-note">The key is encrypted server-side and never shown after saving.</p>
-            </div>
-            <div class="field">
-              <label for="provider-priority">Failover Priority (1 = highest)</label>
-              <input id="provider-priority" name="priority" type="number" min="1" max="100" step="1" value="1" required>
-              <p class="field-doc">Whole number from 1 to 100. Enabled providers run in ascending order (1 first, 2 fallback, etc.).</p>
-            </div>
-            <div class="field">
-              <span class="eyebrow">Availability</span>
-              <label class="checkline"><input id="provider-enabled" type="checkbox" checked> Enable this provider for bot replies</label>
-              <p class="field-doc">Uncheck to temporarily pause a provider without deleting its saved credentials.</p>
-            </div>
-          </div>
-          <div class="actions"><button id="save-provider" class="primary" type="submit">Save Provider Settings</button></div>
-        </form>
-        <div id="provider-notice" class="notice" role="status" aria-live="polite"></div>
-      </section>
-    </div>
-
-    <p class="footer">Public visitors can see only worker health and the public URL. Admin actions, WhatsApp device controls, and encrypted AI provider settings require unlocking with the Worker Admin PIN; secrets are never returned to the browser.</p>
-  </main>
-
-  <div id="install-modal" class="modal-backdrop hidden" role="dialog" aria-modal="true" aria-labelledby="install-modal-title">
+const installModalMarkup = `  <div id="install-modal" class="modal-backdrop hidden" role="dialog" aria-modal="true" aria-labelledby="install-modal-title">
     <div class="modal-card">
       <div class="modal-head">
         <h2 id="install-modal-title">Install App &amp; WebView Guide</h2>
         <button id="close-install-modal" class="small" type="button">Close</button>
       </div>
-      <p class="panel-copy">This console is a full Progressive Web App (PWA) and WebView-ready dashboard. Install it to your home screen or wrap this URL inside a mobile WebView container.</p>
+      <p class="panel-copy">This console is a full Progressive Web App (PWA) and WebView-ready app. Install it to your home screen or wrap this URL inside a mobile WebView container.</p>
       <div class="install-steps">
         <div class="install-step">
           <h3>Android (Chrome / Edge / Samsung Internet)</h3>
@@ -523,15 +280,13 @@ export const adminPage = `<!doctype html>
         </div>
         <div class="install-step">
           <h3>Android / iOS WebView App Integration</h3>
-          <p>Point your native WebView (Android <code>WebView</code> / Capacitor / TWA or iOS <code>WKWebView</code>) to the published HTTPS origin with JavaScript, DOM Storage, and cookies enabled. Session cookies automatically use <code>SameSite=None; Secure; Partitioned</code> over HTTPS so admin authentication works cleanly inside WebViews and iframes.</p>
+          <p>Point your native WebView (Android <code>WebView</code> / Capacitor / TWA or iOS <code>WKWebView</code>) to the published HTTPS origin with JavaScript, DOM Storage, and cookies enabled. Session cookies automatically use <code>SameSite=None; Secure; Partitioned</code> over HTTPS so sign-in persists cleanly across WebViews and iframes.</p>
         </div>
       </div>
     </div>
-  </div>
+  </div>`;
 
-  <script>
-    const $ = (id) => document.getElementById(id);
-    const workerUrl = window.location.origin;
+const sharedPwaScript = `    const $ = (id) => document.getElementById(id);
     const installButton = $("install-app");
     const openGuideButton = $("open-guide");
     const installModal = $("install-modal");
@@ -540,30 +295,6 @@ export const adminPage = `<!doctype html>
     const offlineBanner = $("offline-banner");
     const isStandalone = window.matchMedia("(display-mode: standalone)").matches || navigator.standalone === true;
     let installPrompt = null;
-    const isPreview = window.location.protocol !== "https:" ||
-      window.location.hostname.endsWith(".replit.dev") ||
-      window.location.hostname === "localhost" ||
-      window.location.hostname === "127.0.0.1";
-    let authenticated = false;
-    let providers = [];
-    let editingProviderId = null;
-    let currentConnection = null;
-
-    const PROVIDER_PRESETS = {
-      openrouter: { name: "OpenRouter", baseUrl: "https://openrouter.ai/api/v1", model: "openai/gpt-4o-mini" },
-      openai: { name: "OpenAI", baseUrl: "https://api.openai.com/v1", model: "gpt-4o-mini" },
-      groq: { name: "Groq", baseUrl: "https://api.groq.com/openai/v1", model: "llama-3.3-70b-versatile" },
-      deepseek: { name: "DeepSeek", baseUrl: "https://api.deepseek.com/v1", model: "deepseek-chat" },
-      gemini: { name: "Gemini", baseUrl: "https://generativelanguage.googleapis.com/v1beta/openai", model: "gemini-2.5-flash" },
-      together: { name: "Together", baseUrl: "https://api.together.xyz/v1", model: "meta-llama/Llama-3.3-70B-Instruct-Turbo" },
-      custom: { name: "Custom Provider", baseUrl: "https://", model: "" }
-    };
-
-    $("url").textContent = workerUrl;
-    $("url-label").textContent = isPreview ? "Preview / Active Worker URL" : "Public HTTPS Worker URL";
-    if (isPreview) {
-      $("url-hint").textContent = "Preview or local URL detected. Copy your published HTTPS URL into Vercel WHATSAPP_WORKER_URL for production traffic.";
-    }
 
     function updateOfflineState() {
       offlineBanner.classList.toggle("hidden", navigator.onLine !== false);
@@ -626,19 +357,6 @@ export const adminPage = `<!doctype html>
       navigator.serviceWorker.register("/service-worker.js", { scope: "/" }).catch(() => {});
     }
 
-    function bindPinToggle(buttonId, inputId) {
-      const btn = $(buttonId);
-      const input = $(inputId);
-      btn.addEventListener("click", () => {
-        const show = input.type === "password";
-        input.type = show ? "text" : "password";
-        btn.textContent = show ? "Hide" : "Show";
-        btn.setAttribute("aria-pressed", show ? "true" : "false");
-      });
-    }
-    bindPinToggle("toggle-pin", "admin-pin");
-    bindPinToggle("toggle-setup-pin", "setup-pin");
-
     function notice(id, message, isError) {
       const element = $(id);
       element.textContent = message;
@@ -663,8 +381,402 @@ export const adminPage = `<!doctype html>
       }
       const response = await fetch(path, request);
       const data = await response.json().catch(() => ({}));
+      if (response.status === 401 && window.location.pathname !== "/login") {
+        window.location.replace("/login");
+        throw new Error(data.error || "Admin session expired.");
+      }
       if (!response.ok) throw new Error(data.error || "The request could not be completed.");
       return data;
+    }`;
+
+export const loginPage = `<!doctype html>
+<html lang="en">
+<head>
+${sharedHeadMeta}
+  <title>Sign In · Ultimate Bot WhatsApp Worker</title>
+${sharedStyles}
+</head>
+<body>
+  <main class="narrow">
+    <div class="topbar">
+      <div class="brand"><span class="brand-mark" aria-hidden="true"></span> Ultimate Bot</div>
+      <div class="topbar-tools">
+        <button id="install-app" class="small hidden" type="button">Install App</button>
+        <button id="open-guide" class="small" type="button">Install &amp; WebView Guide</button>
+      </div>
+    </div>
+    <div id="offline-banner" class="offline-banner hidden" role="status" aria-live="polite">
+      You are currently offline. Reconnect to reach the worker and sign in.
+    </div>
+    <p id="install-hint" class="hint hidden" role="status" aria-live="polite"></p>
+    <h1>Admin Sign In</h1>
+    <p class="intro">Authenticate to access the Ultimate Bot WhatsApp Worker dashboard, device pairing, and encrypted AI provider settings.</p>
+
+    <div class="status-strip" aria-label="Worker connectivity">
+      <div class="status-row">
+        <span id="light" class="light" aria-hidden="true"></span>
+        <div>
+          <div id="status" class="status-title" role="status" aria-live="polite">CHECKING WORKER</div>
+          <div id="detail" class="status-detail">Verifying worker and shared Neon database</div>
+        </div>
+      </div>
+      <button id="refresh" class="small" type="button">Check</button>
+    </div>
+
+    <section class="panel" aria-label="Admin authentication">
+      <h2>Worker Administrator Login</h2>
+      <p class="panel-copy">By default, whoever has access to this page and unlocks it with the Worker Admin PIN operates as the system administrator.</p>
+      <div class="callout">
+        <strong>Dedicated Auth Session:</strong> Your PIN is checked strictly on the server with rate limiting and never stored in the browser. After signing in, you are redirected to the separate worker console at <code>/</code>.
+      </div>
+      <form id="login-form">
+        <div class="form-grid">
+          <div class="field full">
+            <label for="admin-pin">Worker Admin PIN</label>
+            <input name="username" type="text" value="worker-admin" autocomplete="username" hidden aria-hidden="true" tabindex="-1">
+            <div class="input-row">
+              <input id="admin-pin" name="pin" type="password" minlength="8" maxlength="256" autocomplete="current-password" placeholder="Enter your admin PIN (8+ characters)" required autofocus>
+              <button id="toggle-pin" type="button" class="small" aria-pressed="false">Show</button>
+            </div>
+            <p class="field-doc">Matches <code>WORKER_ADMIN_PIN</code> in your server environment secrets.</p>
+          </div>
+        </div>
+        <div class="actions"><button id="login-button" class="primary" type="submit">Sign In &amp; Open Console</button></div>
+      </form>
+      <form id="setup-form" class="hidden">
+        <div class="form-grid">
+          <div class="field full">
+            <label for="setup-pin">Create First-Run Admin PIN</label>
+            <div class="input-row">
+              <input id="setup-pin" name="setupPin" type="password" minlength="8" maxlength="256" autocomplete="new-password" placeholder="Choose an admin PIN (8+ characters)" required>
+              <button id="toggle-setup-pin" type="button" class="small" aria-pressed="false">Show</button>
+            </div>
+            <p class="field-doc">No <code>WORKER_ADMIN_PIN</code> env secret is configured yet. Create an admin PIN to open the console, or set <code>WORKER_ADMIN_PIN</code> in environment secrets for persistence across restarts.</p>
+          </div>
+        </div>
+        <div class="actions"><button id="setup-button" class="primary" type="submit">Set PIN &amp; Open Console</button></div>
+      </form>
+      <div id="login-notice" class="notice" role="status" aria-live="polite"></div>
+    </section>
+
+    <p class="footer">Separated login route (<code>/login</code>). Once verified, your secure <code>HttpOnly</code> session cookie unlocks the worker dashboard (<code>/</code>) across browsers, installed PWAs, and Android/iOS WebViews.</p>
+  </main>
+
+${installModalMarkup}
+
+  <script>
+${sharedPwaScript}
+
+    function bindPinToggle(buttonId, inputId) {
+      const btn = $(buttonId);
+      const input = $(inputId);
+      btn.addEventListener("click", () => {
+        const show = input.type === "password";
+        input.type = show ? "text" : "password";
+        btn.textContent = show ? "Hide" : "Show";
+        btn.setAttribute("aria-pressed", show ? "true" : "false");
+      });
+    }
+    bindPinToggle("toggle-pin", "admin-pin");
+    bindPinToggle("toggle-setup-pin", "setup-pin");
+
+    async function refreshHealth() {
+      try {
+        const response = await fetch("/health", { cache: "no-store" });
+        const data = await response.json();
+        if (!response.ok || data.ok !== true) throw new Error("offline");
+        $("light").className = "light online";
+        $("status").textContent = "WORKER ONLINE";
+        $("detail").textContent = "Neon DB connected · " + (Number.isFinite(data.activeSessions) ? data.activeSessions : 0) + " active WhatsApp socket(s)";
+      } catch {
+        $("light").className = "light offline";
+        $("status").textContent = "WORKER OFFLINE";
+        $("detail").textContent = "Worker health check or shared Neon DB check failed";
+      }
+    }
+
+    $("refresh").addEventListener("click", refreshHealth);
+
+    $("login-form").addEventListener("submit", async function (event) {
+      event.preventDefault();
+      clearNotice("login-notice");
+      $("login-button").disabled = true;
+      const pin = $("admin-pin").value;
+      $("admin-pin").value = "";
+      try {
+        await api("/admin/api/login", { method: "POST", body: { pin } });
+        window.location.replace("/");
+      } catch (error) {
+        notice("login-notice", error.message || "Admin access could not be verified.", true);
+        $("login-button").disabled = false;
+      }
+    });
+
+    $("setup-form").addEventListener("submit", async function (event) {
+      event.preventDefault();
+      clearNotice("login-notice");
+      $("setup-button").disabled = true;
+      const pin = $("setup-pin").value;
+      $("setup-pin").value = "";
+      try {
+        await api("/admin/api/setup-pin", { method: "POST", body: { pin } });
+        window.location.replace("/");
+      } catch (error) {
+        notice("login-notice", error.message || "Could not save initial admin PIN.", true);
+        $("setup-button").disabled = false;
+      }
+    });
+
+    async function checkSession() {
+      try {
+        const data = await api("/admin/api/session");
+        if (data.authenticated) {
+          window.location.replace("/");
+          return;
+        }
+        const needsSetup = Boolean(data.needsSetup);
+        $("login-form").classList.toggle("hidden", needsSetup);
+        $("setup-form").classList.toggle("hidden", !needsSetup);
+        if (needsSetup) {
+          notice("login-notice", "WORKER_ADMIN_PIN is not set in Environment Secrets yet. Create a first-run admin PIN below to continue.", false);
+        }
+      } catch {}
+    }
+
+    refreshHealth();
+    checkSession();
+  </script>
+</body>
+</html>`;
+
+export const adminPage = `<!doctype html>
+<html lang="en">
+<head>
+${sharedHeadMeta}
+  <title>Ultimate Bot WhatsApp Admin</title>
+${sharedStyles}
+</head>
+<body>
+  <main>
+    <div class="topbar">
+      <div class="brand"><span class="brand-mark" aria-hidden="true"></span> Ultimate Bot</div>
+      <div class="topbar-tools">
+        <button id="install-app" class="small hidden" type="button">Install App</button>
+        <button id="open-guide" class="small" type="button">Install &amp; WebView Guide</button>
+        <button id="logout" class="small" type="button">Sign Out</button>
+      </div>
+    </div>
+    <div id="offline-banner" class="offline-banner hidden" role="status" aria-live="polite">
+      You are currently offline. Live WhatsApp pairing and provider updates require an active connection to the worker.
+    </div>
+    <p id="install-hint" class="hint hidden" role="status" aria-live="polite"></p>
+    <h1>WhatsApp Worker</h1>
+    <p class="intro">Admin console, installation center, and step-by-step configuration guide for your WhatsApp worker powered by one shared Neon PostgreSQL database.</p>
+
+    <section class="panel" aria-label="Worker status">
+      <div class="panel-head">
+        <div class="status-row">
+          <span id="light" class="light" aria-hidden="true"></span>
+          <div>
+            <div id="status" class="status-title" role="status" aria-live="polite">CHECKING</div>
+            <div id="detail" class="status-detail">Checking worker process and shared Neon database</div>
+          </div>
+        </div>
+        <button id="refresh" class="small" type="button">Refresh</button>
+      </div>
+      <div class="metrics">
+        <div class="metric">
+          <span class="metric-label">Worker &amp; Neon DB</span>
+          <strong id="health" class="metric-value">Checking</strong>
+          <span class="metric-sub">Runs live PostgreSQL SELECT 1 against NEON_DATABASE_URL.</span>
+        </div>
+        <div class="metric">
+          <span class="metric-label">Active WhatsApp sockets</span>
+          <strong id="sessions" class="metric-value">—</strong>
+          <span class="metric-sub">Number of Baileys WhatsApp sessions currently connected in memory.</span>
+        </div>
+      </div>
+      <div class="url-block">
+        <div id="url-label" class="eyebrow">Worker URL</div>
+        <div id="url" class="url-box">Loading address…</div>
+        <div class="copy-row"><button id="copy" class="primary" type="button">Copy worker URL</button></div>
+        <p id="url-hint" class="hint">Set this published HTTPS URL as WHATSAPP_WORKER_URL in your main Vercel app (alongside matching NEON_DATABASE_URL and APP_SECRET) so both services stay synchronized.</p>
+      </div>
+    </section>
+
+    <section class="panel" aria-label="How the dashboard works">
+      <div class="panel-head">
+        <div>
+          <h2>Dashboard Instructions &amp; Main App Sync</h2>
+          <p class="panel-copy">Everything on this page writes directly to your single shared Neon PostgreSQL database used by the main app.</p>
+        </div>
+      </div>
+      <div class="guide-grid">
+        <div class="guide-card">
+          <div class="guide-step">Step 1 · Database</div>
+          <h3>Single Shared Neon DB</h3>
+          <p>All admin accounts (<code>users</code>), WhatsApp sessions (<code>bot_connections</code> &amp; <code>whatsapp_auth_keys</code>), and encrypted AI keys (<code>ai_providers</code>) live in one Neon database.</p>
+        </div>
+        <div class="guide-card">
+          <div class="guide-step">Step 2 · Link WhatsApp</div>
+          <h3>Pair Admin Number</h3>
+          <p>Enter your registered admin phone number below, choose Pairing Code or QR Code, and confirm in WhatsApp → Linked Devices. Saved credentials auto-restore on server restarts.</p>
+        </div>
+        <div class="guide-card">
+          <div class="guide-step">Step 3 · Main App Bridge</div>
+          <h3>HMAC &amp; AI Failover</h3>
+          <p>The main app triggers <code>/internal/whatsapp/connect</code>, <code>reconnect</code>, and <code>disconnect</code> signed with <code>APP_SECRET</code>. Incoming WhatsApp messages route through your enabled AI providers below.</p>
+        </div>
+      </div>
+      <details class="doc-details">
+        <summary><span>WhatsApp Bot Commands &amp; Behavior Reference</span><span>Tap to expand ▾</span></summary>
+        <div class="cmd-list">
+          <div class="cmd-item"><code>!help</code><br>Displays available bot commands and active worker instructions in WhatsApp chat.</div>
+          <div class="cmd-item"><code>!search &lt;query&gt;</code><br>Performs a live web search and summarizes findings directly into the WhatsApp thread.</div>
+          <div class="cmd-item"><code>!dl &lt;url&gt;</code><br>Inspects links and extracts direct downloadable media/document URLs back to WhatsApp.</div>
+          <div class="cmd-item"><code>!persona</code><br>Shows the active bot personality, tone, and language configured in the main app.</div>
+        </div>
+        <p class="field-doc">Regular messages (without a <code>!</code> command) are answered by the highest-priority enabled AI provider below using each user's <code>bot_personalities</code> and <code>bot_knowledge_docs</code>.</p>
+      </details>
+    </section>
+
+    <section class="panel" aria-label="WhatsApp device">
+      <div class="panel-head">
+        <div>
+          <h2>WhatsApp Device</h2>
+          <p class="panel-copy">Link, reconnect, or wipe the WhatsApp session bound to an active admin user in Neon.</p>
+        </div>
+        <span id="wa-state" class="eyebrow">Not checked</span>
+      </div>
+      <form id="connect-form">
+        <div class="form-grid">
+          <div class="field">
+            <label for="wa-phone">Admin WhatsApp Number</label>
+            <input id="wa-phone" name="phoneNumber" type="tel" inputmode="tel" autocomplete="tel" value="0746100508" required>
+            <p class="field-doc">Must match an active admin user (<code>role='admin'</code>) in the Neon <code>users</code> table. Local Kenyan numbers starting with <code>0</code> (e.g. <code>0746100508</code>) are automatically normalized to <code>254...</code>; for other countries enter full digits with country code.</p>
+          </div>
+          <div class="field">
+            <label for="wa-method">Link Method</label>
+            <select id="wa-method" name="method">
+              <option value="pairing_code">Pairing code (recommended for mobile / WebView)</option>
+              <option value="qr">QR code (scan from another screen)</option>
+            </select>
+            <p class="field-doc"><strong>Pairing code:</strong> generates an 8-character code you type into WhatsApp on the same phone. <strong>QR code:</strong> renders a scannable image when linking from a laptop or second device.</p>
+          </div>
+        </div>
+        <div class="actions">
+          <button id="connect-button" class="primary" type="submit">Start new pairing</button>
+          <button id="reconnect-button" type="button" class="hidden">Reconnect saved session</button>
+          <button id="disconnect-button" type="button" class="danger hidden">Disconnect and clear session</button>
+        </div>
+      </form>
+      <div id="pairing-code" class="code-box" aria-live="polite"></div>
+      <div id="qr-box" class="qr-box"><img id="qr-image" alt="WhatsApp device linking QR code"></div>
+      <p id="pairing-hint" class="hint">Open WhatsApp on your phone, choose Linked devices, then enter the code or scan the QR.</p>
+      <details class="doc-details">
+        <summary><span>Button &amp; Session Lifecycle Guide</span><span>Tap to expand ▾</span></summary>
+        <ul class="doc-list">
+          <li><strong>Start new pairing:</strong> Creates fresh Baileys encryption keys and requests a pairing code or QR code. Disabled when a saved session already exists to prevent accidental overwrite.</li>
+          <li><strong>Reconnect saved session:</strong> Resumes the existing encrypted credentials stored in Neon <code>bot_connections</code> &amp; <code>whatsapp_auth_keys</code> without requiring a new QR/code scan.</li>
+          <li><strong>Disconnect and clear session:</strong> Logs out the device from WhatsApp Linked Devices and wipes all saved session keys from Neon so you can link a different phone or start fresh.</li>
+        </ul>
+      </details>
+      <div id="wa-notice" class="notice" role="status" aria-live="polite"></div>
+    </section>
+
+    <section class="panel" aria-label="AI provider settings">
+      <div class="panel-head">
+        <div>
+          <h2>AI Provider Settings</h2>
+          <p class="panel-copy">Manage LLM endpoints and failover priority. API keys are encrypted with AES-256-GCM using <code>APP_SECRET</code> before saving to Neon <code>ai_providers</code>.</p>
+        </div>
+      </div>
+      <div class="provider-list">
+        <select id="provider-select" aria-label="Saved AI providers"></select>
+        <button id="new-provider" class="small" type="button">Add New Provider</button>
+      </div>
+      <p id="provider-key-note" class="provider-key-note"></p>
+      <form id="provider-form">
+        <div class="form-grid">
+          <div class="field">
+            <label for="provider-name">Provider Name</label>
+            <input id="provider-name" name="name" maxlength="60" placeholder="e.g. OpenRouter Primary" required>
+            <p class="field-doc">Unique friendly label (2–60 chars) to identify this route.</p>
+          </div>
+          <div class="field">
+            <label for="provider-type">Provider Type</label>
+            <select id="provider-type" name="providerType">
+              <option value="openrouter">OpenRouter</option>
+              <option value="openai">OpenAI</option>
+              <option value="groq">Groq</option>
+              <option value="deepseek">DeepSeek</option>
+              <option value="gemini">Gemini</option>
+              <option value="together">Together</option>
+              <option value="custom">Custom OpenAI-compatible</option>
+            </select>
+            <p class="field-doc">Selects request/header formatting. Choosing a preset on a new entry fills its standard Base URL and model.</p>
+          </div>
+          <div class="field full">
+            <label for="provider-url">API Base URL</label>
+            <input id="provider-url" name="baseUrl" type="url" inputmode="url" maxlength="300" placeholder="https://openrouter.ai/api/v1" required>
+            <p class="field-doc">Must use <code>https://</code> with no query string or embedded username/password (e.g. <code>https://api.openai.com/v1</code>, <code>https://api.groq.com/openai/v1</code>, <code>https://generativelanguage.googleapis.com/v1beta/openai</code>).</p>
+          </div>
+          <div class="field">
+            <label for="provider-model">Default Model ID</label>
+            <input id="provider-model" name="defaultModel" maxlength="120" placeholder="openai/gpt-4o-mini" required>
+            <p class="field-doc">Exact model identifier with no spaces (e.g. <code>openai/gpt-4o-mini</code>, <code>gemini-2.5-flash</code>, <code>llama-3.3-70b-versatile</code>, <code>deepseek-chat</code>).</p>
+          </div>
+          <div class="field">
+            <label for="provider-key">API Key</label>
+            <input id="provider-key" name="apiKey" type="password" maxlength="400" autocomplete="new-password">
+            <p id="provider-key-help" class="provider-key-note">The key is encrypted server-side and never shown after saving.</p>
+          </div>
+          <div class="field">
+            <label for="provider-priority">Failover Priority (1 = highest)</label>
+            <input id="provider-priority" name="priority" type="number" min="1" max="100" step="1" value="1" required>
+            <p class="field-doc">Whole number from 1 to 100. Enabled providers run in ascending order (1 first, 2 fallback, etc.).</p>
+          </div>
+          <div class="field">
+            <span class="eyebrow">Availability</span>
+            <label class="checkline"><input id="provider-enabled" type="checkbox" checked> Enable this provider for bot replies</label>
+            <p class="field-doc">Uncheck to temporarily pause a provider without deleting its saved credentials.</p>
+          </div>
+        </div>
+        <div class="actions"><button id="save-provider" class="primary" type="submit">Save Provider Settings</button></div>
+      </form>
+      <div id="provider-notice" class="notice" role="status" aria-live="polite"></div>
+    </section>
+
+    <p class="footer">Admin session active. All WhatsApp session keys and AI provider API keys remain encrypted in the shared Neon database and are never returned to the browser.</p>
+  </main>
+
+${installModalMarkup}
+
+  <script>
+${sharedPwaScript}
+    const workerUrl = window.location.origin;
+    const isPreview = window.location.protocol !== "https:" ||
+      window.location.hostname.endsWith(".replit.dev") ||
+      window.location.hostname === "localhost" ||
+      window.location.hostname === "127.0.0.1";
+    let providers = [];
+    let editingProviderId = null;
+    let currentConnection = null;
+
+    const PROVIDER_PRESETS = {
+      openrouter: { name: "OpenRouter", baseUrl: "https://openrouter.ai/api/v1", model: "openai/gpt-4o-mini" },
+      openai: { name: "OpenAI", baseUrl: "https://api.openai.com/v1", model: "gpt-4o-mini" },
+      groq: { name: "Groq", baseUrl: "https://api.groq.com/openai/v1", model: "llama-3.3-70b-versatile" },
+      deepseek: { name: "DeepSeek", baseUrl: "https://api.deepseek.com/v1", model: "deepseek-chat" },
+      gemini: { name: "Gemini", baseUrl: "https://generativelanguage.googleapis.com/v1beta/openai", model: "gemini-2.5-flash" },
+      together: { name: "Together", baseUrl: "https://api.together.xyz/v1", model: "meta-llama/Llama-3.3-70B-Instruct-Turbo" },
+      custom: { name: "Custom Provider", baseUrl: "https://", model: "" }
+    };
+
+    $("url").textContent = workerUrl;
+    $("url-label").textContent = isPreview ? "Preview / Active Worker URL" : "Public HTTPS Worker URL";
+    if (isPreview) {
+      $("url-hint").textContent = "Preview or local URL detected. Copy your published HTTPS URL into Vercel WHATSAPP_WORKER_URL for production traffic.";
     }
 
     async function refreshHealth() {
@@ -683,17 +795,6 @@ export const adminPage = `<!doctype html>
         $("detail").textContent = "Worker health check or shared Neon DB check failed";
         $("health").textContent = "Unavailable";
         $("sessions").textContent = "—";
-      }
-    }
-
-    function setAuthenticated(value) {
-      authenticated = value;
-      $("admin-gate").classList.toggle("hidden", value);
-      $("admin-workspace").classList.toggle("hidden", !value);
-      $("logout").classList.toggle("hidden", !value);
-      if (value) {
-        loadProviders();
-        refreshWhatsApp();
       }
     }
 
@@ -748,7 +849,6 @@ export const adminPage = `<!doctype html>
     }
 
     async function refreshWhatsApp() {
-      if (!authenticated) return;
       const phoneNumber = $("wa-phone").value.trim();
       if (!phoneNumber) return;
       try {
@@ -785,7 +885,7 @@ export const adminPage = `<!doctype html>
 
     $("refresh").addEventListener("click", function () {
       refreshHealth();
-      if (authenticated) refreshWhatsApp();
+      refreshWhatsApp();
     });
     $("copy").addEventListener("click", async function () {
       try {
@@ -798,43 +898,10 @@ export const adminPage = `<!doctype html>
       }
     });
 
-    $("login-form").addEventListener("submit", async function (event) {
-      event.preventDefault();
-      clearNotice("login-notice");
-      $("login-button").disabled = true;
-      const pin = $("admin-pin").value;
-      $("admin-pin").value = "";
-      try {
-        await api("/admin/api/login", { method: "POST", body: { pin } });
-        setAuthenticated(true);
-      } catch (error) {
-        notice("login-notice", error.message || "Admin access could not be verified.", true);
-      } finally {
-        $("login-button").disabled = false;
-      }
-    });
-
-    $("setup-form").addEventListener("submit", async function (event) {
-      event.preventDefault();
-      clearNotice("login-notice");
-      $("setup-button").disabled = true;
-      const pin = $("setup-pin").value;
-      $("setup-pin").value = "";
-      try {
-        await api("/admin/api/setup-pin", { method: "POST", body: { pin } });
-        $("setup-form").classList.add("hidden");
-        $("login-form").classList.remove("hidden");
-        setAuthenticated(true);
-      } catch (error) {
-        notice("login-notice", error.message || "Could not save initial admin PIN.", true);
-      } finally {
-        $("setup-button").disabled = false;
-      }
-    });
-
     $("logout").addEventListener("click", async function () {
+      this.disabled = true;
       try { await api("/admin/api/logout", { method: "POST" }); } catch {}
-      setAuthenticated(false);
+      window.location.replace("/login");
     });
 
     $("connect-form").addEventListener("submit", async function (event) {
@@ -947,27 +1014,11 @@ export const adminPage = `<!doctype html>
       }
     });
 
-    async function restoreAdminSession() {
-      try {
-        const data = await api("/admin/api/session");
-        const needsSetup = Boolean(data.needsSetup);
-        $("login-form").classList.toggle("hidden", needsSetup);
-        $("setup-form").classList.toggle("hidden", !needsSetup);
-        if (needsSetup) {
-          notice("login-notice", "WORKER_ADMIN_PIN is not configured in Environment Secrets yet. Create a first-run admin PIN below to unlock.", false);
-        }
-        setAuthenticated(Boolean(data.authenticated));
-      } catch {
-        setAuthenticated(false);
-      }
-    }
-
     refreshHealth();
-    restoreAdminSession();
+    loadProviders();
+    refreshWhatsApp();
     setInterval(refreshHealth, 10000);
-    setInterval(() => {
-      if (authenticated) refreshWhatsApp();
-    }, 5000);
+    setInterval(refreshWhatsApp, 5000);
   </script>
 </body>
 </html>`;

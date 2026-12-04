@@ -142,10 +142,18 @@ export function verifyAdminPin(pin: unknown, req: IncomingMessage): 'ok' | 'inva
   return current.blockedUntil > now ? 'locked' : 'invalid';
 }
 
+function isHttpsRequest(req: IncomingMessage): boolean {
+  const forwardedProto = firstHeader(req.headers['x-forwarded-proto']).toLowerCase();
+  if (forwardedProto) return forwardedProto === 'https';
+  const origin = firstHeader(req.headers.origin).toLowerCase();
+  if (origin.startsWith('https://')) return true;
+  const host = firstHeader(req.headers.host).toLowerCase();
+  if (host.startsWith('localhost') || host.startsWith('127.0.0.1')) return false;
+  return process.env.NODE_ENV === 'production';
+}
+
 function sessionCookieFlags(req: IncomingMessage): string {
-  const forwardedProto = firstHeader(req.headers['x-forwarded-proto']);
-  const secure = process.env.NODE_ENV === 'production' || forwardedProto === 'https';
-  return secure ? 'HttpOnly; SameSite=None; Secure; Partitioned' : 'HttpOnly; SameSite=Lax';
+  return isHttpsRequest(req) ? 'HttpOnly; SameSite=None; Secure; Partitioned' : 'HttpOnly; SameSite=Lax';
 }
 
 export function issueAdminSession(req: IncomingMessage, res: ServerResponse): void {
@@ -186,7 +194,7 @@ export function isAdminMutationRequest(req: IncomingMessage): boolean {
 
   try {
     const parsedOrigin = new URL(origin);
-    const secureOriginRequired = process.env.NODE_ENV === 'production';
+    const secureOriginRequired = isHttpsRequest(req);
     return (
       parsedOrigin.host.toLowerCase() === requestHost.toLowerCase() &&
       (!secureOriginRequired || parsedOrigin.protocol === 'https:') &&

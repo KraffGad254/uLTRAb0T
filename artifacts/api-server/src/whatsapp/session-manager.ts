@@ -20,6 +20,16 @@ function normalizeBareJid(jid: string | undefined | null): string {
   return jid.split(':')[0].split('@')[0];
 }
 
+export function normalizeWhatsAppPhone(raw: string | undefined | null): string | null {
+  if (!raw) return null;
+  const digits = raw.replace(/\D/g, '');
+  if (!digits) return null;
+  if (digits.startsWith('0') && digits.length >= 9 && digits.length <= 10) {
+    return `254${digits.slice(1)}`;
+  }
+  return digits;
+}
+
 type ExtractedMessage =
   | { kind: 'text'; text: string }
   | { kind: 'unsupported_media'; mediaLabel: string }
@@ -83,10 +93,10 @@ export class WhatsAppSessionManager {
 
   async verifyOwnership(userId: string, sessionId: string): Promise<boolean> {
     const res = await this.pool.query<{ user_id: string }>(
-      `SELECT user_id FROM bot_connections WHERE session_id = $1 LIMIT 1`,
+      `SELECT user_id::text AS user_id FROM bot_connections WHERE session_id = $1 LIMIT 1`,
       [sessionId]
     );
-    return res.rows[0]?.user_id === userId;
+    return (res.rows[0]?.user_id ?? '').toLowerCase() === userId.trim().toLowerCase();
   }
 
   async startSession(params: {
@@ -114,6 +124,8 @@ export class WhatsAppSessionManager {
       this.reconnectAttempts.delete(params.sessionId);
     }
 
+    const normalizedPhone = normalizeWhatsAppPhone(params.phoneNumber);
+
     await this.pool.query(
       `UPDATE bot_connections
        SET status = 'initializing',
@@ -126,11 +138,11 @@ export class WhatsAppSessionManager {
            last_error = NULL,
            updated_at = NOW()
        WHERE session_id = $3`,
-      [params.method, params.phoneNumber ? params.phoneNumber.replace(/\D/g, '') : null, params.sessionId]
+      [params.method, normalizedPhone, params.sessionId]
     );
 
     const { state, saveCreds, clearAll } = await useNeonAuthState(this.pool, params.sessionId);
-    const { version } = await fetchLatestBaileysVersion();
+    const { version } = await fetchLatestBaileysVersion({ signal: AbortSignal.timeout(4000) } as RequestInit);
 
     const sock = makeWASocket({
       version,
@@ -189,14 +201,14 @@ export class WhatsAppSessionManager {
 
       if (
         params.method === 'pairing_code' &&
-        params.phoneNumber &&
+        normalizedPhone &&
         !state.creds.registered &&
         qr &&
         !pairingRequested
       ) {
         pairingRequested = true;
         try {
-          const digits = params.phoneNumber.replace(/\D/g, '');
+          const digits = normalizedPhone;
           const code = await sock.requestPairingCode(digits);
           await this.pool.query(
             `UPDATE bot_connections
