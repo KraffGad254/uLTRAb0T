@@ -76,6 +76,7 @@ function decryptJson<T>(payload: string): T {
 export async function useNeonAuthState(pool: Pool, sessionId: string): Promise<{
   state: AuthenticationState;
   saveCreds: () => Promise<void>;
+  flushSaves: () => Promise<void>;
   clearAll: () => Promise<void>;
 }> {
   const row = await pool.query<{ encrypted_creds: string | null }>(
@@ -97,14 +98,26 @@ export async function useNeonAuthState(pool: Pool, sessionId: string): Promise<{
     creds = initAuthCreds();
   }
 
+  let saveChain: Promise<void> = Promise.resolve();
+  let keyChain: Promise<void> = Promise.resolve();
+
   const saveCreds = async () => {
-    await pool.query(
-      `UPDATE bot_connections SET encrypted_creds = $1, updated_at = NOW() WHERE session_id = $2`,
-      [encryptJson(creds), sessionId]
-    );
+    const run = saveChain.then(async () => {
+      await pool.query(
+        `UPDATE bot_connections SET encrypted_creds = $1, updated_at = NOW() WHERE session_id = $2`,
+        [encryptJson(creds), sessionId]
+      );
+    });
+    saveChain = run.catch(() => {});
+    return run;
+  };
+
+  const flushSaves = async () => {
+    await Promise.allSettled([saveChain, keyChain]);
   };
 
   const clearAll = async () => {
+    await flushSaves();
     await pool.query(`DELETE FROM whatsapp_auth_keys WHERE session_id = $1`, [sessionId]);
     await pool.query(
       `UPDATE bot_connections
@@ -148,39 +161,43 @@ export async function useNeonAuthState(pool: Pool, sessionId: string): Promise<{
         return out;
       },
       set: async (data) => {
-        const client = await pool.connect();
-        try {
-          await client.query('BEGIN');
-          for (const category of Object.keys(data) as (keyof SignalDataTypeMap)[]) {
-            const entries = data[category];
-            if (!entries) continue;
-            for (const [id, value] of Object.entries(entries)) {
-              if (value) {
-                await client.query(
-                  `INSERT INTO whatsapp_auth_keys (session_id, key_type, key_id, encrypted_value, updated_at)
-                   VALUES ($1, $2, $3, $4, NOW())
-                   ON CONFLICT (session_id, key_type, key_id)
-                   DO UPDATE SET encrypted_value = EXCLUDED.encrypted_value, updated_at = NOW()`,
-                  [sessionId, category, id, encryptJson(value)]
-                );
-              } else {
-                await client.query(
-                  `DELETE FROM whatsapp_auth_keys WHERE session_id = $1 AND key_type = $2 AND key_id = $3`,
-                  [sessionId, category, id]
-                );
+        const run = keyChain.then(async () => {
+          const client = await pool.connect();
+          try {
+            await client.query('BEGIN');
+            for (const category of Object.keys(data) as (keyof SignalDataTypeMap)[]) {
+              const entries = data[category];
+              if (!entries) continue;
+              for (const [id, value] of Object.entries(entries)) {
+                if (value) {
+                  await client.query(
+                    `INSERT INTO whatsapp_auth_keys (session_id, key_type, key_id, encrypted_value, updated_at)
+                     VALUES ($1, $2, $3, $4, NOW())
+                     ON CONFLICT (session_id, key_type, key_id)
+                     DO UPDATE SET encrypted_value = EXCLUDED.encrypted_value, updated_at = NOW()`,
+                    [sessionId, category, id, encryptJson(value)]
+                  );
+                } else {
+                  await client.query(
+                    `DELETE FROM whatsapp_auth_keys WHERE session_id = $1 AND key_type = $2 AND key_id = $3`,
+                    [sessionId, category, id]
+                  );
+                }
               }
             }
+            await client.query('COMMIT');
+          } catch (e) {
+            await client.query('ROLLBACK');
+            throw e;
+          } finally {
+            client.release();
           }
-          await client.query('COMMIT');
-        } catch (e) {
-          await client.query('ROLLBACK');
-          throw e;
-        } finally {
-          client.release();
-        }
+        });
+        keyChain = run.catch(() => {});
+        return run;
       },
     },
   };
 
-  return { state, saveCreds, clearAll };
+  return { state, saveCreds, flushSaves, clearAll };
 }

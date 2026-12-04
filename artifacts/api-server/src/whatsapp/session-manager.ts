@@ -141,16 +141,17 @@ export class WhatsAppSessionManager {
       [params.method, normalizedPhone, params.sessionId]
     );
 
-    const { state, saveCreds, clearAll } = await useNeonAuthState(this.pool, params.sessionId);
+    const { state, saveCreds, flushSaves, clearAll } = await useNeonAuthState(this.pool, params.sessionId);
     const { version } = await fetchLatestBaileysVersion({ signal: AbortSignal.timeout(4000) } as RequestInit);
+    const baileysLogger = logger.child({ sessionId: params.sessionId }, { level: 'fatal' });
 
     const sock = makeWASocket({
       version,
-      logger: logger.child({ sessionId: params.sessionId }),
+      logger: baileysLogger,
       browser: Browsers.ubuntu('Chrome'),
       auth: {
         creds: state.creds,
-        keys: makeCacheableSignalKeyStore(state.keys, logger),
+        keys: makeCacheableSignalKeyStore(state.keys, baileysLogger),
       },
       markOnlineOnConnect: false,
       syncFullHistory: false,
@@ -250,6 +251,7 @@ export class WhatsAppSessionManager {
       }
 
       if (connection === 'open') {
+        await flushSaves();
         this.reconnectAttempts.delete(params.sessionId);
         const linkedPhone = normalizeBareJid(sock.user?.id) || params.phoneNumber || null;
         const accountMeta = JSON.stringify({
@@ -354,11 +356,32 @@ export class WhatsAppSessionManager {
           return;
         }
 
+        await flushSaves();
+
         const attempt = this.reconnectAttempts.get(params.sessionId) ?? 0;
         if (statusCode !== DisconnectReason.restartRequired) {
           this.reconnectAttempts.set(params.sessionId, attempt + 1);
         }
 
+        if (!state.creds.registered && statusCode !== DisconnectReason.restartRequired && attempt >= 3) {
+          this.stopLocal(params.sessionId);
+          await this.pool.query(
+            `UPDATE bot_connections
+             SET status = 'error',
+                 qr_code = NULL,
+                 qr_expires_at = NULL,
+                 pairing_code = NULL,
+                 pairing_code_expires_at = NULL,
+                 last_error = 'Could not reach WhatsApp servers to finish pairing. Start a new pairing and try again.',
+                 updated_at = NOW()
+             WHERE session_id = $1`,
+            [params.sessionId]
+          );
+          finishWait({});
+          return;
+        }
+
+        this.stopLocal(params.sessionId);
         await this.pool.query(
           `UPDATE bot_connections SET status = 'reconnecting', updated_at = NOW() WHERE session_id = $1`,
           [params.sessionId]
@@ -376,6 +399,7 @@ export class WhatsAppSessionManager {
             freshAuth: false,
             waitForCodeMs: 0,
           }).catch(async (err) => {
+            logger.error({ err, sessionId: params.sessionId }, 'WhatsApp session reconnect failed');
             await this.pool.query(
               `UPDATE bot_connections SET status = 'error', last_error = $1, updated_at = NOW() WHERE session_id = $2`,
               [err instanceof Error ? err.message : 'Reconnection failed', params.sessionId]
