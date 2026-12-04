@@ -2060,8 +2060,15 @@ ${sharedPwaScript}
       }
       clearNotice("provider-notice");
       try {
+        const useLiveForm = Boolean(providerObj && providerObj.id === editingProviderId);
         const body = providerObj
-          ? { id: providerObj.id, apiKey: providerObj.apiKey || "" }
+          ? {
+              id: providerObj.id,
+              ...(useLiveForm && providerDraftDirty ? currentProviderFormValues() : {}),
+              apiKey: useLiveForm
+                ? ($("provider-key").value || providerObj.apiKey || "")
+                : (providerObj.apiKey || ""),
+            }
           : { ...currentProviderFormValues(), apiKey: $("provider-key").value };
         const data = await api("/admin/api/providers/test", { method: "POST", body });
         const targetId = providerObj ? providerObj.id : editingProviderId;
@@ -2352,6 +2359,7 @@ ${sharedPwaScript}
         inMemoryPendingKeys.set(queueId, keyStr);
       }
 
+      const existingSaved = values.id ? providers.find((p) => p.id === values.id) : null;
       const item = {
         queueId,
         id: values.id || null,
@@ -2361,7 +2369,7 @@ ${sharedPwaScript}
         defaultModel: values.defaultModel,
         priority: Number(values.priority),
         enabled: Boolean(values.enabled),
-        needsKeyFromMemory: !values.id || Boolean(keyStr),
+        needsKeyFromMemory: Boolean(keyStr),
         queuedAt: Date.now()
       };
 
@@ -2372,7 +2380,7 @@ ${sharedPwaScript}
       }
       setPendingQueue(queue);
 
-      // Update local snapshot list optimistically so offline UI shows latest edits
+      // Update local snapshot list optimistically (in-memory retains apiKey; saveSnapshot strips it before localStorage)
       const optimistic = {
         id: values.id || ("pending_" + queueId),
         name: item.name,
@@ -2381,7 +2389,8 @@ ${sharedPwaScript}
         defaultModel: item.defaultModel,
         priority: item.priority,
         enabled: item.enabled,
-        hasApiKey: Boolean(keyStr) || Boolean(values.id && providers.find((p) => p.id === values.id && p.hasApiKey))
+        apiKey: keyStr || (existingSaved ? existingSaved.apiKey || "" : ""),
+        hasApiKey: Boolean(keyStr) || Boolean(existingSaved && existingSaved.hasApiKey)
       };
       const idx = providers.findIndex((p) => p.id === optimistic.id);
       if (idx >= 0) providers[idx] = optimistic;
@@ -2629,7 +2638,10 @@ ${sharedPwaScript}
         renderProviderSelect(selected ? selected.id : null);
 
         if (providerDraftDirty) {
-          // Never wipe user's in-progress typing during background refresh
+          // Never wipe user's in-progress typing during background refresh, but restore saved key if field is empty
+          if (selected && selected.id === editingProviderId && !$("provider-key").value && selected.apiKey) {
+            $("provider-key").value = selected.apiKey;
+          }
           renderProviderCards(editingProviderId);
           return;
         }

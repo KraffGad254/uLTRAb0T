@@ -448,10 +448,12 @@ export async function generateClientAiReply(
   if (providersRes.rows.length > 0) {
     let preferredProviderId: string | null = null;
     if (cfg.model_id && cfg.model_id !== 'auto') {
-      const modRes = await pool.query<{ provider_id: string | null }>(
-        `SELECT provider_id FROM ai_models WHERE id = $1 LIMIT 1`,
-        [cfg.model_id]
-      );
+      const modRes = await pool
+        .query<{ provider_id: string | null }>(
+          `SELECT provider_id::text AS provider_id FROM ai_models WHERE id::text = $1 LIMIT 1`,
+          [cfg.model_id]
+        )
+        .catch(() => ({ rows: [] as Array<{ provider_id: string | null }> }));
       preferredProviderId = modRes.rows[0]?.provider_id ?? null;
     }
 
@@ -459,9 +461,18 @@ export async function generateClientAiReply(
     const startIdx = workerRoundRobin % ordered.length;
     workerRoundRobin = (workerRoundRobin + 1) % 100_000;
     let candidates = [...ordered.slice(startIdx), ...ordered.slice(0, startIdx)];
-    if (!preferredProviderId && cfg.model_id && cfg.model_id.includes('/')) {
-      const orMatch = candidates.find((p) => p.provider_type === 'openrouter');
-      if (orMatch) preferredProviderId = orMatch.id;
+    if (!preferredProviderId && cfg.model_id && cfg.model_id !== 'auto') {
+      const exactModelMatch =
+        candidates.find((p) => p.default_model === cfg.model_id && Boolean(p.encrypted_api_key)) ||
+        candidates.find((p) => p.default_model === cfg.model_id);
+      if (exactModelMatch) {
+        preferredProviderId = exactModelMatch.id;
+      } else if (cfg.model_id.includes('/')) {
+        const orMatch =
+          candidates.find((p) => p.provider_type === 'openrouter' && Boolean(p.encrypted_api_key)) ||
+          candidates.find((p) => p.provider_type === 'openrouter');
+        if (orMatch) preferredProviderId = orMatch.id;
+      }
     }
     if (preferredProviderId) {
       const pref = candidates.find((p) => p.id === preferredProviderId);
@@ -571,6 +582,16 @@ export async function runBotDryRunTest(
       [params.phoneCandidates]
     );
     userId = userRes.rows[0]?.id ?? null;
+  }
+  if (!userId) {
+    const adminRes = await pool.query<{ id: string }>(
+      `SELECT id::text AS id
+       FROM users
+       WHERE role = 'admin' AND status = 'active'
+       ORDER BY created_at ASC
+       LIMIT 1`
+    );
+    userId = adminRes.rows[0]?.id ?? null;
   }
 
   let cfg: {
@@ -725,10 +746,48 @@ export async function runBotDryRunTest(
     };
   }
 
+  let preferredProviderId: string | null = null;
+  if (cfg.model_id && cfg.model_id !== 'auto') {
+    const modRes = await pool
+      .query<{ provider_id: string | null }>(
+        `SELECT provider_id::text AS provider_id FROM ai_models WHERE id::text = $1 LIMIT 1`,
+        [cfg.model_id]
+      )
+      .catch(() => ({ rows: [] as Array<{ provider_id: string | null }> }));
+    preferredProviderId = modRes.rows[0]?.provider_id ?? null;
+  }
+
+  let candidates = [...providersRes.rows];
+  if (!preferredProviderId && cfg.model_id && cfg.model_id !== 'auto') {
+    const exactMatch =
+      candidates.find((p) => p.default_model === cfg.model_id && Boolean(p.encrypted_api_key)) ||
+      candidates.find((p) => p.default_model === cfg.model_id);
+    if (exactMatch) {
+      preferredProviderId = exactMatch.id;
+    } else if (cfg.model_id.includes('/')) {
+      const orMatch =
+        candidates.find((p) => p.provider_type === 'openrouter' && Boolean(p.encrypted_api_key)) ||
+        candidates.find((p) => p.provider_type === 'openrouter');
+      if (orMatch) preferredProviderId = orMatch.id;
+    }
+  }
+  if (preferredProviderId) {
+    const pref = candidates.find((p) => p.id === preferredProviderId);
+    if (pref) candidates = [pref, ...candidates.filter((p) => p.id !== pref.id)];
+  }
+
+  const lengthGuide =
+    cfg.response_length === 'concise'
+      ? 'Keep replies very short (1-3 crisp sentences).'
+      : cfg.response_length === 'detailed'
+        ? 'Provide thorough, well-structured answers with clear bullet points.'
+        : 'Keep replies balanced, readable, and WhatsApp-friendly.';
+
   const systemContent = [
     `Bot Name: ${cfg.bot_name}`,
     `Persona Style: ${cfg.persona_preset || 'smart_assistant'} (${cfg.tone} tone)`,
     `Language Preference: ${cfg.language || 'Auto-detect'}`,
+    lengthGuide,
     `Instructions:\n${cfg.system_prompt}`,
     knowledgeContext ? `\nUploaded Training Knowledge:\n${knowledgeContext}` : '',
     extraContext ? `\nLive Tool Context:\n${extraContext}` : '',
@@ -738,21 +797,27 @@ export async function runBotDryRunTest(
 
   const messages = [{ role: 'system' as const, content: systemContent }, { role: 'user' as const, content: raw }];
 
-  for (const p of providersRes.rows) {
+  for (const p of candidates) {
+    const model =
+      (preferredProviderId === p.id || (p.provider_type === 'openrouter' && Boolean(cfg.model_id?.includes('/')))) &&
+      cfg.model_id &&
+      cfg.model_id !== 'auto'
+        ? cfg.model_id
+        : p.default_model;
     const t0 = Date.now();
     if (!p.encrypted_api_key) {
-      attempts.push({ name: p.name, model: p.default_model, ok: false, latencyMs: 0, error: 'Missing API key' });
+      attempts.push({ name: p.name, model, ok: false, latencyMs: 0, error: 'Missing API key' });
       continue;
     }
     let apiKey = '';
     try {
       apiKey = decryptWorkerSecret(p.encrypted_api_key);
     } catch {
-      attempts.push({ name: p.name, model: p.default_model, ok: false, latencyMs: 0, error: 'Cannot decrypt API key' });
+      attempts.push({ name: p.name, model, ok: false, latencyMs: 0, error: 'Cannot decrypt API key' });
       continue;
     }
     if (!apiKey) {
-      attempts.push({ name: p.name, model: p.default_model, ok: false, latencyMs: 0, error: 'Empty API key' });
+      attempts.push({ name: p.name, model, ok: false, latencyMs: 0, error: 'Empty API key' });
       continue;
     }
 
@@ -770,7 +835,7 @@ export async function runBotDryRunTest(
           'HTTP-Referer': 'https://ultimatebot.app',
           'X-Title': 'Ultimate Bot',
         },
-        body: JSON.stringify({ model: p.default_model, messages, max_tokens: 400 }),
+        body: JSON.stringify({ model, messages, max_tokens: 400 }),
         signal: AbortSignal.timeout(25_000),
       });
       const stepMs = Date.now() - t0;
@@ -778,7 +843,7 @@ export async function runBotDryRunTest(
         const errText = await res.text().catch(() => '');
         attempts.push({
           name: p.name,
-          model: p.default_model,
+          model,
           ok: false,
           latencyMs: stepMs,
           error: `HTTP ${res.status}: ${errText.slice(0, 140)}`,
@@ -788,19 +853,19 @@ export async function runBotDryRunTest(
       const json = (await res.json()) as { choices?: Array<{ message?: { content?: string } }> };
       let reply = json.choices?.[0]?.message?.content?.trim();
       if (!reply) {
-        attempts.push({ name: p.name, model: p.default_model, ok: false, latencyMs: stepMs, error: 'Empty response' });
+        attempts.push({ name: p.name, model, ok: false, latencyMs: stepMs, error: 'Empty response' });
         continue;
       }
       if (cfg.signature && !reply.endsWith(cfg.signature)) {
         reply = `${reply}\n\n${cfg.signature}`;
       }
-      attempts.push({ name: p.name, model: p.default_model, ok: true, latencyMs: stepMs });
+      attempts.push({ name: p.name, model, ok: true, latencyMs: stepMs });
       return {
         ok: true,
         mode: 'ai',
         reply,
         providerName: p.name,
-        model: p.default_model,
+        model,
         latencyMs: Date.now() - startedAt,
         warning,
         attempts,
@@ -808,7 +873,7 @@ export async function runBotDryRunTest(
     } catch (err) {
       attempts.push({
         name: p.name,
-        model: p.default_model,
+        model,
         ok: false,
         latencyMs: Date.now() - t0,
         error: err instanceof Error ? err.message : 'Request failed',
