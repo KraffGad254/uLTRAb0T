@@ -263,57 +263,70 @@ async function saveProvider(pool: Pool, body: JsonObject, res: http.ServerRespon
   const duplicate = await pool.query<{ id: string }>(
     `SELECT id::text AS id
      FROM ai_providers
-     WHERE (LOWER(name) = LOWER($1) OR (provider_type = $2 AND LOWER(base_url) = LOWER($3)))
-       AND id IS DISTINCT FROM $4::uuid
+     WHERE LOWER(name) = LOWER($1)
+       AND id IS DISTINCT FROM $2::uuid
      LIMIT 1`,
-    [name, providerType, baseUrl, id]
+    [name, id]
   );
   if (duplicate.rows.length) {
-    sendJson(res, 409, { error: 'That provider is already saved. Select the existing entry to edit it.' });
+    sendJson(res, 409, {
+      error: 'An AI worker with that name is already saved. Use a distinct name (for example "OpenRouter 2") or select the existing entry to edit it.',
+    });
     return;
   }
 
   const encryptedApiKey = apiKey ? encryptWorkerSecret(apiKey) : null;
-  const result = id
-    ? await pool.query<{
-        id: string;
-        name: string;
-        provider_type: string;
-        base_url: string;
-        default_model: string;
-        priority: number;
-        enabled: boolean;
-        has_api_key: boolean;
-      }>(
-        `UPDATE ai_providers
-         SET name = $1,
-             provider_type = $2,
-             base_url = $3,
-             encrypted_api_key = COALESCE($4, encrypted_api_key),
-             default_model = $5,
-             priority = $6,
-             enabled = $7,
-             last_status = 'configured',
-             updated_at = NOW()
-         WHERE id = $8
-         RETURNING ${providerFields}`,
-        [name, providerType, baseUrl, encryptedApiKey, defaultModel, priority, enabled, id]
-      )
-    : await pool.query<{
-        id: string;
-        name: string;
-        provider_type: string;
-        base_url: string;
-        default_model: string;
-        priority: number;
-        enabled: boolean;
-        has_api_key: boolean;
-      }>(
-        `INSERT INTO ai_providers (name, provider_type, base_url, encrypted_api_key, default_model, priority, enabled, last_status)
-         VALUES ($1, $2, $3, $4, $5, $6, $7, 'configured')
-         RETURNING ${providerFields}`,
-        [name, providerType, baseUrl, encryptedApiKey, defaultModel, priority, enabled]
-      );
+  let result;
+  try {
+    result = id
+      ? await pool.query<{
+          id: string;
+          name: string;
+          provider_type: string;
+          base_url: string;
+          default_model: string;
+          priority: number;
+          enabled: boolean;
+          has_api_key: boolean;
+        }>(
+          `UPDATE ai_providers
+           SET name = $1,
+               provider_type = $2,
+               base_url = $3,
+               encrypted_api_key = COALESCE($4, encrypted_api_key),
+               default_model = $5,
+               priority = $6,
+               enabled = $7,
+               last_status = 'configured',
+               updated_at = NOW()
+           WHERE id = $8
+           RETURNING ${providerFields}`,
+          [name, providerType, baseUrl, encryptedApiKey, defaultModel, priority, enabled, id]
+        )
+      : await pool.query<{
+          id: string;
+          name: string;
+          provider_type: string;
+          base_url: string;
+          default_model: string;
+          priority: number;
+          enabled: boolean;
+          has_api_key: boolean;
+        }>(
+          `INSERT INTO ai_providers (name, provider_type, base_url, encrypted_api_key, default_model, priority, enabled, last_status)
+           VALUES ($1, $2, $3, $4, $5, $6, $7, 'configured')
+           RETURNING ${providerFields}`,
+          [name, providerType, baseUrl, encryptedApiKey, defaultModel, priority, enabled]
+        );
+  } catch (err) {
+    if (err && typeof err === 'object' && 'code' in err && err.code === '23505') {
+      sendJson(res, 409, {
+        error: 'This AI worker could not be added because the shared database enforces uniqueness on one of its fields. Try a distinct name or update the existing entry.',
+      });
+      return;
+    }
+    throw err;
+  }
 
   const provider = result.rows[0];
   if (!provider) {
