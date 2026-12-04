@@ -605,7 +605,7 @@ const sharedStyles = `  <style>
       font-size: 14px;
       font-weight: 650;
     }
-    input, select {
+    input, select, textarea {
       width: 100%;
       min-height: 52px;
       padding: 12px 14px;
@@ -614,7 +614,14 @@ const sharedStyles = `  <style>
       background: #060b08;
       color: var(--text);
       font-size: 16px;
-      line-height: 1.4;
+      line-height: 1.45;
+      font-family: inherit;
+    }
+    textarea {
+      min-height: 112px;
+      resize: vertical;
+      font-family: var(--font-mono);
+      font-size: 14px;
     }
     input.pin-input {
       min-height: 56px;
@@ -622,7 +629,7 @@ const sharedStyles = `  <style>
       font-size: 18px;
       letter-spacing: .1em;
     }
-    input::placeholder { color: #677a6c; }
+    input::placeholder, textarea::placeholder { color: #677a6c; }
     .input-row { display: flex; gap: 10px; align-items: stretch; }
     .input-row input { flex: 1; min-width: 0; }
     .input-row button { flex: none; min-width: 82px; min-height: 52px; }
@@ -734,23 +741,33 @@ const sharedStyles = `  <style>
     .provider-card {
       display: flex;
       flex-direction: column;
-      align-items: flex-start;
-      justify-content: space-between;
-      gap: 6px;
+      gap: 10px;
       width: 100%;
-      min-height: 76px;
+      min-height: 88px;
       padding: 15px 16px;
       border: 1px solid var(--border);
       border-radius: 16px;
       background: var(--surface-inset);
+    }
+    .provider-card.active {
+      border-color: var(--accent);
+      background: rgba(0, 230, 118, .08);
+    }
+    .provider-card-select {
+      display: flex;
+      flex-direction: column;
+      align-items: flex-start;
+      gap: 6px;
+      width: 100%;
+      min-height: 44px;
+      padding: 0;
+      border: 0;
+      border-radius: 0;
+      background: transparent;
       text-align: left;
       font-weight: 500;
     }
-    .provider-card:hover { border-color: var(--accent); background: #102016; }
-    .provider-card.active {
-      border-color: var(--accent);
-      background: rgba(0, 230, 118, .1);
-    }
+    .provider-card-select:hover { background: transparent; border: 0; }
     .provider-card-top {
       display: flex;
       align-items: baseline;
@@ -772,6 +789,7 @@ const sharedStyles = `  <style>
       color: #39f18d;
     }
     .provider-state-text.paused { color: #ffb3ad; }
+    .provider-state-text.warn { color: #ffd980; }
     .provider-card-meta {
       color: var(--text-muted);
       font-size: 13.5px;
@@ -779,6 +797,30 @@ const sharedStyles = `  <style>
       overflow-wrap: anywhere;
       font-variant-numeric: tabular-nums;
     }
+    .provider-card-actions {
+      display: flex;
+      flex-wrap: wrap;
+      align-items: center;
+      gap: 8px;
+      width: 100%;
+      padding-top: 8px;
+      border-top: 1px solid rgba(29, 53, 37, .7);
+    }
+    .provider-card-actions button {
+      min-height: 44px;
+      padding: 0 13px;
+      font-size: 13.5px;
+      flex: 1 1 auto;
+    }
+    .provider-card-result {
+      font-size: 13px;
+      line-height: 1.45;
+      color: var(--text-muted);
+      overflow-wrap: anywhere;
+      font-variant-numeric: tabular-nums;
+    }
+    .provider-card-result.ok { color: #84f5b8; }
+    .provider-card-result.err { color: var(--danger-text); }
     .provider-mode {
       margin-top: 16px;
       padding: 13px 15px;
@@ -799,6 +841,63 @@ const sharedStyles = `  <style>
       color: var(--text-muted);
       font-size: 13.5px;
       line-height: 1.5;
+    }
+    .bulk-grid {
+      display: grid;
+      grid-template-columns: repeat(2, minmax(0, 1fr));
+      gap: 10px;
+      margin-top: 12px;
+    }
+    .bulk-chip {
+      display: flex;
+      align-items: center;
+      gap: 10px;
+      min-height: 50px;
+      margin: 0;
+      padding: 10px 12px;
+      border: 1px solid var(--border);
+      border-radius: 13px;
+      background: #060b08;
+      color: var(--text);
+      font-size: 13.5px;
+      font-weight: 600;
+      cursor: pointer;
+    }
+    .bulk-chip span { overflow-wrap: anywhere; line-height: 1.3; }
+    .test-output {
+      display: none;
+      margin-top: 14px;
+      padding: 15px 16px;
+      border: 1px solid var(--border-strong);
+      border-radius: 14px;
+      background: #060b08;
+      font-size: 14.5px;
+      line-height: 1.55;
+      white-space: pre-wrap;
+      overflow-wrap: anywhere;
+    }
+    .test-output.visible { display: block; }
+    .test-output.ok { border-color: #2f5c3d; color: #dff8e6; }
+    .test-output.err { border-color: var(--danger-border); color: var(--danger-text); }
+    .test-meta {
+      margin-bottom: 8px;
+      color: #84f5b8;
+      font-size: 13px;
+      font-weight: 700;
+      font-variant-numeric: tabular-nums;
+    }
+    .test-output.err .test-meta { color: #ffb3ad; }
+    .sample-row {
+      display: flex;
+      flex-wrap: wrap;
+      gap: 8px;
+      margin-top: 12px;
+    }
+    .sample-row button {
+      min-height: 44px;
+      padding: 0 13px;
+      font-size: 13.5px;
+      flex: 0 1 auto;
     }
 
     .bottom-nav {
@@ -863,7 +962,7 @@ const sharedStyles = `  <style>
       .cmd-list { grid-template-columns: 1fr; }
       .form-grid { grid-template-columns: 1fr; gap: 15px; }
       .field.full { grid-column: auto; }
-      .provider-cards { grid-template-columns: 1fr; }
+      .provider-cards, .bulk-grid { grid-template-columns: 1fr; }
       .provider-toolbar { flex-direction: column; align-items: stretch; }
       .provider-toolbar button { width: 100%; }
       .metrics { grid-template-columns: 1fr; }
@@ -1431,7 +1530,7 @@ ${sharedStyles}
         <div class="panel-head">
           <div>
             <h2>AI Workers &amp; Provider Pool</h2>
-            <p class="panel-copy">Add multiple AI workers (even multiple keys for the same provider like <code>OpenRouter 1</code> and <code>OpenRouter 2</code>). Drafts auto-save every 2 seconds and existing worker edits sync quietly.</p>
+            <p class="panel-copy">Add multiple AI workers (even multiple keys for the same provider like <code>OpenRouter 1</code> and <code>OpenRouter 2</code>). Create names/models first and paste API keys anytime—keys stay visible in your admin console.</p>
           </div>
           <span id="provider-count" class="meta-inline">0 workers</span>
         </div>
@@ -1478,12 +1577,29 @@ ${sharedStyles}
             <div class="field">
               <label for="provider-model">Default Model ID</label>
               <input id="provider-model" name="defaultModel" maxlength="120" placeholder="openai/gpt-4o-mini" required>
-              <p class="field-doc">Exact model ID without spaces (e.g. <code>openai/gpt-4o-mini</code>, <code>gemini-2.5-flash</code>).</p>
+              <select id="openrouter-quick-pick" aria-label="Quick pick OpenRouter model" style="margin-top:8px">
+                <option value="">Quick pick OpenRouter model…</option>
+                <option value="openai/gpt-4o-mini">openai/gpt-4o-mini (Fast &amp; balanced)</option>
+                <option value="openai/gpt-4.1-mini">openai/gpt-4.1-mini (Smart coding/chat)</option>
+                <option value="anthropic/claude-3.5-haiku">anthropic/claude-3.5-haiku (Crisp replies)</option>
+                <option value="google/gemini-2.5-flash">google/gemini-2.5-flash (Low latency)</option>
+                <option value="google/gemini-2.5-pro-preview">google/gemini-2.5-pro-preview (Deep reasoning)</option>
+                <option value="deepseek/deepseek-chat-v3-0324">deepseek/deepseek-chat-v3-0324 (General chat)</option>
+                <option value="deepseek/deepseek-r1">deepseek/deepseek-r1 (Reasoning)</option>
+                <option value="meta-llama/llama-3.3-70b-instruct">meta-llama/llama-3.3-70b-instruct (Open weights)</option>
+                <option value="qwen/qwen-2.5-72b-instruct">qwen/qwen-2.5-72b-instruct (Multilingual)</option>
+                <option value="mistralai/mistral-small-3.1-24b-instruct">mistralai/mistral-small-3.1-24b-instruct (Compact)</option>
+                <option value="x-ai/grok-3-mini-beta">x-ai/grok-3-mini-beta (Fast reasoning)</option>
+              </select>
+              <p class="field-doc">Pick an OpenRouter preset above or type any exact model ID without spaces.</p>
             </div>
             <div class="field">
-              <label for="provider-key">API Key</label>
-              <input id="provider-key" name="apiKey" type="password" maxlength="400" autocomplete="new-password" placeholder="Paste API key">
-              <p id="provider-key-help" class="provider-key-note">Encrypted server-side with APP_SECRET and never written to browser storage.</p>
+              <label for="provider-key">API Key (optional at start — stays visible)</label>
+              <div class="input-row">
+                <input id="provider-key" name="apiKey" type="text" maxlength="400" autocomplete="off" spellcheck="false" placeholder="Paste key now or leave blank for later">
+                <button id="toggle-provider-key" type="button" aria-pressed="true">Hide</button>
+              </div>
+              <p id="provider-key-help" class="provider-key-note">Visible while editing and stays shown after saving. Leave blank to add just the name/model now and paste the key later.</p>
             </div>
             <div class="field">
               <label for="provider-priority">Failover Priority (1 = highest)</label>
@@ -1498,9 +1614,93 @@ ${sharedStyles}
           </div>
           <div class="actions">
             <button id="save-provider" class="primary" type="submit">Add AI Worker</button>
+            <button id="test-provider-btn" type="button">Test This AI</button>
+            <button id="clear-provider-key-btn" type="button" class="hidden">Clear Key</button>
+            <button id="delete-provider-btn" type="button" class="danger hidden">Delete AI Worker</button>
           </div>
         </form>
+
+        <div id="delete-provider-confirm" class="confirm-inline hidden" role="alert">
+          <p id="delete-provider-confirm-text">Delete this AI worker from the shared Neon database? Any linked usage history will be unlinked cleanly.</p>
+          <button id="confirm-delete-provider-btn" class="danger" type="button">Confirm Delete</button>
+          <button id="cancel-delete-provider-btn" type="button">Cancel</button>
+        </div>
+
         <div id="provider-notice" class="notice" role="status" aria-live="polite"></div>
+        <div id="provider-test-output" class="test-output" aria-live="polite">
+          <div id="provider-test-meta" class="test-meta"></div>
+          <div id="provider-test-reply"></div>
+        </div>
+
+        <details id="bulk-details" class="doc-details">
+          <summary><span>Add 10 OpenRouter Models at Once (Batch Builder)</span><span>Expand ▾</span></summary>
+          <p class="panel-copy">Check up to 10 OpenRouter models (or paste your own model IDs below). Leave the shared API key blank to create names/models first and paste keys later, or paste 1 OpenRouter key once to configure all of them together.</p>
+          <div class="sample-row">
+            <button id="bulk-select-all" type="button">Select All 10</button>
+            <button id="bulk-clear-all" type="button">Clear Selection</button>
+          </div>
+          <div id="bulk-presets" class="bulk-grid" aria-label="10 OpenRouter starter models"></div>
+          <div class="form-grid">
+            <div class="field full">
+              <label for="bulk-custom-models">Extra Model IDs (optional, one per line)</label>
+              <textarea id="bulk-custom-models" placeholder="Optional custom lines:&#10;anthropic/claude-3.7-sonnet&#10;Fast Llama | meta-llama/llama-3.3-70b-instruct"></textarea>
+              <p class="field-doc">Format each line as <code>model_id</code> or <code>Custom Name | model_id</code>.</p>
+            </div>
+            <div class="field">
+              <label for="bulk-type">Batch Provider</label>
+              <select id="bulk-type">
+                <option value="openrouter">OpenRouter (https://openrouter.ai/api/v1)</option>
+                <option value="openai">OpenAI (https://api.openai.com/v1)</option>
+                <option value="groq">Groq (https://api.groq.com/openai/v1)</option>
+                <option value="deepseek">DeepSeek (https://api.deepseek.com/v1)</option>
+                <option value="gemini">Gemini (OpenAI-compatible)</option>
+                <option value="together">Together (https://api.together.xyz/v1)</option>
+              </select>
+            </div>
+            <div class="field">
+              <label for="bulk-api-key">Shared API Key (optional)</label>
+              <div class="input-row">
+                <input id="bulk-api-key" type="text" maxlength="400" autocomplete="off" spellcheck="false" placeholder="Optional — leave blank to add keys later">
+                <button id="toggle-bulk-key" type="button" aria-pressed="true">Hide</button>
+              </div>
+            </div>
+          </div>
+          <div class="actions">
+            <button id="bulk-add-button" class="primary" type="button">Add Selected Models to Pool</button>
+          </div>
+          <div id="bulk-notice" class="notice" role="status" aria-live="polite"></div>
+        </details>
+      </div>
+
+      <div class="panel" aria-label="Live bot tester">
+        <div class="panel-head">
+          <div>
+            <h2>Test Bot End-to-End</h2>
+            <p class="panel-copy">Send a dry-run test message directly through your active persona, commands (<code>!help</code>, <code>!search</code>, <code>!persona</code>), and AI worker failover pool—no second WhatsApp phone needed.</p>
+          </div>
+        </div>
+        <div class="sample-row">
+          <button type="button" class="bot-sample" data-sample="Hello! Who are you and which AI model is replying?">Hello!</button>
+          <button type="button" class="bot-sample" data-sample="!help">!help</button>
+          <button type="button" class="bot-sample" data-sample="!persona">!persona</button>
+          <button type="button" class="bot-sample" data-sample="!search latest tech news">!search news</button>
+        </div>
+        <form id="bot-test-form">
+          <div class="form-grid">
+            <div class="field full">
+              <label for="bot-test-message">Test Message</label>
+              <input id="bot-test-message" maxlength="2000" placeholder="Type a WhatsApp test message or !command…" value="Hello! Confirm which AI worker is replying." required>
+            </div>
+          </div>
+          <div class="actions">
+            <button id="bot-test-run" class="primary" type="submit">Test Bot Now</button>
+          </div>
+        </form>
+        <div id="bot-test-notice" class="notice" role="status" aria-live="polite"></div>
+        <div id="bot-test-output" class="test-output" aria-live="polite">
+          <div id="bot-test-meta" class="test-meta"></div>
+          <div id="bot-test-reply"></div>
+        </div>
       </div>
     </section>
 
@@ -1588,6 +1788,19 @@ ${sharedPwaScript}
       custom: { name: "Custom Provider", baseUrl: "https://", model: "" }
     };
 
+    const OPENROUTER_STARTER_MODELS = [
+      { name: "OR GPT-4o Mini", model: "openai/gpt-4o-mini" },
+      { name: "OR GPT-4.1 Mini", model: "openai/gpt-4.1-mini" },
+      { name: "OR Claude 3.5 Haiku", model: "anthropic/claude-3.5-haiku" },
+      { name: "OR Gemini 2.5 Flash", model: "google/gemini-2.5-flash" },
+      { name: "OR Gemini 2.5 Pro", model: "google/gemini-2.5-pro-preview" },
+      { name: "OR DeepSeek V3", model: "deepseek/deepseek-chat-v3-0324" },
+      { name: "OR DeepSeek R1", model: "deepseek/deepseek-r1" },
+      { name: "OR Llama 3.3 70B", model: "meta-llama/llama-3.3-70b-instruct" },
+      { name: "OR Qwen 2.5 72B", model: "qwen/qwen-2.5-72b-instruct" },
+      { name: "OR Mistral Small 3.1", model: "mistralai/mistral-small-3.1-24b-instruct" }
+    ];
+
     let providers = [];
     let editingProviderId = null;
     let cloneSourceName = "";
@@ -1600,6 +1813,8 @@ ${sharedPwaScript}
     let lastSyncedSignature = "";
     let autosaveDebounceTimer = null;
     let disconnectResetTimer = null;
+    let deleteProviderResetTimer = null;
+    const providerTestResults = new Map();
     const inMemoryPendingKeys = new Map();
 
     function readJsonStorage(key, fallback) {
@@ -1750,10 +1965,7 @@ ${sharedPwaScript}
       }
       const key = String(apiKeyValue || "").replace(/^Bearer\\s+/i, "").trim();
       if (key && (key.length < 8 || key.length > 400)) {
-        return "API key must be 8–400 characters.";
-      }
-      if (!v.id && !key) {
-        return "Paste an API key for a new AI worker.";
+        return "API key must be 8–400 characters (or leave blank to add it later).";
       }
       return null;
     }
@@ -1807,8 +2019,113 @@ ${sharedPwaScript}
     }
 
     function saveSnapshot(partial) {
+      const sanitized = { ...partial };
+      if (Array.isArray(sanitized.providers)) {
+        // Never persist plaintext API keys in localStorage; keys load back in memory when online.
+        sanitized.providers = sanitized.providers.map((item) => {
+          const copy = { ...item };
+          delete copy.apiKey;
+          return copy;
+        });
+      }
       const current = readJsonStorage(SNAPSHOT_KEY, {});
-      writeJsonStorage(SNAPSHOT_KEY, { ...current, ...partial });
+      writeJsonStorage(SNAPSHOT_KEY, { ...current, ...sanitized });
+    }
+
+    function formatKeyPreview(provider) {
+      if (provider.apiKey && provider.apiKey.length > 10) {
+        return "Key: " + provider.apiKey.slice(0, 8) + "…" + provider.apiKey.slice(-4);
+      }
+      if (provider.apiKey) return "Key: " + provider.apiKey;
+      if (provider.hasApiKey) return "Key saved in Neon";
+      return "No key yet (tap to paste)";
+    }
+
+    function resetDeleteProviderConfirm() {
+      $("delete-provider-confirm").classList.add("hidden");
+      if (deleteProviderResetTimer) {
+        clearTimeout(deleteProviderResetTimer);
+        deleteProviderResetTimer = null;
+      }
+    }
+
+    async function runSingleProviderTest(providerObj, cardResultEl, buttonEl) {
+      if (navigator.onLine === false) {
+        notice("provider-notice", "You are offline. Reconnect to run a live AI worker test.", true);
+        return;
+      }
+      if (buttonEl) {
+        buttonEl.disabled = true;
+        buttonEl.textContent = "Testing…";
+      }
+      clearNotice("provider-notice");
+      try {
+        const body = providerObj
+          ? { id: providerObj.id, apiKey: providerObj.apiKey || "" }
+          : { ...currentProviderFormValues(), apiKey: $("provider-key").value };
+        const data = await api("/admin/api/providers/test", { method: "POST", body });
+        const targetId = providerObj ? providerObj.id : editingProviderId;
+        if (targetId) {
+          providerTestResults.set(targetId, data);
+        }
+        if (cardResultEl) {
+          cardResultEl.className = "provider-card-result " + (data.ok ? "ok" : "err");
+          cardResultEl.textContent = data.ok
+            ? "Tested OK (" + data.latencyMs + "ms): " + String(data.reply || "").slice(0, 90)
+            : "Test failed (" + data.latencyMs + "ms): " + (data.error || "Unknown error");
+        }
+        $("provider-test-output").className = "test-output visible " + (data.ok ? "ok" : "err");
+        $("provider-test-meta").textContent = (providerObj ? providerObj.name : ($("provider-name").value.trim() || "AI Worker")) +
+          " · " + (data.model || "model") + " · " + data.latencyMs + "ms · " + (data.ok ? "PASS" : "FAILED");
+        $("provider-test-reply").textContent = data.ok ? (data.reply || "OK") : (data.error || "Request failed.");
+        if (targetId) {
+          const item = providers.find((p) => p.id === targetId);
+          if (item) item.lastStatus = data.ok ? "healthy" : "error";
+        }
+      } catch (err) {
+        if (cardResultEl) {
+          cardResultEl.className = "provider-card-result err";
+          cardResultEl.textContent = err.message || "Test could not run.";
+        }
+        $("provider-test-output").className = "test-output visible err";
+        $("provider-test-meta").textContent = "AI Worker Test Error";
+        $("provider-test-reply").textContent = err.message || "Test could not run.";
+      } finally {
+        if (buttonEl) {
+          buttonEl.disabled = false;
+          buttonEl.textContent = "Test AI";
+        }
+      }
+    }
+
+    async function deleteWorkerById(id, name) {
+      if (navigator.onLine === false) {
+        notice("provider-notice", "You are offline. Reconnect to delete an AI worker from Neon.", true);
+        return;
+      }
+      if (!id || String(id).startsWith("pending_")) {
+        const remaining = getPendingQueue().filter((q) => ("pending_" + q.queueId) !== id);
+        setPendingQueue(remaining);
+        providers = providers.filter((p) => p.id !== id);
+        saveSnapshot({ providers });
+        setProviderForm(providers[0] || null, null, true);
+        return;
+      }
+      try {
+        await api("/admin/api/providers/delete", { method: "POST", body: { id } });
+        resetDeleteProviderConfirm();
+        providerTestResults.delete(id);
+        providers = providers.filter((p) => p.id !== id);
+        saveSnapshot({ providers });
+        if (editingProviderId === id) {
+          editingProviderId = null;
+          providerDraftDirty = false;
+        }
+        notice("provider-notice", "Deleted AI worker '" + name + "' from Neon.", false);
+        await loadProviders(providers[0] ? providers[0].id : null);
+      } catch (err) {
+        notice("provider-notice", err.message || "Could not delete AI worker.", true);
+      }
     }
 
     function renderProviderCards(activeId) {
@@ -1819,14 +2136,17 @@ ${sharedPwaScript}
       if (!providers.length) {
         const empty = document.createElement("div");
         empty.className = "callout";
-        empty.textContent = "No saved AI workers yet. Fill in the form below and tap Add AI Worker to configure your first model.";
+        empty.textContent = "No saved AI workers yet. Fill in the form below or expand 'Add 10 OpenRouter Models at Once' to get started.";
         container.append(empty);
         return;
       }
       for (const provider of providers) {
-        const card = document.createElement("button");
-        card.type = "button";
+        const card = document.createElement("div");
         card.className = "provider-card" + (provider.id === activeId ? " active" : "");
+
+        const selectBtn = document.createElement("button");
+        selectBtn.type = "button";
+        selectBtn.className = "provider-card-select";
 
         const top = document.createElement("div");
         top.className = "provider-card-top";
@@ -1836,20 +2156,95 @@ ${sharedPwaScript}
         title.textContent = "#" + provider.priority + " · " + provider.name;
 
         const stateText = document.createElement("span");
-        stateText.className = "provider-state-text" + (provider.enabled ? "" : " paused");
-        stateText.textContent = provider.enabled ? "Active" : "Paused";
+        if (!provider.enabled) {
+          stateText.className = "provider-state-text paused";
+          stateText.textContent = "Paused";
+        } else if (!provider.hasApiKey) {
+          stateText.className = "provider-state-text warn";
+          stateText.textContent = "Needs key";
+        } else if (provider.lastStatus === "healthy") {
+          stateText.className = "provider-state-text";
+          stateText.textContent = "Tested OK";
+        } else if (provider.lastStatus === "error") {
+          stateText.className = "provider-state-text paused";
+          stateText.textContent = "Test error";
+        } else {
+          stateText.className = "provider-state-text";
+          stateText.textContent = "Active";
+        }
 
         top.append(title, stateText);
 
         const meta = document.createElement("span");
         meta.className = "provider-card-meta";
-        meta.textContent = provider.providerType + " · " + provider.defaultModel + (provider.hasApiKey ? " · Key saved" : " · Missing key");
+        meta.textContent = provider.providerType + " · " + provider.defaultModel + " · " + formatKeyPreview(provider);
 
-        card.append(top, meta);
-        card.addEventListener("click", () => {
+        selectBtn.append(top, meta);
+        selectBtn.addEventListener("click", () => {
           $("provider-select").value = provider.id;
           setProviderForm(provider, null, true);
         });
+
+        const resultEl = document.createElement("div");
+        const cachedTest = providerTestResults.get(provider.id);
+        if (cachedTest) {
+          resultEl.className = "provider-card-result " + (cachedTest.ok ? "ok" : "err");
+          resultEl.textContent = cachedTest.ok
+            ? "Tested OK (" + cachedTest.latencyMs + "ms): " + String(cachedTest.reply || "").slice(0, 90)
+            : "Test failed (" + cachedTest.latencyMs + "ms): " + (cachedTest.error || "Failed");
+        } else {
+          resultEl.className = "provider-card-result hidden";
+        }
+
+        const actionsRow = document.createElement("div");
+        actionsRow.className = "provider-card-actions";
+
+        const testBtn = document.createElement("button");
+        testBtn.type = "button";
+        testBtn.textContent = "Test AI";
+        testBtn.addEventListener("click", (e) => {
+          e.stopPropagation();
+          resultEl.classList.remove("hidden");
+          runSingleProviderTest(provider, resultEl, testBtn);
+        });
+
+        const editBtn = document.createElement("button");
+        editBtn.type = "button";
+        editBtn.textContent = provider.hasApiKey ? "Edit" : "Add Key";
+        editBtn.addEventListener("click", (e) => {
+          e.stopPropagation();
+          $("provider-select").value = provider.id;
+          setProviderForm(provider, null, true);
+          if (!provider.hasApiKey) $("provider-key").focus();
+          else $("provider-name").focus();
+        });
+
+        const delBtn = document.createElement("button");
+        delBtn.type = "button";
+        delBtn.className = "danger";
+        delBtn.textContent = "Delete";
+        let delArmed = false;
+        let delArmTimer = null;
+        delBtn.addEventListener("click", async (e) => {
+          e.stopPropagation();
+          if (!delArmed) {
+            delArmed = true;
+            delBtn.textContent = "Confirm?";
+            if (delArmTimer) clearTimeout(delArmTimer);
+            delArmTimer = setTimeout(() => {
+              delArmed = false;
+              delBtn.textContent = "Delete";
+            }, 4000);
+            return;
+          }
+          if (delArmTimer) clearTimeout(delArmTimer);
+          delBtn.disabled = true;
+          delBtn.textContent = "Deleting…";
+          await deleteWorkerById(provider.id, provider.name);
+        });
+
+        actionsRow.append(testBtn, editBtn, delBtn);
+        card.append(selectBtn, resultEl, actionsRow);
         container.append(card);
       }
     }
@@ -1867,7 +2262,7 @@ ${sharedPwaScript}
       for (const provider of providers) {
         const option = document.createElement("option");
         option.value = provider.id;
-        option.textContent = "#" + provider.priority + " · " + provider.name + " (" + provider.providerType + ")" + (provider.enabled ? "" : " · paused");
+        option.textContent = "#" + provider.priority + " · " + provider.name + " (" + provider.providerType + ")" + (provider.hasApiKey ? "" : " · needs key") + (provider.enabled ? "" : " · paused");
         select.append(option);
       }
       if (selectedId && providers.some((p) => p.id === selectedId)) {
@@ -1878,18 +2273,23 @@ ${sharedPwaScript}
     function updateProviderModeUi(provider, customCloneLabel) {
       renderProviderCards(editingProviderId);
       $("clone-provider").classList.toggle("hidden", !provider);
+      $("delete-provider-btn").classList.toggle("hidden", !provider);
+      $("clear-provider-key-btn").classList.toggle("hidden", !(provider && provider.hasApiKey));
+      resetDeleteProviderConfirm();
       $("provider-mode-text").textContent = provider
         ? "Editing Saved AI Worker: " + provider.name
         : (customCloneLabel ? "Adding Another Key Like " + customCloneLabel : "Creating New AI Worker");
 
-      $("provider-key").required = !provider;
-      $("provider-key").placeholder = provider ? "Leave blank to keep encrypted key" : "Paste your provider API key";
+      $("provider-key").required = false;
+      $("provider-key").placeholder = provider
+        ? (provider.hasApiKey ? "Saved key shown here (paste to replace)" : "Paste API key to activate this worker")
+        : "Paste API key now or leave blank for later";
       $("provider-key-help").textContent = provider
-        ? (provider.hasApiKey ? "Encrypted key saved in Neon. Leave blank to keep it, or paste a new key to rotate." : "No key saved yet. Paste an API key before saving.")
-        : "Encrypted server-side with APP_SECRET before writing to Neon.";
+        ? (provider.hasApiKey ? "Saved key is shown directly above while signed in and stays visible after saving." : "No key saved yet. Paste an API key whenever ready — 2s autosave will sync it.")
+        : "Optional when creating: start with names/models first, then paste keys later.";
       $("provider-key-note").textContent = provider
-        ? (provider.hasApiKey ? "Status: Key configured and encrypted. Changes auto-save every 2s while online." : "Status: Missing API key.")
-        : "Creating a new AI worker entry. Form fields auto-save locally every 2s.";
+        ? (provider.hasApiKey ? "Status: Key configured and active on this admin session. Edits auto-save every 2s." : "Status: Waiting for API key (skipped safely in WhatsApp replies until key is added).")
+        : "Creating a new AI worker entry. Name/model drafts auto-save locally every 2s.";
       $("save-provider").textContent = provider ? "Save Changes" : "Add AI Worker";
     }
 
@@ -1906,6 +2306,10 @@ ${sharedPwaScript}
         $("provider-model").value = provider.defaultModel;
         $("provider-priority").value = String(provider.priority);
         $("provider-enabled").checked = Boolean(provider.enabled);
+        // Keep the saved key visible on the dashboard instead of disappearing!
+        if (clearDirty !== false) {
+          $("provider-key").value = provider.apiKey || "";
+        }
         lastSyncedSignature = providerSignature(provider);
       } else if (cloneSource) {
         $("provider-name").value = nextUniqueProviderName(cloneSource.name);
@@ -1914,6 +2318,7 @@ ${sharedPwaScript}
         $("provider-model").value = cloneSource.defaultModel;
         $("provider-priority").value = String(nextPriority());
         $("provider-enabled").checked = true;
+        if (clearDirty !== false) $("provider-key").value = "";
         lastSyncedSignature = "";
       } else {
         $("provider-name").value = nextUniqueProviderName(preset.name);
@@ -1922,12 +2327,12 @@ ${sharedPwaScript}
         $("provider-model").value = preset.model;
         $("provider-priority").value = String(nextPriority());
         $("provider-enabled").checked = true;
+        if (clearDirty !== false) $("provider-key").value = "";
         lastSyncedSignature = "";
       }
 
       if (clearDirty !== false) {
         providerDraftDirty = false;
-        $("provider-key").value = "";
         inMemoryPendingKeys.delete("__active_key__");
       }
       updateProviderModeUi(provider, cloneSourceName);
@@ -1998,8 +2403,7 @@ ${sharedPwaScript}
 
       for (const item of queue) {
         const memoryKey = inMemoryPendingKeys.get(item.queueId) || "";
-        if (!item.id && !memoryKey) {
-          // New worker created offline before page reload cannot store key in localStorage for security.
+        if (!item.id && item.needsKeyFromMemory && !memoryKey) {
           needsKeyRecovery = item;
           continue;
         }
@@ -2057,8 +2461,11 @@ ${sharedPwaScript}
 
       const values = currentProviderFormValues();
       const rawKey = $("provider-key").value;
+      const currentSaved = providers.find((p) => p.id === editingProviderId);
+      const savedKey = currentSaved ? (currentSaved.apiKey || "") : "";
+      const keyChanged = rawKey.trim() !== savedKey.trim();
       const sig = providerSignature(values);
-      if (sig === lastSyncedSignature && !rawKey.trim()) {
+      if (sig === lastSyncedSignature && !keyChanged) {
         providerDraftDirty = false;
         persistDraftToLocal(false);
         return;
@@ -2071,10 +2478,6 @@ ${sharedPwaScript}
       try {
         const body = { ...values, apiKey: rawKey };
         const data = await api("/admin/api/providers/save", { method: "POST", body });
-        if (rawKey.trim()) {
-          $("provider-key").value = "";
-          inMemoryPendingKeys.delete("__active_key__");
-        }
         providerDraftDirty = false;
         lastSyncedSignature = providerSignature(data.provider);
         const idx = providers.findIndex((p) => p.id === data.provider.id);
@@ -2418,6 +2821,221 @@ ${sharedPwaScript}
       }
     });
 
+    function bindSecretVisibility(buttonId, inputId) {
+      const btn = $(buttonId);
+      const input = $(inputId);
+      if (!btn || !input) return;
+      btn.addEventListener("click", () => {
+        const isText = input.type === "text";
+        input.type = isText ? "password" : "text";
+        btn.textContent = isText ? "Show" : "Hide";
+        btn.setAttribute("aria-pressed", isText ? "false" : "true");
+      });
+    }
+    bindSecretVisibility("toggle-provider-key", "provider-key");
+    bindSecretVisibility("toggle-bulk-key", "bulk-api-key");
+
+    function renderBulkPresets() {
+      const container = $("bulk-presets");
+      if (!container) return;
+      container.replaceChildren();
+      for (const preset of OPENROUTER_STARTER_MODELS) {
+        const label = document.createElement("label");
+        label.className = "bulk-chip";
+        const cb = document.createElement("input");
+        cb.type = "checkbox";
+        cb.value = preset.model;
+        cb.setAttribute("data-bulk-name", preset.name);
+        const span = document.createElement("span");
+        span.textContent = preset.name + " · " + preset.model;
+        label.append(cb, span);
+        container.append(label);
+      }
+    }
+    renderBulkPresets();
+
+    $("bulk-select-all").addEventListener("click", () => {
+      document.querySelectorAll("#bulk-presets input[type='checkbox']").forEach((cb) => {
+        cb.checked = true;
+      });
+    });
+    $("bulk-clear-all").addEventListener("click", () => {
+      document.querySelectorAll("#bulk-presets input[type='checkbox']").forEach((cb) => {
+        cb.checked = false;
+      });
+    });
+
+    $("bulk-add-button").addEventListener("click", async function () {
+      clearNotice("bulk-notice");
+      if (navigator.onLine === false) {
+        notice("bulk-notice", "You are offline. Reconnect to batch-add models to Neon.", true);
+        return;
+      }
+      const items = [];
+      document.querySelectorAll("#bulk-presets input[type='checkbox']:checked").forEach((cb) => {
+        items.push({
+          name: cb.getAttribute("data-bulk-name") || "",
+          defaultModel: cb.value
+        });
+      });
+
+      const customLines = $("bulk-custom-models").value.split(/\\r?\\n/);
+      for (const rawLine of customLines) {
+        const line = rawLine.trim();
+        if (!line) continue;
+        if (line.includes("|")) {
+          const parts = line.split("|");
+          const customName = parts[0].trim();
+          const modelId = parts.slice(1).join("|").trim();
+          if (modelId) items.push({ name: customName, defaultModel: modelId });
+        } else {
+          items.push({ defaultModel: line });
+        }
+      }
+
+      if (!items.length) {
+        notice("bulk-notice", "Select at least 1 model checkbox or type model IDs above.", true);
+        return;
+      }
+      if (items.length > 25) {
+        notice("bulk-notice", "Add up to 25 models per batch (" + items.length + " selected).", true);
+        return;
+      }
+
+      const batchType = $("bulk-type").value;
+      const preset = PROVIDER_PRESETS[batchType] || PROVIDER_PRESETS.openrouter;
+      const sharedKey = $("bulk-api-key").value;
+
+      this.disabled = true;
+      this.textContent = "Adding " + items.length + " models…";
+      try {
+        const data = await api("/admin/api/providers/bulk-save", {
+          method: "POST",
+          body: {
+            providerType: batchType,
+            baseUrl: preset.baseUrl,
+            apiKey: sharedKey,
+            enabled: true,
+            startPriority: nextPriority(),
+            items
+          }
+        });
+        $("bulk-custom-models").value = "";
+        notice("bulk-notice", "Added " + data.createdCount + " AI worker(s) to Neon!" + (sharedKey.trim() ? "" : " Tap any card above whenever you want to paste its API key."), false);
+        await loadProviders(data.providers && data.providers[0] ? data.providers[0].id : editingProviderId);
+      } catch (error) {
+        notice("bulk-notice", error.message || "Batch add could not be completed.", true);
+      } finally {
+        this.disabled = false;
+        this.textContent = "Add Selected Models to Pool";
+      }
+    });
+
+    $("openrouter-quick-pick").addEventListener("change", function () {
+      if (!this.value) return;
+      $("provider-model").value = this.value;
+      if ($("provider-type").value === "custom") {
+        $("provider-type").value = "openrouter";
+        $("provider-url").value = PROVIDER_PRESETS.openrouter.baseUrl;
+      }
+      if (!editingProviderId) {
+        const shortModel = this.value.split("/").pop() || "OpenRouter";
+        $("provider-name").value = nextUniqueProviderName(shortModel);
+      }
+      this.value = "";
+      providerDraftDirty = true;
+      scheduleAutosave();
+    });
+
+    $("test-provider-btn").addEventListener("click", () => {
+      runSingleProviderTest(null, null, $("test-provider-btn"));
+    });
+
+    $("clear-provider-key-btn").addEventListener("click", async function () {
+      if (!editingProviderId) return;
+      clearNotice("provider-notice");
+      if (navigator.onLine === false) {
+        notice("provider-notice", "You are offline. Reconnect to clear a saved key.", true);
+        return;
+      }
+      this.disabled = true;
+      try {
+        const values = currentProviderFormValues();
+        const data = await api("/admin/api/providers/save", {
+          method: "POST",
+          body: { ...values, apiKey: "", clearApiKey: true }
+        });
+        $("provider-key").value = "";
+        notice("provider-notice", "API key cleared for '" + data.provider.name + "'. Paste a new key whenever ready.", false);
+        await loadProviders(data.provider.id);
+      } catch (error) {
+        notice("provider-notice", error.message || "Could not clear API key.", true);
+      } finally {
+        this.disabled = false;
+      }
+    });
+
+    $("delete-provider-btn").addEventListener("click", () => {
+      if (!editingProviderId) return;
+      const current = providers.find((p) => p.id === editingProviderId);
+      $("delete-provider-confirm-text").textContent =
+        "Delete AI worker '" + (current ? current.name : "selected worker") + "' from Neon? Any linked usage history will be unlinked cleanly.";
+      $("delete-provider-confirm").classList.remove("hidden");
+      if (deleteProviderResetTimer) clearTimeout(deleteProviderResetTimer);
+      deleteProviderResetTimer = setTimeout(resetDeleteProviderConfirm, 8000);
+    });
+    $("cancel-delete-provider-btn").addEventListener("click", resetDeleteProviderConfirm);
+    $("confirm-delete-provider-btn").addEventListener("click", async function () {
+      if (!editingProviderId) return;
+      const current = providers.find((p) => p.id === editingProviderId);
+      this.disabled = true;
+      await deleteWorkerById(editingProviderId, current ? current.name : "AI Worker");
+      this.disabled = false;
+    });
+
+    document.querySelectorAll(".bot-sample").forEach((btn) => {
+      btn.addEventListener("click", () => {
+        $("bot-test-message").value = btn.getAttribute("data-sample") || "";
+        $("bot-test-message").focus();
+      });
+    });
+
+    $("bot-test-form").addEventListener("submit", async function (event) {
+      event.preventDefault();
+      clearNotice("bot-test-notice");
+      if (navigator.onLine === false) {
+        notice("bot-test-notice", "You are offline. Reconnect to run a live bot test.", true);
+        return;
+      }
+      const message = $("bot-test-message").value.trim();
+      if (!message) {
+        notice("bot-test-notice", "Enter a test message first.", true);
+        return;
+      }
+      $("bot-test-run").disabled = true;
+      $("bot-test-run").textContent = "Testing Bot…";
+      try {
+        const data = await api("/admin/api/bot/test", {
+          method: "POST",
+          body: { message, phoneNumber: $("wa-phone").value.trim() }
+        });
+        $("bot-test-output").className = "test-output visible " + (data.ok ? "ok" : "err");
+        const who = data.providerName ? (data.providerName + " (" + data.model + ")") : (data.mode === "command" ? "Built-in Command" : "Bot Pool");
+        $("bot-test-meta").textContent = who + " · " + data.latencyMs + "ms · " + (data.ok ? "REPLIED" : "FAILED");
+        let bodyText = data.ok ? (data.reply || "OK") : (data.error || "Bot test failed.");
+        if (data.warning) bodyText += "\\n\\nNote: " + data.warning;
+        if (Array.isArray(data.attempts) && data.attempts.length > 1) {
+          bodyText += "\\n\\nFailover trace:\\n" + data.attempts.map((a) => "• " + a.name + " (" + a.model + "): " + (a.ok ? "OK " + a.latencyMs + "ms" : a.error)).join("\\n");
+        }
+        $("bot-test-reply").textContent = bodyText;
+      } catch (error) {
+        notice("bot-test-notice", error.message || "Bot test could not run.", true);
+      } finally {
+        $("bot-test-run").disabled = false;
+        $("bot-test-run").textContent = "Test Bot Now";
+      }
+    });
+
     $("wa-phone").addEventListener("input", () => {
       waPhoneDirty = true;
       scheduleAutosave();
@@ -2443,6 +3061,7 @@ ${sharedPwaScript}
       const current = providers.find((item) => item.id === editingProviderId);
       $("provider-select").value = "";
       setProviderForm(null, current || null, false);
+      $("provider-key").value = "";
       providerDraftDirty = true;
       persistDraftToLocal(true);
       $("provider-key").focus();
@@ -2485,7 +3104,6 @@ ${sharedPwaScript}
       if (navigator.onLine === false) {
         enqueueProviderOperation(values, apiKey);
         providerDraftDirty = false;
-        if (apiKey.trim()) $("provider-key").value = "";
         persistDraftToLocal(false);
         notice("provider-notice", "Offline — saved locally and queued. Will sync to Neon automatically when connection returns.", false);
         return;
@@ -2497,11 +3115,14 @@ ${sharedPwaScript}
         const body = { ...values, apiKey };
         if (!values.id || String(values.id).startsWith("pending_")) delete body.id;
         const data = await api("/admin/api/providers/save", { method: "POST", body });
-        $("provider-key").value = "";
+        // Keep the saved/pasted API key visible in #provider-key so it doesn't vanish from dashboard!
+        $("provider-key").value = data.provider.apiKey || apiKey;
         inMemoryPendingKeys.delete("__active_key__");
         providerDraftDirty = false;
         lastSyncedSignature = providerSignature(data.provider);
-        notice("provider-notice", "AI worker encrypted and saved to the shared Neon database.", false);
+        notice("provider-notice", data.provider.hasApiKey
+          ? "AI worker and key saved to the shared Neon database."
+          : "AI worker saved without a key yet — paste its API key whenever ready.", false);
         await loadProviders(data.provider.id);
         persistDraftToLocal(false);
         updateAutosaveIndicator("Synced · " + formatClock(), "synced");
@@ -2509,7 +3130,6 @@ ${sharedPwaScript}
         if (error && error.offline) {
           enqueueProviderOperation(values, apiKey);
           providerDraftDirty = false;
-          if (apiKey.trim()) $("provider-key").value = "";
           persistDraftToLocal(false);
           notice("provider-notice", "Connection lost — saved locally and queued for automatic sync.", false);
         } else {

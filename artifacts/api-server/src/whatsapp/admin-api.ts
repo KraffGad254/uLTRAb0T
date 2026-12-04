@@ -2,7 +2,8 @@ import crypto from 'node:crypto';
 import http from 'node:http';
 import QRCode from 'qrcode';
 import type { Pool } from 'pg';
-import { encryptWorkerSecret } from './neon-auth-state.js';
+import { decryptWorkerSecret, encryptWorkerSecret } from './neon-auth-state.js';
+import { runBotDryRunTest, testSingleAiProvider } from './ai-router.js';
 import {
   adminPinConfigured,
   claimInitialAdminPin,
@@ -16,10 +17,11 @@ import {
 import { securityHeaders } from './admin-page.js';
 import type { WhatsAppSessionManager } from './session-manager.js';
 
-const MAX_BODY_BYTES = 32 * 1024;
+const MAX_BODY_BYTES = 64 * 1024;
+const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i;
 const providerTypes = new Set(['openrouter', 'openai', 'groq', 'deepseek', 'gemini', 'together', 'custom']);
 const providerFields =
-  'id::text AS id, name, provider_type, base_url, default_model, priority, enabled, (encrypted_api_key <> \'\') AS has_api_key';
+  'id::text AS id, name, provider_type, base_url, default_model, priority, enabled, last_status, encrypted_api_key, (encrypted_api_key <> \'\') AS has_api_key';
 
 type JsonObject = Record<string, unknown>;
 type AdminConnection = {
@@ -157,7 +159,7 @@ async function getOrCreateConnection(
   return connection;
 }
 
-function safeProvider(row: {
+type ProviderRow = {
   id: string;
   name: string;
   provider_type: string;
@@ -165,8 +167,20 @@ function safeProvider(row: {
   default_model: string;
   priority: number;
   enabled: boolean;
+  last_status: string | null;
+  encrypted_api_key: string | null;
   has_api_key: boolean;
-}) {
+};
+
+function safeProvider(row: ProviderRow) {
+  let apiKey = '';
+  if (row.encrypted_api_key) {
+    try {
+      apiKey = decryptWorkerSecret(row.encrypted_api_key);
+    } catch {
+      apiKey = '';
+    }
+  }
   return {
     id: row.id,
     name: row.name,
@@ -175,28 +189,38 @@ function safeProvider(row: {
     defaultModel: row.default_model,
     priority: row.priority,
     enabled: row.enabled,
+    lastStatus: row.last_status ?? (row.has_api_key ? 'configured' : 'needs_key'),
     hasApiKey: row.has_api_key,
+    apiKey,
   };
 }
 
+function validateHttpsBaseUrl(baseUrl: string): boolean {
+  try {
+    const parsedUrl = new URL(baseUrl);
+    return (
+      parsedUrl.protocol === 'https:' &&
+      !parsedUrl.username &&
+      !parsedUrl.password &&
+      !parsedUrl.search &&
+      !parsedUrl.hash
+    );
+  } catch {
+    return false;
+  }
+}
+
 async function listProviders(pool: Pool, res: http.ServerResponse): Promise<void> {
-  const result = await pool.query<{
-    id: string;
-    name: string;
-    provider_type: string;
-    base_url: string;
-    default_model: string;
-    priority: number;
-    enabled: boolean;
-    has_api_key: boolean;
-  }>(`SELECT ${providerFields} FROM ai_providers ORDER BY priority ASC, name ASC`);
+  const result = await pool.query<ProviderRow>(
+    `SELECT ${providerFields} FROM ai_providers ORDER BY priority ASC, name ASC`
+  );
   sendJson(res, 200, { providers: result.rows.map(safeProvider) });
 }
 
 async function saveProvider(pool: Pool, body: JsonObject, res: http.ServerResponse): Promise<void> {
   const idValue = body.id;
   const id = typeof idValue === 'string' && idValue.trim() ? idValue.trim() : null;
-  if (id && !/^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i.test(id)) {
+  if (id && !UUID_RE.test(id)) {
     sendJson(res, 400, { error: 'Select a valid existing provider.' });
     return;
   }
@@ -207,6 +231,7 @@ async function saveProvider(pool: Pool, body: JsonObject, res: http.ServerRespon
   const defaultModel = typeof body.defaultModel === 'string' ? body.defaultModel.trim() : '';
   const priority = Number(body.priority);
   const enabled = typeof body.enabled === 'boolean' ? body.enabled : true;
+  const clearApiKey = body.clearApiKey === true;
   const apiKeyRaw = body.apiKey;
 
   if (name.length < 2 || name.length > 60) {
@@ -225,15 +250,7 @@ async function saveProvider(pool: Pool, body: JsonObject, res: http.ServerRespon
     sendJson(res, 400, { error: 'Priority must be a whole number from 1 to 100.' });
     return;
   }
-
-  let parsedUrl: URL;
-  try {
-    parsedUrl = new URL(baseUrl);
-  } catch {
-    sendJson(res, 400, { error: 'Enter a valid provider URL.' });
-    return;
-  }
-  if (parsedUrl.protocol !== 'https:' || parsedUrl.username || parsedUrl.password || parsedUrl.search || parsedUrl.hash) {
+  if (!validateHttpsBaseUrl(baseUrl)) {
     sendJson(res, 400, { error: 'Provider URLs must use HTTPS and cannot contain credentials or query strings.' });
     return;
   }
@@ -247,17 +264,18 @@ async function saveProvider(pool: Pool, body: JsonObject, res: http.ServerRespon
     sendJson(res, 400, { error: 'Provider key must be between 8 and 400 characters.' });
     return;
   }
-  if (!id && !apiKey) {
-    sendJson(res, 400, { error: 'Enter an API key for a new provider.' });
-    return;
-  }
 
+  let existingHasKey = false;
   if (id) {
-    const existing = await pool.query<{ id: string }>('SELECT id::text AS id FROM ai_providers WHERE id = $1 LIMIT 1', [id]);
+    const existing = await pool.query<{ id: string; has_key: boolean }>(
+      'SELECT id::text AS id, (encrypted_api_key <> \'\') AS has_key FROM ai_providers WHERE id = $1 LIMIT 1',
+      [id]
+    );
     if (!existing.rows.length) {
       sendJson(res, 404, { error: 'That provider no longer exists. Refresh the page and try again.' });
       return;
     }
+    existingHasKey = existing.rows[0].has_key;
   }
 
   const duplicate = await pool.query<{ id: string }>(
@@ -275,20 +293,18 @@ async function saveProvider(pool: Pool, body: JsonObject, res: http.ServerRespon
     return;
   }
 
-  const encryptedApiKey = apiKey ? encryptWorkerSecret(apiKey) : null;
+  const encryptedApiKeyForUpdate = clearApiKey ? '' : apiKey ? encryptWorkerSecret(apiKey) : null;
+  const encryptedApiKeyForInsert = apiKey ? encryptWorkerSecret(apiKey) : '';
+  const nextStatus = clearApiKey
+    ? 'needs_key'
+    : apiKey || existingHasKey
+      ? 'configured'
+      : 'needs_key';
+
   let result;
   try {
     result = id
-      ? await pool.query<{
-          id: string;
-          name: string;
-          provider_type: string;
-          base_url: string;
-          default_model: string;
-          priority: number;
-          enabled: boolean;
-          has_api_key: boolean;
-        }>(
+      ? await pool.query<ProviderRow>(
           `UPDATE ai_providers
            SET name = $1,
                provider_type = $2,
@@ -297,26 +313,17 @@ async function saveProvider(pool: Pool, body: JsonObject, res: http.ServerRespon
                default_model = $5,
                priority = $6,
                enabled = $7,
-               last_status = 'configured',
+               last_status = $8,
                updated_at = NOW()
-           WHERE id = $8
+           WHERE id = $9
            RETURNING ${providerFields}`,
-          [name, providerType, baseUrl, encryptedApiKey, defaultModel, priority, enabled, id]
+          [name, providerType, baseUrl, encryptedApiKeyForUpdate, defaultModel, priority, enabled, nextStatus, id]
         )
-      : await pool.query<{
-          id: string;
-          name: string;
-          provider_type: string;
-          base_url: string;
-          default_model: string;
-          priority: number;
-          enabled: boolean;
-          has_api_key: boolean;
-        }>(
+      : await pool.query<ProviderRow>(
           `INSERT INTO ai_providers (name, provider_type, base_url, encrypted_api_key, default_model, priority, enabled, last_status)
-           VALUES ($1, $2, $3, $4, $5, $6, $7, 'configured')
+           VALUES ($1, $2, $3, $4, $5, $6, $7, $8)
            RETURNING ${providerFields}`,
-          [name, providerType, baseUrl, encryptedApiKey, defaultModel, priority, enabled]
+          [name, providerType, baseUrl, encryptedApiKeyForInsert, defaultModel, priority, enabled, nextStatus]
         );
   } catch (err) {
     if (err && typeof err === 'object' && 'code' in err && err.code === '23505') {
@@ -334,6 +341,282 @@ async function saveProvider(pool: Pool, body: JsonObject, res: http.ServerRespon
     return;
   }
   sendJson(res, 200, { ok: true, provider: safeProvider(provider) });
+}
+
+async function bulkSaveProviders(pool: Pool, body: JsonObject, res: http.ServerResponse): Promise<void> {
+  const providerType = typeof body.providerType === 'string' ? body.providerType.trim() : 'openrouter';
+  const baseUrl = typeof body.baseUrl === 'string' ? body.baseUrl.trim() : 'https://openrouter.ai/api/v1';
+  const enabled = typeof body.enabled === 'boolean' ? body.enabled : true;
+  const sharedApiKeyRaw = typeof body.apiKey === 'string' ? body.apiKey.replace(/^Bearer\s+/i, '').trim() : '';
+  const startPriorityRaw = Number(body.startPriority);
+  const startPriority = Number.isInteger(startPriorityRaw) && startPriorityRaw >= 1 && startPriorityRaw <= 100
+    ? startPriorityRaw
+    : 1;
+
+  if (!providerTypes.has(providerType)) {
+    sendJson(res, 400, { error: 'Choose a supported provider type.' });
+    return;
+  }
+  if (!validateHttpsBaseUrl(baseUrl)) {
+    sendJson(res, 400, { error: 'Provider URLs must use HTTPS and cannot contain credentials or query strings.' });
+    return;
+  }
+  if (sharedApiKeyRaw && (sharedApiKeyRaw.length < 8 || sharedApiKeyRaw.length > 400)) {
+    sendJson(res, 400, { error: 'Shared API key must be between 8 and 400 characters.' });
+    return;
+  }
+
+  const itemsRaw = Array.isArray(body.items) ? body.items : [];
+  if (itemsRaw.length < 1 || itemsRaw.length > 25) {
+    sendJson(res, 400, { error: 'Provide between 1 and 25 models to add at once.' });
+    return;
+  }
+
+  const existingNamesRes = await pool.query<{ name: string; priority: number }>(
+    `SELECT name, priority FROM ai_providers`
+  );
+  const usedNames = new Set(existingNamesRes.rows.map((r) => r.name.trim().toLowerCase()));
+  const maxExistingPriority = existingNamesRes.rows.reduce((m, r) => Math.max(m, Number(r.priority) || 1), 0);
+  let nextPrio = Math.max(startPriority, maxExistingPriority + (existingNamesRes.rows.length ? 1 : 0));
+  if (nextPrio < 1) nextPrio = 1;
+
+  const makeUniqueName = (rawBase: string): string => {
+    const clean = rawBase.trim().slice(0, 54) || 'AI Worker';
+    if (!usedNames.has(clean.toLowerCase())) {
+      usedNames.add(clean.toLowerCase());
+      return clean;
+    }
+    let idx = 2;
+    while (usedNames.has(`${clean} ${idx}`.toLowerCase())) {
+      idx += 1;
+    }
+    const candidate = `${clean} ${idx}`.slice(0, 60);
+    usedNames.add(candidate.toLowerCase());
+    return candidate;
+  };
+
+  const prepared: Array<{
+    name: string;
+    defaultModel: string;
+    priority: number;
+    encryptedApiKey: string;
+    lastStatus: string;
+  }> = [];
+
+  for (let i = 0; i < itemsRaw.length; i += 1) {
+    const rawItem = itemsRaw[i];
+    if (!rawItem || typeof rawItem !== 'object' || Array.isArray(rawItem)) {
+      sendJson(res, 400, { error: `Invalid item at position ${i + 1}.` });
+      return;
+    }
+    const obj = rawItem as JsonObject;
+    const defaultModel = typeof obj.defaultModel === 'string' ? obj.defaultModel.trim() : '';
+    if (defaultModel.length < 2 || defaultModel.length > 120 || /\s/.test(defaultModel)) {
+      sendJson(res, 400, { error: `Model #${i + 1} must be a valid model ID without spaces.` });
+      return;
+    }
+    const itemKey = typeof obj.apiKey === 'string'
+      ? obj.apiKey.replace(/^Bearer\s+/i, '').trim()
+      : sharedApiKeyRaw;
+    if (itemKey && (itemKey.length < 8 || itemKey.length > 400)) {
+      sendJson(res, 400, { error: `API key for ${defaultModel} must be between 8 and 400 characters.` });
+      return;
+    }
+    const rawName = typeof obj.name === 'string' && obj.name.trim()
+      ? obj.name.trim()
+      : defaultModel.split('/').pop() || `Worker ${i + 1}`;
+    const uniqueName = makeUniqueName(rawName);
+    const prioRaw = Number(obj.priority);
+    const priority = Number.isInteger(prioRaw) && prioRaw >= 1 && prioRaw <= 100
+      ? prioRaw
+      : Math.min(100, nextPrio);
+    nextPrio = Math.min(100, priority + 1);
+
+    prepared.push({
+      name: uniqueName,
+      defaultModel,
+      priority,
+      encryptedApiKey: itemKey ? encryptWorkerSecret(itemKey) : '',
+      lastStatus: itemKey ? 'configured' : 'needs_key',
+    });
+  }
+
+  const client = await pool.connect();
+  const created: ProviderRow[] = [];
+  try {
+    await client.query('BEGIN');
+    for (const item of prepared) {
+      const inserted = await client.query<ProviderRow>(
+        `INSERT INTO ai_providers (name, provider_type, base_url, encrypted_api_key, default_model, priority, enabled, last_status)
+         VALUES ($1, $2, $3, $4, $5, $6, $7, $8)
+         RETURNING ${providerFields}`,
+        [item.name, providerType, baseUrl, item.encryptedApiKey, item.defaultModel, item.priority, enabled, item.lastStatus]
+      );
+      if (inserted.rows[0]) created.push(inserted.rows[0]);
+    }
+    await client.query('COMMIT');
+  } catch (err) {
+    await client.query('ROLLBACK').catch(() => {});
+    if (err && typeof err === 'object' && 'code' in err && err.code === '23505') {
+      sendJson(res, 409, { error: 'One of the batch entries conflicted with an existing unique field in Neon.' });
+      return;
+    }
+    throw err;
+  } finally {
+    client.release();
+  }
+
+  sendJson(res, 200, {
+    ok: true,
+    createdCount: created.length,
+    providers: created.map(safeProvider),
+  });
+}
+
+async function deleteProvider(pool: Pool, body: JsonObject, res: http.ServerResponse): Promise<void> {
+  const id = typeof body.id === 'string' ? body.id.trim() : '';
+  if (!UUID_RE.test(id)) {
+    sendJson(res, 400, { error: 'Select a valid AI worker to delete.' });
+    return;
+  }
+
+  const client = await pool.connect();
+  try {
+    await client.query('BEGIN');
+    await client.query('SAVEPOINT sp_models');
+    try {
+      await client.query('UPDATE ai_models SET provider_id = NULL WHERE provider_id = $1', [id]);
+    } catch {
+      await client.query('ROLLBACK TO SAVEPOINT sp_models');
+      await client.query('SAVEPOINT sp_models_del');
+      try {
+        await client.query('DELETE FROM ai_models WHERE provider_id = $1', [id]);
+      } catch {
+        await client.query('ROLLBACK TO SAVEPOINT sp_models_del');
+      }
+    }
+
+    await client.query('SAVEPOINT sp_usage');
+    try {
+      await client.query('UPDATE ai_usage SET provider_id = NULL WHERE provider_id = $1', [id]);
+    } catch {
+      await client.query('ROLLBACK TO SAVEPOINT sp_usage');
+      await client.query('SAVEPOINT sp_usage_del');
+      try {
+        await client.query('DELETE FROM ai_usage WHERE provider_id = $1', [id]);
+      } catch {
+        await client.query('ROLLBACK TO SAVEPOINT sp_usage_del');
+      }
+    }
+
+    const deleted = await client.query<{ id: string; name: string }>(
+      'DELETE FROM ai_providers WHERE id = $1 RETURNING id::text AS id, name',
+      [id]
+    );
+    await client.query('COMMIT');
+
+    if (!deleted.rows.length) {
+      sendJson(res, 404, { error: 'That AI worker was already removed.' });
+      return;
+    }
+    sendJson(res, 200, { ok: true, deletedId: deleted.rows[0].id, deletedName: deleted.rows[0].name });
+  } catch (err) {
+    await client.query('ROLLBACK').catch(() => {});
+    throw err;
+  } finally {
+    client.release();
+  }
+}
+
+async function testProvider(pool: Pool, body: JsonObject, res: http.ServerResponse): Promise<void> {
+  const idValue = body.id;
+  const id = typeof idValue === 'string' && idValue.trim() ? idValue.trim() : null;
+  if (id && !UUID_RE.test(id)) {
+    sendJson(res, 400, { error: 'Invalid AI worker ID.' });
+    return;
+  }
+
+  let dbRow: ProviderRow | null = null;
+  if (id) {
+    const found = await pool.query<ProviderRow>(
+      `SELECT ${providerFields} FROM ai_providers WHERE id = $1 LIMIT 1`,
+      [id]
+    );
+    dbRow = found.rows[0] ?? null;
+    if (!dbRow) {
+      sendJson(res, 404, { error: 'AI worker not found.' });
+      return;
+    }
+  }
+
+  const name = typeof body.name === 'string' && body.name.trim() ? body.name.trim() : dbRow?.name || 'AI Worker';
+  const providerType =
+    typeof body.providerType === 'string' && providerTypes.has(body.providerType.trim())
+      ? body.providerType.trim()
+      : dbRow?.provider_type || 'openrouter';
+  const baseUrl = typeof body.baseUrl === 'string' && body.baseUrl.trim() ? body.baseUrl.trim() : dbRow?.base_url || '';
+  const defaultModel =
+    typeof body.defaultModel === 'string' && body.defaultModel.trim()
+      ? body.defaultModel.trim()
+      : dbRow?.default_model || '';
+  const prompt = typeof body.prompt === 'string' ? body.prompt.trim().slice(0, 800) : '';
+
+  if (!validateHttpsBaseUrl(baseUrl)) {
+    sendJson(res, 400, { error: 'Provider URL must use https:// with no credentials or query strings.' });
+    return;
+  }
+  if (!defaultModel || /\s/.test(defaultModel)) {
+    sendJson(res, 400, { error: 'Enter a valid Default Model ID before testing.' });
+    return;
+  }
+
+  let apiKey = typeof body.apiKey === 'string' ? body.apiKey.replace(/^Bearer\s+/i, '').trim() : '';
+  if (!apiKey && dbRow?.encrypted_api_key) {
+    try {
+      apiKey = decryptWorkerSecret(dbRow.encrypted_api_key);
+    } catch {
+      sendJson(res, 400, { error: 'Stored API key cannot be decrypted. Paste a fresh key and save.' });
+      return;
+    }
+  }
+  if (!apiKey) {
+    sendJson(res, 400, { error: 'This AI worker has no API key yet. Paste an API key first, then tap Test AI.' });
+    return;
+  }
+
+  const outcome = await testSingleAiProvider({
+    name,
+    providerType,
+    baseUrl,
+    defaultModel,
+    apiKey,
+    prompt,
+  });
+
+  if (id) {
+    await pool
+      .query('UPDATE ai_providers SET last_status = $1, updated_at = NOW() WHERE id = $2', [
+        outcome.ok ? 'healthy' : 'error',
+        id,
+      ])
+      .catch(() => {});
+  }
+
+  sendJson(res, 200, outcome);
+}
+
+async function testBot(pool: Pool, body: JsonObject, res: http.ServerResponse): Promise<void> {
+  const message = typeof body.message === 'string' ? body.message.trim() : '';
+  if (message.length < 1 || message.length > 2000) {
+    sendJson(res, 400, { error: 'Enter a test message (1–2000 characters).' });
+    return;
+  }
+  const phone = phoneDetails(body.phoneNumber);
+  const result = await runBotDryRunTest(pool, {
+    phoneCandidates: phone?.candidates,
+    message,
+  });
+  sendJson(res, 200, result);
 }
 
 async function getWhatsAppStatus(
@@ -618,6 +901,10 @@ export async function handleAdminApiRequest(
 
     const postRoutes = new Set([
       '/admin/api/providers/save',
+      '/admin/api/providers/bulk-save',
+      '/admin/api/providers/delete',
+      '/admin/api/providers/test',
+      '/admin/api/bot/test',
       '/admin/api/whatsapp/status',
       '/admin/api/whatsapp/connect',
       '/admin/api/whatsapp/reconnect',
@@ -633,6 +920,14 @@ export async function handleAdminApiRequest(
 
       if (pathname === '/admin/api/providers/save') {
         await saveProvider(pool, body, res);
+      } else if (pathname === '/admin/api/providers/bulk-save') {
+        await bulkSaveProviders(pool, body, res);
+      } else if (pathname === '/admin/api/providers/delete') {
+        await deleteProvider(pool, body, res);
+      } else if (pathname === '/admin/api/providers/test') {
+        await testProvider(pool, body, res);
+      } else if (pathname === '/admin/api/bot/test') {
+        await testBot(pool, body, res);
       } else if (pathname === '/admin/api/whatsapp/status') {
         await getWhatsAppStatus(pool, manager, body, res);
       } else if (pathname === '/admin/api/whatsapp/connect') {
