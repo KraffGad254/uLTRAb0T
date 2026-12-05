@@ -17,6 +17,7 @@ import {
 import { securityHeaders } from './admin-page.js';
 import type { WhatsAppSessionManager } from './session-manager.js';
 import { clearWorkerActivity, getWorkerActivitySnapshot } from './worker-activity.js';
+import { WORKER_CAPABILITIES, WORKER_VERSION } from './worker-meta.js';
 
 const MAX_BODY_BYTES = 64 * 1024;
 const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i;
@@ -832,6 +833,230 @@ async function disconnectWhatsApp(
   }
 }
 
+async function getAdminOverview(
+  pool: Pool,
+  manager: WhatsAppSessionManager,
+  res: http.ServerResponse
+): Promise<void> {
+  const [fleetRes, trafficRes, jobsRes, retriesRes, providersRes] = await Promise.all([
+    pool
+      .query<{
+        session_id: string;
+        user_id: string;
+        status: string;
+        connection_method: string | null;
+        phone_number: string | null;
+        has_creds: boolean;
+        last_error: string | null;
+        last_connected_at: Date | null;
+        last_activity_at: Date | null;
+        metadata: unknown;
+        user_role: string | null;
+        user_status: string | null;
+      }>(
+        `SELECT bc.session_id,
+                bc.user_id::text AS user_id,
+                bc.status,
+                bc.connection_method,
+                bc.phone_number,
+                (bc.encrypted_creds IS NOT NULL AND bc.encrypted_creds <> '') AS has_creds,
+                bc.last_error,
+                bc.last_connected_at,
+                bc.last_activity_at,
+                bc.metadata,
+                u.role AS user_role,
+                u.status AS user_status
+         FROM bot_connections bc
+         LEFT JOIN users u ON u.id = bc.user_id
+         ORDER BY bc.last_activity_at DESC NULLS LAST, bc.updated_at DESC NULLS LAST
+         LIMIT 250`
+      )
+      .catch(() => ({
+        rows: [] as Array<{
+          session_id: string;
+          user_id: string;
+          status: string;
+          connection_method: string | null;
+          phone_number: string | null;
+          has_creds: boolean;
+          last_error: string | null;
+          last_connected_at: Date | null;
+          last_activity_at: Date | null;
+          metadata: unknown;
+          user_role: string | null;
+          user_status: string | null;
+        }>,
+      })),
+    pool
+      .query<{ inbound_24h: string; outbound_24h: string }>(
+        `SELECT COUNT(*) FILTER (WHERE direction = 'inbound')::text AS inbound_24h,
+                COUNT(*) FILTER (WHERE direction = 'outbound')::text AS outbound_24h
+         FROM bot_messages
+         WHERE created_at >= NOW() - INTERVAL '24 hours'`
+      )
+      .catch(() => ({ rows: [{ inbound_24h: '0', outbound_24h: '0' }] })),
+    pool
+      .query<{ pending: string }>(
+        `SELECT COUNT(*)::text AS pending FROM worker_jobs WHERE status IN ('pending', 'processing')`
+      )
+      .catch(() => ({ rows: [{ pending: '0' }] })),
+    pool
+      .query<{ pending: string }>(
+        `SELECT COUNT(*)::text AS pending FROM bot_failed_messages WHERE status = 'pending_retry'`
+      )
+      .catch(() => ({ rows: [{ pending: '0' }] })),
+    pool
+      .query<{
+        total: string;
+        enabled: string;
+        with_key: string;
+        healthy: string;
+      }>(
+        `SELECT COUNT(*)::text AS total,
+                COUNT(*) FILTER (WHERE enabled)::text AS enabled,
+                COUNT(*) FILTER (WHERE encrypted_api_key <> '')::text AS with_key,
+                COUNT(*) FILTER (WHERE last_status = 'healthy')::text AS healthy
+         FROM ai_providers`
+      )
+      .catch(() => ({ rows: [{ total: '0', enabled: '0', with_key: '0', healthy: '0' }] })),
+  ]);
+
+  let connected = 0;
+  let reconnecting = 0;
+  let attention = 0;
+  let disconnected = 0;
+
+  const connections = fleetRes.rows.map((row) => {
+    const liveSocket = manager.isSocketOpen(row.session_id);
+    if (row.last_error || row.status === 'error') attention += 1;
+    else if (row.status === 'connected' || liveSocket) connected += 1;
+    else if (row.status === 'reconnecting' || row.status === 'initializing' || row.status.startsWith('waiting_')) reconnecting += 1;
+    else disconnected += 1;
+
+    let accountName: string | null = null;
+    if (row.metadata && typeof row.metadata === 'object' && !Array.isArray(row.metadata)) {
+      const rawName = (row.metadata as Record<string, unknown>).accountName;
+      if (typeof rawName === 'string' && rawName.trim()) accountName = rawName.trim().slice(0, 60);
+    }
+
+    return {
+      sessionId: row.session_id,
+      userId: row.user_id,
+      phoneNumber: row.phone_number,
+      accountName,
+      status: row.status,
+      method: row.connection_method,
+      liveSocket,
+      hasSavedSession: Boolean(row.has_creds),
+      needsAttention: Boolean(row.last_error || row.status === 'error'),
+      lastError: row.last_error ? row.last_error.slice(0, 140) : null,
+      lastConnectedAt: row.last_connected_at,
+      lastActivityAt: row.last_activity_at,
+      userRole: row.user_role,
+      userStatus: row.user_status,
+    };
+  });
+
+  const trafficRow = trafficRes.rows[0] ?? { inbound_24h: '0', outbound_24h: '0' };
+  const provRow = providersRes.rows[0] ?? { total: '0', enabled: '0', with_key: '0', healthy: '0' };
+
+  sendJson(res, 200, {
+    worker: {
+      version: WORKER_VERSION,
+      uptimeSec: Math.floor(process.uptime()),
+      memoryMb: Math.round(process.memoryUsage().rss / (1024 * 1024)),
+      activeSockets: manager.activeSocketCount(),
+      openSockets: manager.openSocketCount(),
+      keepAlive: manager.getKeepAliveStatus(),
+      capabilities: WORKER_CAPABILITIES,
+    },
+    fleet: {
+      total: connections.length,
+      connected,
+      reconnecting,
+      attention,
+      disconnected,
+      connections,
+    },
+    traffic: {
+      inbound24h: Number(trafficRow.inbound_24h) || 0,
+      outbound24h: Number(trafficRow.outbound_24h) || 0,
+      pendingJobs: Number(jobsRes.rows[0]?.pending) || 0,
+      pendingRetries: Number(retriesRes.rows[0]?.pending) || 0,
+    },
+    providersSummary: {
+      total: Number(provRow.total) || 0,
+      enabled: Number(provRow.enabled) || 0,
+      withKey: Number(provRow.with_key) || 0,
+      healthy: Number(provRow.healthy) || 0,
+    },
+  });
+}
+
+async function handleFleetSessionAction(
+  pool: Pool,
+  manager: WhatsAppSessionManager,
+  action: 'ping' | 'reconnect' | 'pause',
+  body: JsonObject,
+  res: http.ServerResponse
+): Promise<void> {
+  const sessionId = typeof body.sessionId === 'string' ? body.sessionId.trim() : '';
+  if (!sessionId || sessionId.length > 128) {
+    sendJson(res, 400, { error: 'Valid sessionId is required.' });
+    return;
+  }
+
+  const rowRes = await pool.query<{
+    user_id: string;
+    session_id: string;
+    connection_method: string | null;
+    phone_number: string | null;
+    has_creds: boolean;
+  }>(
+    `SELECT user_id::text AS user_id,
+            session_id,
+            connection_method,
+            phone_number,
+            (encrypted_creds IS NOT NULL AND encrypted_creds <> '') AS has_creds
+     FROM bot_connections
+     WHERE session_id = $1
+     LIMIT 1`,
+    [sessionId]
+  );
+  const row = rowRes.rows[0];
+  if (!row) {
+    sendJson(res, 404, { error: 'WhatsApp session was not found in Neon.' });
+    return;
+  }
+
+  if (action === 'ping') {
+    const result = await manager.pingSession(sessionId, 'admin');
+    sendJson(res, 200, { ok: true, result });
+    return;
+  }
+
+  if (action === 'pause') {
+    await manager.pauseSession(sessionId, row.user_id, 'Paused from Admin Console');
+    sendJson(res, 200, { ok: true, status: 'disconnected' });
+    return;
+  }
+
+  if (!row.has_creds) {
+    sendJson(res, 409, { error: 'Session has no saved credentials in Neon yet. Pair this device first.' });
+    return;
+  }
+
+  await manager.startSession({
+    userId: row.user_id,
+    sessionId: row.session_id,
+    method: row.connection_method === 'qr' ? 'qr' : 'pairing_code',
+    phoneNumber: row.phone_number ?? undefined,
+    freshAuth: false,
+    waitForCodeMs: 0,
+  });
+  sendJson(res, 200, { ok: true, status: 'reconnecting' });
+}
+
 export async function handleAdminApiRequest(
   req: http.IncomingMessage,
   res: http.ServerResponse,
@@ -912,6 +1137,11 @@ export async function handleAdminApiRequest(
   }
 
   try {
+    if (req.method === 'GET' && pathname === '/admin/api/overview') {
+      await getAdminOverview(pool, manager, res);
+      return true;
+    }
+
     if (req.method === 'GET' && pathname === '/admin/api/providers') {
       await listProviders(pool, res);
       return true;
@@ -937,6 +1167,9 @@ export async function handleAdminApiRequest(
       '/admin/api/whatsapp/connect',
       '/admin/api/whatsapp/reconnect',
       '/admin/api/whatsapp/disconnect',
+      '/admin/api/whatsapp/session-ping',
+      '/admin/api/whatsapp/session-reconnect',
+      '/admin/api/whatsapp/session-pause',
       '/admin/api/whatsapp/ping-all',
       '/admin/api/logs/clear',
     ]);
@@ -974,6 +1207,12 @@ export async function handleAdminApiRequest(
         await connectWhatsApp(pool, manager, body, res);
       } else if (pathname === '/admin/api/whatsapp/reconnect') {
         await reconnectWhatsApp(pool, manager, body, res);
+      } else if (pathname === '/admin/api/whatsapp/session-ping') {
+        await handleFleetSessionAction(pool, manager, 'ping', body, res);
+      } else if (pathname === '/admin/api/whatsapp/session-reconnect') {
+        await handleFleetSessionAction(pool, manager, 'reconnect', body, res);
+      } else if (pathname === '/admin/api/whatsapp/session-pause') {
+        await handleFleetSessionAction(pool, manager, 'pause', body, res);
       } else {
         await disconnectWhatsApp(pool, manager, body, res);
       }

@@ -2,9 +2,12 @@ import makeWASocket, {
   Browsers,
   DEFAULT_CONNECTION_CONFIG,
   DisconnectReason,
+  downloadMediaMessage,
   fetchLatestBaileysVersion,
   makeCacheableSignalKeyStore,
   proto,
+  WAMessage,
+  WAMessageKey,
   WASocket,
   WAVersion,
 } from '@whiskeysockets/baileys';
@@ -13,7 +16,16 @@ import pino from 'pino';
 import type { Pool } from 'pg';
 import { resolveLogLevel } from '../lib/logger.js';
 import { useNeonAuthState } from './neon-auth-state.js';
-import { generateClientAiReply } from './ai-router.js';
+import {
+  detectImageIntent,
+  generateClientAiReply,
+  generateOrEditImageBuffer,
+  parseWorkerStudioRules,
+  synthesizeSpeechBuffer,
+  transcribeAudioBuffer,
+  type MultimodalImagePart,
+} from './ai-router.js';
+import { buildVCard, extractDocumentText, parseVCardSummary, resolveMediaPayload } from './media-utils.js';
 import { recordWorkerActivity } from './worker-activity.js';
 
 const logger = pino({ level: resolveLogLevel() });
@@ -55,30 +67,67 @@ export function normalizeWhatsAppPhone(raw: string | undefined | null): string |
   return digits;
 }
 
-type ExtractedMessage =
-  | { kind: 'text'; text: string }
-  | { kind: 'unsupported_media'; mediaLabel: string }
+export function normalizeRecipientJid(rawTo: string): string {
+  const trimmed = rawTo.trim();
+  if (!trimmed) throw new Error('Recipient JID or phone number is required');
+  if (trimmed.includes('@')) return trimmed;
+  const digits = trimmed.replace(/\D/g, '');
+  if (!digits) throw new Error('Invalid recipient phone number');
+  const normalized = digits.startsWith('0') && digits.length >= 9 && digits.length <= 10 ? `254${digits.slice(1)}` : digits;
+  return `${normalized}@s.whatsapp.net`;
+}
+
+type QuotedMessageContext = {
+  stanzaId?: string;
+  participant?: string;
+  text?: string;
+};
+
+type ExtractedRichMessage =
+  | {
+      kind: 'text';
+      text: string;
+      mentionedJid: string[];
+      quotedContext?: QuotedMessageContext;
+    }
+  | {
+      kind: 'media';
+      mediaKind: 'image' | 'sticker' | 'audio' | 'document' | 'video';
+      caption: string;
+      mimeType?: string;
+      fileName?: string;
+      seconds?: number;
+      fileLength?: number;
+      mentionedJid: string[];
+      quotedContext?: QuotedMessageContext;
+    }
+  | {
+      kind: 'structured';
+      label: string;
+      text: string;
+      mentionedJid: string[];
+      quotedContext?: QuotedMessageContext;
+    }
   | { kind: 'ignore' };
 
-function extractIncomingMessage(rawMessage: proto.IMessage | null | undefined): ExtractedMessage {
-  if (!rawMessage) return { kind: 'ignore' };
-
+function unwrapMessageContent(rawMessage: proto.IMessage | null | undefined): proto.IMessage | null {
   let msg: proto.IMessage | null | undefined = rawMessage;
-  for (let i = 0; i < 4 && msg; i++) {
+  for (let i = 0; i < 5 && msg; i++) {
     if (msg.ephemeralMessage?.message) msg = msg.ephemeralMessage.message;
     else if (msg.viewOnceMessage?.message) msg = msg.viewOnceMessage.message;
     else if (msg.viewOnceMessageV2?.message) msg = msg.viewOnceMessageV2.message;
+    else if (msg.viewOnceMessageV2Extension?.message) msg = msg.viewOnceMessageV2Extension.message;
     else if (msg.documentWithCaptionMessage?.message) msg = msg.documentWithCaptionMessage.message;
     else if (msg.editedMessage?.message) msg = msg.editedMessage.message;
     else break;
   }
-  if (!msg) return { kind: 'ignore' };
+  return msg ?? null;
+}
 
-  if (msg.protocolMessage || msg.reactionMessage || msg.senderKeyDistributionMessage) {
-    return { kind: 'ignore' };
-  }
-
-  const text =
+function extractPlainTextPreview(rawMessage: proto.IMessage | null | undefined): string {
+  const msg = unwrapMessageContent(rawMessage);
+  if (!msg) return '';
+  return (
     msg.conversation ||
     msg.extendedTextMessage?.text ||
     msg.imageMessage?.caption ||
@@ -86,19 +135,163 @@ function extractIncomingMessage(rawMessage: proto.IMessage | null | undefined): 
     msg.documentMessage?.caption ||
     msg.buttonsResponseMessage?.selectedDisplayText ||
     msg.listResponseMessage?.title ||
+    (msg.locationMessage ? `Location (${msg.locationMessage.degreesLatitude}, ${msg.locationMessage.degreesLongitude})` : '') ||
+    (msg.audioMessage ? '[Voice note]' : '') ||
+    ''
+  ).trim();
+}
+
+function extractContextInfo(msg: proto.IMessage): proto.IContextInfo | null {
+  return (
+    msg.extendedTextMessage?.contextInfo ||
+    msg.imageMessage?.contextInfo ||
+    msg.videoMessage?.contextInfo ||
+    msg.audioMessage?.contextInfo ||
+    msg.documentMessage?.contextInfo ||
+    msg.stickerMessage?.contextInfo ||
+    msg.locationMessage?.contextInfo ||
+    msg.contactMessage?.contextInfo ||
+    null
+  );
+}
+
+function extractIncomingMessage(rawMessage: proto.IMessage | null | undefined): ExtractedRichMessage {
+  const msg = unwrapMessageContent(rawMessage);
+  if (!msg) return { kind: 'ignore' };
+
+  if (msg.protocolMessage || msg.reactionMessage || msg.senderKeyDistributionMessage) {
+    return { kind: 'ignore' };
+  }
+
+  const ctx = extractContextInfo(msg);
+  const mentionedJid = Array.isArray(ctx?.mentionedJid) ? ctx.mentionedJid.filter(Boolean) : [];
+  const quotedText = ctx?.quotedMessage ? extractPlainTextPreview(ctx.quotedMessage) : '';
+  const quotedContext: QuotedMessageContext | undefined =
+    ctx?.stanzaId || quotedText
+      ? {
+          stanzaId: ctx?.stanzaId ?? undefined,
+          participant: ctx?.participant ? normalizeBareJid(ctx.participant) : undefined,
+          text: quotedText || undefined,
+        }
+      : undefined;
+
+  if (msg.imageMessage) {
+    return {
+      kind: 'media',
+      mediaKind: 'image',
+      caption: (msg.imageMessage.caption || '').trim(),
+      mimeType: msg.imageMessage.mimetype || 'image/jpeg',
+      fileLength: Number(msg.imageMessage.fileLength || 0),
+      mentionedJid,
+      quotedContext,
+    };
+  }
+
+  if (msg.stickerMessage) {
+    return {
+      kind: 'media',
+      mediaKind: 'sticker',
+      caption: '',
+      mimeType: msg.stickerMessage.mimetype || 'image/webp',
+      fileLength: Number(msg.stickerMessage.fileLength || 0),
+      mentionedJid,
+      quotedContext,
+    };
+  }
+
+  if (msg.audioMessage) {
+    return {
+      kind: 'media',
+      mediaKind: 'audio',
+      caption: '',
+      mimeType: msg.audioMessage.mimetype || 'audio/ogg',
+      seconds: msg.audioMessage.seconds ?? undefined,
+      fileLength: Number(msg.audioMessage.fileLength || 0),
+      mentionedJid,
+      quotedContext,
+    };
+  }
+
+  if (msg.documentMessage) {
+    return {
+      kind: 'media',
+      mediaKind: 'document',
+      caption: (msg.documentMessage.caption || '').trim(),
+      mimeType: msg.documentMessage.mimetype || 'application/octet-stream',
+      fileName: msg.documentMessage.fileName || msg.documentMessage.title || 'document',
+      fileLength: Number(msg.documentMessage.fileLength || 0),
+      mentionedJid,
+      quotedContext,
+    };
+  }
+
+  if (msg.videoMessage) {
+    return {
+      kind: 'media',
+      mediaKind: 'video',
+      caption: (msg.videoMessage.caption || '').trim(),
+      mimeType: msg.videoMessage.mimetype || 'video/mp4',
+      seconds: msg.videoMessage.seconds ?? undefined,
+      fileLength: Number(msg.videoMessage.fileLength || 0),
+      mentionedJid,
+      quotedContext,
+    };
+  }
+
+  if (msg.locationMessage || msg.liveLocationMessage) {
+    const loc = msg.locationMessage || msg.liveLocationMessage;
+    const lat = loc?.degreesLatitude;
+    const lng = loc?.degreesLongitude;
+    const locName = msg.locationMessage?.name || '';
+    const addr = msg.locationMessage?.address || '';
+    const coords = lat !== undefined && lng !== undefined ? `${lat}, ${lng}` : 'Unknown coordinates';
+    const mapUrl = lat !== undefined && lng !== undefined ? `https://maps.google.com/?q=${lat},${lng}` : '';
+    const desc = [
+      `[Shared Location]:`,
+      locName ? `Place: ${locName}` : '',
+      addr ? `Address: ${addr}` : '',
+      `Coordinates: ${coords}`,
+      mapUrl ? `Map: ${mapUrl}` : '',
+    ]
+      .filter(Boolean)
+      .join(' ');
+    return { kind: 'structured', label: 'location', text: desc, mentionedJid, quotedContext };
+  }
+
+  if (msg.contactMessage || msg.contactsArrayMessage) {
+    const cards = msg.contactsArrayMessage?.contacts ?? (msg.contactMessage ? [msg.contactMessage] : []);
+    const summaries = cards.map((c) => parseVCardSummary(c.vcard, c.displayName)).filter(Boolean);
+    const desc = `[Shared Contact${summaries.length > 1 ? 's' : ''}]: ${summaries.join(' | ') || 'Contact card'}`;
+    return { kind: 'structured', label: 'contact', text: desc, mentionedJid, quotedContext };
+  }
+
+  if (msg.productMessage?.product) {
+    const p = msg.productMessage.product;
+    const priceStr =
+      p.priceAmount1000 && p.currencyCode
+        ? ` (${p.currencyCode} ${(Number(p.priceAmount1000) / 1000).toFixed(2)})`
+        : '';
+    const desc = `[WhatsApp Business Product Inquiry]: ${p.title || 'Product'}${priceStr}${p.description ? ` — ${p.description.slice(0, 300)}` : ''}`;
+    return { kind: 'structured', label: 'product', text: desc, mentionedJid, quotedContext };
+  }
+
+  if (msg.orderMessage) {
+    const o = msg.orderMessage;
+    const desc = `[WhatsApp Business Order]: ${o.itemCount ?? 1} item(s)${o.message ? ` — ${o.message}` : ''}`;
+    return { kind: 'structured', label: 'order', text: desc, mentionedJid, quotedContext };
+  }
+
+  const text =
+    msg.conversation ||
+    msg.extendedTextMessage?.text ||
+    msg.buttonsResponseMessage?.selectedDisplayText ||
+    msg.listResponseMessage?.title ||
+    msg.templateButtonReplyMessage?.selectedDisplayText ||
     '';
 
   if (text.trim()) {
-    return { kind: 'text', text: text.trim() };
+    return { kind: 'text', text: text.trim(), mentionedJid, quotedContext };
   }
-
-  if (msg.audioMessage) return { kind: 'unsupported_media', mediaLabel: 'voice note or audio' };
-  if (msg.stickerMessage) return { kind: 'unsupported_media', mediaLabel: 'sticker' };
-  if (msg.imageMessage) return { kind: 'unsupported_media', mediaLabel: 'image without text' };
-  if (msg.videoMessage) return { kind: 'unsupported_media', mediaLabel: 'video without text' };
-  if (msg.documentMessage) return { kind: 'unsupported_media', mediaLabel: 'document without text' };
-  if (msg.locationMessage || msg.liveLocationMessage) return { kind: 'unsupported_media', mediaLabel: 'location pin' };
-  if (msg.contactMessage || msg.contactsArrayMessage) return { kind: 'unsupported_media', mediaLabel: 'contact card' };
 
   return { kind: 'ignore' };
 }
@@ -145,6 +338,23 @@ const ACTIVE_SESSIONS_QUERY = `
     )
 `;
 
+type BufferedChatMessage = {
+  messageId: string;
+  text: string;
+  rawMessage: WAMessage;
+  isBotMentioned: boolean;
+  quotedContext?: QuotedMessageContext;
+};
+
+type PendingTextBatch = {
+  timer: NodeJS.Timeout;
+  sock: WASocket;
+  userId: string;
+  sessionId: string;
+  remoteJid: string;
+  items: BufferedChatMessage[];
+};
+
 export class WhatsAppSessionManager {
   private sockets = new Map<string, WASocket>();
   private timers = new Map<string, NodeJS.Timeout>();
@@ -158,6 +368,11 @@ export class WhatsAppSessionManager {
   private desiredSessions = new Map<string, Omit<SessionStartParams, 'freshAuth' | 'waitForCodeMs'>>();
   private sessionStarts = new Map<string, Promise<{ pairingCode?: string; qr?: string }>>();
   private chatQueues = new Map<string, Promise<void>>();
+  private recentMessages = new Map<string, Map<string, WAMessage>>();
+  private recentBotSentIds = new Map<string, Set<string>>();
+  private manualTakeoverUntil = new Map<string, number>();
+  private pendingTextBatches = new Map<string, PendingTextBatch>();
+  private callReplyCooldowns = new Map<string, number>();
   private cachedVersion: WAVersion | null = null;
   private cachedVersionAt = 0;
   private watchdogTimer: NodeJS.Timeout | null = null;
@@ -169,6 +384,77 @@ export class WhatsAppSessionManager {
 
   constructor(private readonly pool: Pool) {}
 
+  private rememberRecentMessage(sessionId: string, msg: WAMessage) {
+    const id = msg.key?.id;
+    if (!id) return;
+    let map = this.recentMessages.get(sessionId);
+    if (!map) {
+      map = new Map<string, WAMessage>();
+      this.recentMessages.set(sessionId, map);
+    }
+    if (map.has(id)) map.delete(id);
+    map.set(id, msg);
+    if (map.size > 250) {
+      const oldest = map.keys().next().value;
+      if (oldest) map.delete(oldest);
+    }
+  }
+
+  private getRecentMessage(sessionId: string, messageId: string): WAMessage | undefined {
+    return this.recentMessages.get(sessionId)?.get(messageId);
+  }
+
+  private rememberBotSentId(sessionId: string, messageId: string | undefined | null) {
+    if (!messageId) return;
+    let set = this.recentBotSentIds.get(sessionId);
+    if (!set) {
+      set = new Set<string>();
+      this.recentBotSentIds.set(sessionId, set);
+    }
+    set.add(messageId);
+    if (set.size > 400) {
+      const oldest = set.values().next().value;
+      if (oldest) set.delete(oldest);
+    }
+  }
+
+  private isBotSentMessage(sessionId: string, messageId: string): boolean {
+    return Boolean(this.recentBotSentIds.get(sessionId)?.has(messageId));
+  }
+
+  private markManualTakeover(sessionId: string, remoteJid: string, durationMs = 15 * 60 * 1000) {
+    const key = `${sessionId}::${remoteJid}`;
+    const now = Date.now();
+    this.manualTakeoverUntil.set(key, now + durationMs);
+    if (this.manualTakeoverUntil.size > 2000) {
+      for (const [k, exp] of this.manualTakeoverUntil.entries()) {
+        if (exp <= now || this.manualTakeoverUntil.size > 2000) {
+          this.manualTakeoverUntil.delete(k);
+        }
+        if (this.manualTakeoverUntil.size <= 1500) break;
+      }
+    }
+  }
+
+  private isUnderManualTakeover(sessionId: string, remoteJid: string): boolean {
+    const key = `${sessionId}::${remoteJid}`;
+    const exp = this.manualTakeoverUntil.get(key);
+    if (!exp) return false;
+    if (Date.now() >= exp) {
+      this.manualTakeoverUntil.delete(key);
+      return false;
+    }
+    return true;
+  }
+
+  private pruneCallCooldowns() {
+    if (this.callReplyCooldowns.size <= 2000) return;
+    const cutoff = Date.now() - 20 * 60 * 1000;
+    for (const [k, ts] of this.callReplyCooldowns.entries()) {
+      if (ts < cutoff) this.callReplyCooldowns.delete(k);
+    }
+  }
+
   activeSocketCount(): number {
     return this.sockets.size;
   }
@@ -179,6 +465,10 @@ export class WhatsAppSessionManager {
       if (sock.user) count += 1;
     }
     return count;
+  }
+
+  isSocketOpen(sessionId: string): boolean {
+    return Boolean(this.sockets.get(sessionId)?.user);
   }
 
   getKeepAliveStatus(): {
@@ -689,6 +979,8 @@ export class WhatsAppSessionManager {
         try {
           const sent = await sock.sendMessage(row.remote_jid, { text: row.content });
           const outId = sent?.key?.id || `retry_${Date.now()}_${row.id.slice(0, 8)}`;
+          this.rememberBotSentId(row.session_id, outId);
+          if (sent) this.rememberRecentMessage(row.session_id, sent);
 
           await this.pool
             .query(
@@ -909,6 +1201,17 @@ export class WhatsAppSessionManager {
 
       this.sockets.set(params.sessionId, sock);
       this.sessionStartedAt.set(params.sessionId, Date.now());
+      try {
+        const wsEmitter = (sock as unknown as { ws?: { on?: (ev: string, fn: (err: unknown) => void) => void } }).ws;
+        wsEmitter?.on?.('error', (wsErr: unknown) => {
+          logger.warn(
+            { sessionId: params.sessionId, err: wsErr instanceof Error ? wsErr.message : String(wsErr) },
+            'WhatsApp WebSocket stream error handled safely'
+          );
+        });
+      } catch {
+        // ignore ws listener guard errors
+      }
       let pairingRequested = false;
       let resolveWait: ((result: { pairingCode?: string; qr?: string }) => void) | null = null;
       let waitTimer: NodeJS.Timeout | null = null;
@@ -1271,18 +1574,62 @@ export class WhatsAppSessionManager {
         const ownBareLid = normalizeBareJid(sock.user?.lid);
 
         for (const m of event.messages) {
+          this.rememberRecentMessage(params.sessionId, m);
           const messageId = m.key.id;
           let remoteJid = m.key.remoteJid;
-          if (!messageId || m.key.fromMe || !remoteJid) continue;
-          if (
-            remoteJid === 'status@broadcast' ||
-            remoteJid.endsWith('@broadcast') ||
-            remoteJid.endsWith('@newsletter')
-          ) {
+          if (!messageId || !remoteJid) continue;
+          if (remoteJid.endsWith('@newsletter') || (remoteJid.endsWith('@broadcast') && remoteJid !== 'status@broadcast')) {
             continue;
           }
           if (remoteJid.endsWith('@lid') && m.key.remoteJidAlt?.endsWith('@s.whatsapp.net')) {
             remoteJid = m.key.remoteJidAlt;
+          }
+
+          if (m.key.fromMe) {
+            if (remoteJid === 'status@broadcast') continue;
+            const targetBare = normalizeBareJid(remoteJid);
+            if ((ownBareJid && targetBare === ownBareJid) || (ownBareLid && targetBare === ownBareLid)) {
+              continue;
+            }
+            if (this.isBotSentMessage(params.sessionId, messageId)) continue;
+
+            const manualPreview = extractPlainTextPreview(m.message);
+            if (!manualPreview) continue;
+            const resolvedJid = remoteJid;
+            this.markManualTakeover(params.sessionId, resolvedJid);
+            recordWorkerActivity({
+              category: 'whatsapp',
+              summary: `Owner active in chat (${normalizeBareJid(resolvedJid) || resolvedJid})`,
+              detail: 'Bot stepped back for 15m so owner has full control',
+              ok: true,
+            });
+            this.enqueueChatWork(params.sessionId, resolvedJid, async () => {
+              await this.pool
+                .query(
+                  `INSERT INTO bot_messages (user_id, session_id, remote_jid, wa_message_id, direction, content)
+                   VALUES ($1, $2, $3, $4, 'outbound', $5)
+                   ON CONFLICT (session_id, wa_message_id, direction) DO NOTHING`,
+                  [params.userId, params.sessionId, resolvedJid, messageId, manualPreview]
+                )
+                .catch(() => {});
+            });
+            continue;
+          }
+
+          if (remoteJid === 'status@broadcast') {
+            const extractedStatus = extractIncomingMessage(m.message);
+            if (extractedStatus.kind === 'ignore') continue;
+            this.enqueueChatWork(params.sessionId, 'status@broadcast', async () => {
+              if (this.sockets.get(params.sessionId) !== sock || this.manualDisconnects.has(params.sessionId)) return;
+              await this.handleStatusUpdate({
+                sock,
+                userId: params.userId,
+                sessionId: params.sessionId,
+                message: m,
+                extracted: extractedStatus,
+              });
+            });
+            continue;
           }
 
           const senderBare = normalizeBareJid(remoteJid);
@@ -1293,7 +1640,34 @@ export class WhatsAppSessionManager {
           const extracted = extractIncomingMessage(m.message);
           if (extracted.kind === 'ignore') continue;
 
+          const isBotMentioned = extracted.mentionedJid.some((jid) => {
+            const bare = normalizeBareJid(jid);
+            return Boolean((ownBareJid && bare === ownBareJid) || (ownBareLid && bare === ownBareLid));
+          });
+
           const resolvedJid = remoteJid;
+          if (
+            extracted.kind === 'text' &&
+            !extracted.text.trim().startsWith('!') &&
+            !extracted.text.trim().startsWith('/')
+          ) {
+            this.queueCoalescedTextMessage({
+              sock,
+              userId: params.userId,
+              sessionId: params.sessionId,
+              remoteJid: resolvedJid,
+              item: {
+                messageId,
+                text: extracted.text,
+                rawMessage: m,
+                isBotMentioned,
+                quotedContext: extracted.quotedContext,
+              },
+            });
+            continue;
+          }
+
+          this.flushPendingTextBatch(`${params.sessionId}::${resolvedJid}`);
           this.enqueueChatWork(params.sessionId, resolvedJid, async () => {
             if (this.sockets.get(params.sessionId) !== sock || this.manualDisconnects.has(params.sessionId)) return;
             await this.handleIncomingMessage({
@@ -1302,7 +1676,92 @@ export class WhatsAppSessionManager {
               sessionId: params.sessionId,
               remoteJid: resolvedJid,
               messageId,
+              rawMessage: m,
+              isBotMentioned,
               extracted,
+            });
+          });
+        }
+      });
+
+      sock.ev.on('messages.reaction', (reactions) => {
+        if (this.sockets.get(params.sessionId) !== sock || this.manualDisconnects.has(params.sessionId)) return;
+        if (!Array.isArray(reactions) || reactions.length === 0) return;
+        const first = reactions[0];
+        recordWorkerActivity({
+          category: 'whatsapp',
+          summary: `Reaction ${first.reaction?.text || '(removed)'} on ${first.key?.remoteJid || 'chat'}`,
+          detail: `Session ${params.sessionId.slice(0, 14)}`,
+          ok: true,
+        });
+        void this.pool
+          .query(`UPDATE bot_connections SET last_activity_at = NOW(), updated_at = NOW() WHERE session_id = $1`, [
+            params.sessionId,
+          ])
+          .catch(() => {});
+      });
+
+      sock.ev.on('messages.update', (updates) => {
+        if (this.sockets.get(params.sessionId) !== sock || this.manualDisconnects.has(params.sessionId)) return;
+        for (const upd of updates) {
+          const editedText = extractPlainTextPreview(upd.update?.message?.editedMessage?.message);
+          if (editedText && upd.key?.id) {
+            void this.pool
+              .query(
+                `UPDATE bot_messages SET content = $1 WHERE session_id = $2 AND wa_message_id = $3`,
+                [`[Edited]: ${editedText}`, params.sessionId, upd.key.id]
+              )
+              .catch(() => {});
+          }
+        }
+      });
+
+      sock.ev.on('groups.upsert', (groups) => {
+        if (this.sockets.get(params.sessionId) !== sock || this.manualDisconnects.has(params.sessionId)) return;
+        for (const g of groups) {
+          void this.saveGroupMetadataSnapshot(params.sessionId, g.id, {
+            subject: g.subject,
+            desc: g.desc,
+            size: g.size ?? g.participants?.length,
+          });
+        }
+      });
+
+      sock.ev.on('groups.update', (updates) => {
+        if (this.sockets.get(params.sessionId) !== sock || this.manualDisconnects.has(params.sessionId)) return;
+        for (const g of updates) {
+          if (!g.id) continue;
+          void this.saveGroupMetadataSnapshot(params.sessionId, g.id, {
+            subject: g.subject,
+            desc: g.desc,
+            size: g.size,
+          });
+        }
+      });
+
+      sock.ev.on('group-participants.update', (ev) => {
+        if (this.sockets.get(params.sessionId) !== sock || this.manualDisconnects.has(params.sessionId)) return;
+        recordWorkerActivity({
+          category: 'whatsapp',
+          summary: `Group ${ev.action} (${ev.participants.length})`,
+          detail: ev.id,
+          ok: true,
+        });
+        void this.saveGroupMetadataSnapshot(params.sessionId, ev.id, {
+          lastEvent: `${ev.action} (${ev.participants.length})`,
+        });
+      });
+
+      sock.ev.on('call', (calls) => {
+        if (this.sockets.get(params.sessionId) !== sock || this.manualDisconnects.has(params.sessionId)) return;
+        for (const call of calls) {
+          if (call.status !== 'offer') continue;
+          this.enqueueChatWork(params.sessionId, call.from || call.chatId, async () => {
+            await this.handleIncomingCall({
+              sock,
+              userId: params.userId,
+              sessionId: params.sessionId,
+              call,
             });
           });
         }
@@ -1311,6 +1770,155 @@ export class WhatsAppSessionManager {
       return codePromise;
     } finally {
       this.startingSessions.delete(params.sessionId);
+    }
+  }
+
+  private async saveGroupMetadataSnapshot(
+    sessionId: string,
+    groupJid: string,
+    patch: { subject?: string; desc?: string; size?: number; lastEvent?: string }
+  ) {
+    const cleanPatch = Object.fromEntries(Object.entries(patch).filter(([, v]) => v !== undefined));
+    const payload = JSON.stringify({
+      [groupJid]: {
+        ...cleanPatch,
+        updatedAt: new Date().toISOString(),
+      },
+    });
+    await this.pool
+      .query(
+        `UPDATE bot_connections
+         SET metadata = jsonb_set(
+               COALESCE(metadata, '{}'::jsonb),
+               '{groups}',
+               COALESCE(metadata->'groups', '{}'::jsonb) || $1::jsonb,
+               true
+             ),
+             updated_at = NOW()
+         WHERE session_id = $2`,
+        [payload, sessionId]
+      )
+      .catch(() => {});
+  }
+
+  private async handleStatusUpdate(params: {
+    sock: WASocket;
+    userId: string;
+    sessionId: string;
+    message: WAMessage;
+    extracted: Exclude<ExtractedRichMessage, { kind: 'ignore' }>;
+  }) {
+    const active = await this.isUserActive(params.userId);
+    if (!active) return;
+
+    const cfgRes = await this.pool
+      .query<{ auto_reply_enabled: boolean; emergency_stop: boolean; personality_studio: unknown }>(
+        `SELECT auto_reply_enabled, emergency_stop, personality_studio FROM bot_personalities WHERE user_id = $1 LIMIT 1`,
+        [params.userId]
+      )
+      .catch(() => ({ rows: [] as Array<{ auto_reply_enabled: boolean; emergency_stop: boolean; personality_studio: unknown }> }));
+    const cfg = cfgRes.rows[0];
+    const rules = parseWorkerStudioRules(cfg?.personality_studio)?.automationRules;
+    if (!rules?.statusDetectionEnabled) return;
+
+    const participant = params.message.key.participant || params.message.key.participantAlt || 'unknown';
+    const preview =
+      params.extracted.kind === 'text'
+        ? params.extracted.text
+        : params.extracted.kind === 'media'
+          ? `[Status ${params.extracted.mediaKind}] ${params.extracted.caption}`.trim()
+          : params.extracted.text;
+
+    recordWorkerActivity({
+      category: 'whatsapp',
+      summary: `Status viewed from ${normalizeBareJid(participant) || 'contact'}`,
+      detail: preview.slice(0, 100),
+      ok: true,
+    });
+
+    if (rules.statusAutoReactEmoji && params.message.key.id && participant !== 'unknown') {
+      await params.sock
+        .sendMessage('status@broadcast', {
+          react: { text: rules.statusAutoReactEmoji, key: params.message.key },
+        })
+        .catch(() => {});
+    }
+
+    if (rules.statusAutoReplyEnabled && cfg?.auto_reply_enabled && !cfg?.emergency_stop && participant.includes('@')) {
+      const reply = await generateClientAiReply(this.pool, {
+        userId: params.userId,
+        sessionId: params.sessionId,
+        remoteJid: participant,
+        messageId: `status_${params.message.key.id}`,
+        text: `[Replying to contact's WhatsApp Status]: ${preview}`,
+        alreadyPersisted: true,
+      });
+      if (reply?.trim()) {
+        await params.sock.sendMessage(participant, { text: reply.trim() }, { quoted: params.message }).catch(() => {});
+      }
+    }
+  }
+
+  private async handleIncomingCall(params: {
+    sock: WASocket;
+    userId: string;
+    sessionId: string;
+    call: { id: string; from: string; chatId: string; isVideo?: boolean };
+  }) {
+    const active = await this.isUserActive(params.userId);
+    if (!active) return;
+
+    const callerJid = params.call.from || params.call.chatId;
+    if (!callerJid) return;
+
+    recordWorkerActivity({
+      category: 'whatsapp',
+      summary: `Incoming ${params.call.isVideo ? 'video' : 'voice'} call`,
+      detail: normalizeBareJid(callerJid) || callerJid,
+      ok: true,
+    });
+
+    const cfgRes = await this.pool
+      .query<{ auto_reply_enabled: boolean; emergency_stop: boolean; personality_studio: unknown }>(
+        `SELECT auto_reply_enabled, emergency_stop, personality_studio FROM bot_personalities WHERE user_id = $1 LIMIT 1`,
+        [params.userId]
+      )
+      .catch(() => ({ rows: [] as Array<{ auto_reply_enabled: boolean; emergency_stop: boolean; personality_studio: unknown }> }));
+    const cfg = cfgRes.rows[0];
+    const rules = parseWorkerStudioRules(cfg?.personality_studio)?.automationRules;
+
+    if (rules?.autoDeclineCalls) {
+      await params.sock.rejectCall(params.call.id, params.call.from).catch(() => {});
+    }
+
+    if (!cfg || !cfg.auto_reply_enabled || cfg.emergency_stop || rules?.autoReplyToCalls === false) {
+      return;
+    }
+
+    const cooldownKey = `${params.sessionId}::${callerJid}`;
+    const now = Date.now();
+    this.pruneCallCooldowns();
+    const lastSent = this.callReplyCooldowns.get(cooldownKey) ?? 0;
+    if (now - lastSent < 15 * 60 * 1000) return;
+    this.callReplyCooldowns.set(cooldownKey, now);
+
+    const note =
+      'Hi! This WhatsApp line uses an AI assistant and cannot answer voice/video calls right now. Please type your message here.';
+    try {
+      const sent = await params.sock.sendMessage(callerJid, { text: note });
+      const outId = sent?.key?.id || `call_reply_${now}`;
+      this.rememberBotSentId(params.sessionId, outId);
+      if (sent) this.rememberRecentMessage(params.sessionId, sent);
+      await this.pool
+        .query(
+          `INSERT INTO bot_messages (user_id, session_id, remote_jid, wa_message_id, direction, content)
+           VALUES ($1, $2, $3, $4, 'outbound', $5)
+           ON CONFLICT (session_id, wa_message_id, direction) DO NOTHING`,
+          [params.userId, params.sessionId, callerJid, outId, note]
+        )
+        .catch(() => {});
+    } catch {
+      // ignore call text fallback errors
     }
   }
 
@@ -1328,21 +1936,260 @@ export class WhatsAppSessionManager {
     this.chatQueues.set(queueKey, next);
   }
 
+  private queueCoalescedTextMessage(params: {
+    sock: WASocket;
+    userId: string;
+    sessionId: string;
+    remoteJid: string;
+    item: BufferedChatMessage;
+  }) {
+    const key = `${params.sessionId}::${params.remoteJid}`;
+    const existing = this.pendingTextBatches.get(key);
+    if (existing) {
+      clearTimeout(existing.timer);
+      existing.items.push(params.item);
+      existing.sock = params.sock;
+      if (existing.items.length >= 4) {
+        this.flushPendingTextBatch(key);
+        return;
+      }
+      existing.timer = setTimeout(() => {
+        this.flushPendingTextBatch(key);
+      }, 1400);
+      return;
+    }
+
+    const batch: PendingTextBatch = {
+      sock: params.sock,
+      userId: params.userId,
+      sessionId: params.sessionId,
+      remoteJid: params.remoteJid,
+      items: [params.item],
+      timer: setTimeout(() => {
+        this.flushPendingTextBatch(key);
+      }, 1400),
+    };
+    this.pendingTextBatches.set(key, batch);
+  }
+
+  private flushPendingTextBatch(key: string) {
+    const batch = this.pendingTextBatches.get(key);
+    if (!batch) return;
+    clearTimeout(batch.timer);
+    this.pendingTextBatches.delete(key);
+    if (batch.items.length === 0) return;
+
+    const latest = batch.items[batch.items.length - 1];
+    const combinedText = batch.items.map((i) => i.text).join('\n');
+    const anyMentioned = batch.items.some((i) => i.isBotMentioned);
+    const quotedContext = [...batch.items].reverse().find((i) => i.quotedContext)?.quotedContext;
+    const earlierBubbles = batch.items.slice(0, -1).map((i) => ({ messageId: i.messageId, text: i.text }));
+
+    this.enqueueChatWork(batch.sessionId, batch.remoteJid, async () => {
+      if (this.sockets.get(batch.sessionId) !== batch.sock || this.manualDisconnects.has(batch.sessionId)) return;
+      await this.handleIncomingMessage({
+        sock: batch.sock,
+        userId: batch.userId,
+        sessionId: batch.sessionId,
+        remoteJid: batch.remoteJid,
+        messageId: latest.messageId,
+        rawMessage: latest.rawMessage,
+        isBotMentioned: anyMentioned,
+        extracted: {
+          kind: 'text',
+          text: combinedText,
+          mentionedJid: [],
+          quotedContext,
+        },
+        extraInboundMessages: earlierBubbles,
+      });
+    });
+  }
+
+  private async extractQuotedImageBuffer(
+    sock: WASocket,
+    sessionId: string,
+    rawMessage: WAMessage
+  ): Promise<{ buffer: Buffer; mimeType: string } | null> {
+    const unwrapped = unwrapMessageContent(rawMessage.message);
+    const ctx = unwrapped ? extractContextInfo(unwrapped) : null;
+    const quotedMsg = ctx?.quotedMessage ? unwrapMessageContent(ctx.quotedMessage) : null;
+    if (quotedMsg?.imageMessage) {
+      const len = Number(quotedMsg.imageMessage.fileLength || 0);
+      if (!len || len <= 6 * 1024 * 1024) {
+        try {
+          const fakeQuoted: WAMessage = {
+            key: {
+              remoteJid: rawMessage.key.remoteJid,
+              id: ctx?.stanzaId || `q_${Date.now()}`,
+              fromMe: false,
+            },
+            message: quotedMsg,
+          };
+          const buf = await downloadMediaMessage(
+            fakeQuoted,
+            'buffer',
+            {},
+            { logger: logger.child({ sessionId }, { level: 'fatal' }), reuploadRequest: sock.updateMediaMessage }
+          );
+          if (buf.length > 0 && buf.length <= 6 * 1024 * 1024) {
+            return {
+              buffer: buf,
+              mimeType: (quotedMsg.imageMessage.mimetype || 'image/jpeg').split(';')[0].trim(),
+            };
+          }
+        } catch {
+          // ignore quoted image download error
+        }
+      }
+    }
+    if (ctx?.stanzaId) {
+      const cached = this.getRecentMessage(sessionId, ctx.stanzaId);
+      const cachedContent = cached ? unwrapMessageContent(cached.message) : null;
+      if (cached && cachedContent?.imageMessage) {
+        try {
+          const buf = await downloadMediaMessage(
+            cached,
+            'buffer',
+            {},
+            { logger: logger.child({ sessionId }, { level: 'fatal' }), reuploadRequest: sock.updateMediaMessage }
+          );
+          if (buf.length > 0 && buf.length <= 6 * 1024 * 1024) {
+            return {
+              buffer: buf,
+              mimeType: (cachedContent.imageMessage.mimetype || 'image/jpeg').split(';')[0].trim(),
+            };
+          }
+        } catch {
+          // ignore cached quoted image download error
+        }
+      }
+    }
+    return null;
+  }
+
   private async handleIncomingMessage(params: {
     sock: WASocket;
     userId: string;
     sessionId: string;
     remoteJid: string;
     messageId: string;
-    extracted: Exclude<ExtractedMessage, { kind: 'ignore' }>;
+    rawMessage: WAMessage;
+    isBotMentioned: boolean;
+    extracted: Exclude<ExtractedRichMessage, { kind: 'ignore' }>;
+    extraInboundMessages?: Array<{ messageId: string; text: string }>;
   }) {
     const active = await this.isUserActive(params.userId);
     if (!active) return;
 
-    const inboundContent =
-      params.extracted.kind === 'unsupported_media'
-        ? `[Unsupported ${params.extracted.mediaLabel}]`
-        : params.extracted.text;
+    const isGroup = params.remoteJid.endsWith('@g.us');
+    let inboundContent = '';
+    let aiPromptText = '';
+    let mediaParts: MultimodalImagePart[] | undefined;
+    let rawImageBuffer: Buffer | undefined;
+    let rawImageMimeType: string | undefined;
+    let documentContext: string | undefined;
+
+    if (params.extracted.kind === 'text' || params.extracted.kind === 'structured') {
+      inboundContent = params.extracted.text;
+      aiPromptText = params.extracted.text;
+    } else if (params.extracted.kind === 'media') {
+      const { mediaKind, caption, mimeType, fileName, seconds, fileLength } = params.extracted;
+      if (mediaKind === 'image' || mediaKind === 'sticker') {
+        inboundContent = caption ? `[${mediaKind === 'sticker' ? 'Sticker' : 'Image'}]: ${caption}` : `[${mediaKind === 'sticker' ? 'Sticker' : 'Image'}]`;
+        aiPromptText = caption || `The user sent a ${mediaKind}. Describe or respond helpfully to what is shown.`;
+        if (!fileLength || fileLength <= 6 * 1024 * 1024) {
+          try {
+            const buf = await downloadMediaMessage(
+              params.rawMessage,
+              'buffer',
+              {},
+              { logger: logger.child({ sessionId: params.sessionId }, { level: 'fatal' }), reuploadRequest: params.sock.updateMediaMessage }
+            );
+            if (buf.length > 0 && buf.length <= 6 * 1024 * 1024) {
+              const cleanMime = (mimeType || 'image/jpeg').split(';')[0].trim();
+              mediaParts = [{ type: 'image_url', image_url: { url: `data:${cleanMime};base64,${buf.toString('base64')}` } }];
+              if (mediaKind === 'image') {
+                rawImageBuffer = buf;
+                rawImageMimeType = cleanMime;
+              }
+            }
+          } catch (err) {
+            logger.warn({ err: err instanceof Error ? err.message : String(err), sessionId: params.sessionId }, 'Failed to download image/sticker media');
+          }
+        }
+      } else if (mediaKind === 'audio') {
+        let transcript: string | null = null;
+        if (!fileLength || fileLength <= 8 * 1024 * 1024) {
+          try {
+            const buf = await downloadMediaMessage(
+              params.rawMessage,
+              'buffer',
+              {},
+              { logger: logger.child({ sessionId: params.sessionId }, { level: 'fatal' }), reuploadRequest: params.sock.updateMediaMessage }
+            );
+            if (buf.length > 0 && buf.length <= 8 * 1024 * 1024) {
+              transcript = await transcribeAudioBuffer(this.pool, buf, mimeType || 'audio/ogg');
+            }
+          } catch (err) {
+            logger.warn({ err: err instanceof Error ? err.message : String(err), sessionId: params.sessionId }, 'Failed to download audio media');
+          }
+        }
+        if (transcript) {
+          inboundContent = `[Voice note transcript]: "${transcript}"`;
+          aiPromptText = transcript;
+        } else {
+          inboundContent = `[Voice note${seconds ? ` (${seconds}s)` : ''}]`;
+          aiPromptText = '';
+        }
+      } else if (mediaKind === 'document') {
+        inboundContent = caption ? `[Document: ${fileName || 'file'}] ${caption}` : `[Document: ${fileName || 'file'}]`;
+        if (!fileLength || fileLength <= 8 * 1024 * 1024) {
+          try {
+            const buf = await downloadMediaMessage(
+              params.rawMessage,
+              'buffer',
+              {},
+              { logger: logger.child({ sessionId: params.sessionId }, { level: 'fatal' }), reuploadRequest: params.sock.updateMediaMessage }
+            );
+            if (buf.length > 0 && buf.length <= 8 * 1024 * 1024) {
+              const extractedDoc = extractDocumentText(buf, fileName, mimeType, 10_000);
+              if (extractedDoc) {
+                documentContext = `Filename: ${fileName || 'document'} (${mimeType || 'unknown'})\n${extractedDoc}`;
+              }
+            }
+          } catch (err) {
+            logger.warn({ err: err instanceof Error ? err.message : String(err), sessionId: params.sessionId }, 'Failed to download document media');
+          }
+        }
+        aiPromptText = caption || (documentContext ? `Please summarize or help with the attached document "${fileName || 'document'}".` : '');
+      } else if (mediaKind === 'video') {
+        inboundContent = caption
+          ? `[Video${seconds ? ` (${seconds}s)` : ''}]: ${caption}`
+          : `[Video${seconds ? ` (${seconds}s)` : ''}]`;
+        aiPromptText = caption
+          ? `[User sent a ${seconds ?? '?'}s video (${mimeType || 'video/mp4'}) with caption]: ${caption}`
+          : '';
+      }
+    }
+
+    if (params.extraInboundMessages && params.extraInboundMessages.length > 0) {
+      for (const extra of params.extraInboundMessages) {
+        await this.pool
+          .query(
+            `INSERT INTO bot_messages (user_id, session_id, remote_jid, wa_message_id, direction, content)
+             VALUES ($1, $2, $3, $4, 'inbound', $5)
+             ON CONFLICT (session_id, wa_message_id, direction) DO NOTHING`,
+            [params.userId, params.sessionId, params.remoteJid, extra.messageId, extra.text]
+          )
+          .catch(() => {});
+      }
+    }
+
+    const latestInboundText =
+      params.extraInboundMessages && params.extraInboundMessages.length > 0 && params.extracted.kind === 'text'
+        ? params.extracted.text.split('\n').slice(params.extraInboundMessages.length).join('\n') || inboundContent
+        : inboundContent;
 
     // Persist inbound FIRST before auto-reply or subscription checks
     const dedup = await this.pool.query(
@@ -1350,7 +2197,7 @@ export class WhatsAppSessionManager {
        VALUES ($1, $2, $3, $4, 'inbound', $5)
        ON CONFLICT (session_id, wa_message_id, direction) DO NOTHING
        RETURNING id`,
-      [params.userId, params.sessionId, params.remoteJid, params.messageId, inboundContent]
+      [params.userId, params.sessionId, params.remoteJid, params.messageId, latestInboundText]
     );
     if (dedup.rowCount === 0) return;
 
@@ -1360,11 +2207,13 @@ export class WhatsAppSessionManager {
       ])
       .catch(() => {});
 
-    const isGroup = params.remoteJid.endsWith('@g.us');
+    const isExplicitCmd = aiPromptText.trim().startsWith('!') || aiPromptText.trim().startsWith('/');
+    if (!isExplicitCmd && this.isUnderManualTakeover(params.sessionId, params.remoteJid)) {
+      return;
+    }
 
-    if (params.extracted.kind === 'unsupported_media') {
+    if (!aiPromptText) {
       if (isGroup) return;
-
       const cfgRes = await this.pool.query<{ auto_reply_enabled: boolean; emergency_stop: boolean }>(
         `SELECT auto_reply_enabled, emergency_stop FROM bot_personalities WHERE user_id = $1 LIMIT 1`,
         [params.userId]
@@ -1372,10 +2221,23 @@ export class WhatsAppSessionManager {
       const cfg = cfgRes.rows[0];
       if (!cfg || !cfg.auto_reply_enabled || cfg.emergency_stop) return;
 
-      const note = `Thanks for sending that ${params.extracted.mediaLabel}. I currently understand text messages best—please type what you need and I will assist right away.`;
+      // Stay quiet on uncaptioned stickers so casual chats feel natural
+      if (params.extracted.kind === 'media' && params.extracted.mediaKind === 'sticker') {
+        return;
+      }
+
+      const label =
+        params.extracted.kind === 'media'
+          ? params.extracted.mediaKind === 'audio'
+            ? 'voice note'
+            : params.extracted.mediaKind
+          : 'media';
+      const note = `Thanks for sending that ${label}. Please add a short caption or type your question so I can assist right away.`;
       try {
         const sent = await params.sock.sendMessage(params.remoteJid, { text: note });
         const outId = sent?.key?.id || `out_${Date.now()}`;
+        this.rememberBotSentId(params.sessionId, outId);
+        if (sent) this.rememberRecentMessage(params.sessionId, sent);
         await this.pool.query(
           `INSERT INTO bot_messages (user_id, session_id, remote_jid, wa_message_id, direction, content)
            VALUES ($1, $2, $3, $4, 'outbound', $5)
@@ -1394,21 +2256,141 @@ export class WhatsAppSessionManager {
       return;
     }
 
-    const reply = await generateClientAiReply(this.pool, {
-      userId: params.userId,
-      sessionId: params.sessionId,
-      remoteJid: params.remoteJid,
-      messageId: params.messageId,
-      text: params.extracted.text,
-      alreadyPersisted: true,
-    });
+    const quotedImgProbe = !rawImageBuffer ? await this.extractQuotedImageBuffer(params.sock, params.sessionId, params.rawMessage) : null;
+    const editSourceBuffer = rawImageBuffer ?? quotedImgProbe?.buffer;
+    const editSourceMime = rawImageMimeType ?? quotedImgProbe?.mimeType;
+    const cfgQuickRes = await this.pool
+      .query<{
+        auto_reply_enabled: boolean;
+        emergency_stop: boolean;
+        command_prefix: string | null;
+        enable_group_replies: boolean | null;
+        signature: string | null;
+      }>(
+        `SELECT auto_reply_enabled, emergency_stop, command_prefix, enable_group_replies, signature
+         FROM bot_personalities WHERE user_id = $1 LIMIT 1`,
+        [params.userId]
+      )
+      .catch(() => ({ rows: [] as Array<{ auto_reply_enabled: boolean; emergency_stop: boolean; command_prefix: string | null; enable_group_replies: boolean | null; signature: string | null }> }));
+    const cfgQuick = cfgQuickRes.rows[0];
+    const cmdPrefix = cfgQuick?.command_prefix || '!';
+    const imgIntent = detectImageIntent(aiPromptText, cmdPrefix, Boolean(editSourceBuffer));
+
+    if (imgIntent && cfgQuick && cfgQuick.auto_reply_enabled && !cfgQuick.emergency_stop && (!isGroup || cfgQuick.enable_group_replies)) {
+      const sendOpts = isGroup ? { quoted: params.rawMessage } : undefined;
+      if (imgIntent.mode === 'edit' && !editSourceBuffer) {
+        const hint = `Please attach an image or reply to an image with *${cmdPrefix}edit <what you want changed>*.`;
+        const sent = await params.sock.sendMessage(params.remoteJid, { text: hint }, sendOpts).catch(() => undefined);
+        const outId = sent?.key?.id || `out_${Date.now()}`;
+        this.rememberBotSentId(params.sessionId, outId);
+        if (sent) this.rememberRecentMessage(params.sessionId, sent);
+        return;
+      }
+      if (imgIntent.mode === 'edit' && !imgIntent.prompt) {
+        const hint = `Tell me what to change on the image, for example: *${cmdPrefix}edit make the background a clean studio white*.`;
+        const sent = await params.sock.sendMessage(params.remoteJid, { text: hint }, sendOpts).catch(() => undefined);
+        const outId = sent?.key?.id || `out_${Date.now()}`;
+        this.rememberBotSentId(params.sessionId, outId);
+        if (sent) this.rememberRecentMessage(params.sessionId, sent);
+        return;
+      }
+
+      if (!isGroup) {
+        await params.sock.sendPresenceUpdate('composing', params.remoteJid).catch(() => {});
+      }
+      try {
+        const imgResult = await generateOrEditImageBuffer(this.pool, {
+          prompt: imgIntent.prompt,
+          sourceImageBuffer: imgIntent.mode === 'edit' ? editSourceBuffer : undefined,
+          sourceMimeType: editSourceMime,
+        });
+        if (imgResult.ok) {
+          const cap = imgResult.caption
+            ? cfgQuick.signature
+              ? `${imgResult.caption}\n\n${cfgQuick.signature}`
+              : imgResult.caption
+            : undefined;
+          const sent = await params.sock.sendMessage(
+            params.remoteJid,
+            { image: imgResult.buffer, mimetype: imgResult.mimeType, ...(cap ? { caption: cap } : {}) },
+            sendOpts
+          );
+          if (sent) this.rememberRecentMessage(params.sessionId, sent);
+          const outId = sent?.key?.id || `img_${Date.now()}`;
+          this.rememberBotSentId(params.sessionId, outId);
+          await this.pool
+            .query(
+              `INSERT INTO bot_messages (user_id, session_id, remote_jid, wa_message_id, direction, content)
+               VALUES ($1, $2, $3, $4, 'outbound', $5)
+               ON CONFLICT (session_id, wa_message_id, direction) DO NOTHING`,
+              [
+                params.userId,
+                params.sessionId,
+                params.remoteJid,
+                outId,
+                `[${imgIntent.mode === 'edit' ? 'Edited' : 'Generated'} Image via ${imgResult.provider}]: ${imgIntent.prompt.slice(0, 120)}`,
+              ]
+            )
+            .catch(() => {});
+          return;
+        }
+        const errReply = imgResult.error;
+        const sent = await params.sock.sendMessage(params.remoteJid, { text: errReply }, sendOpts).catch(() => undefined);
+        const outId = sent?.key?.id || `out_${Date.now()}`;
+        this.rememberBotSentId(params.sessionId, outId);
+        if (sent) this.rememberRecentMessage(params.sessionId, sent);
+        return;
+      } finally {
+        if (!isGroup) {
+          await params.sock.sendPresenceUpdate('paused', params.remoteJid).catch(() => {});
+        }
+      }
+    }
+
+    if (!isGroup) {
+      await params.sock.sendPresenceUpdate('composing', params.remoteJid).catch(() => {});
+    }
+
+    let reply: string | null = null;
+    try {
+      reply = await generateClientAiReply(this.pool, {
+        userId: params.userId,
+        sessionId: params.sessionId,
+        remoteJid: params.remoteJid,
+        messageId: params.messageId,
+        text: aiPromptText,
+        alreadyPersisted: true,
+        isBotMentioned: params.isBotMentioned,
+        quotedContext: params.extracted.quotedContext,
+        mediaParts,
+        documentContext,
+      });
+    } finally {
+      if (!isGroup) {
+        await params.sock.sendPresenceUpdate('paused', params.remoteJid).catch(() => {});
+      }
+    }
 
     const trimmed = reply?.trim();
     if (!trimmed) return;
 
+    const sendOpts = isGroup ? { quoted: params.rawMessage } : undefined;
     try {
-      const sent = await params.sock.sendMessage(params.remoteJid, { text: trimmed });
+      const wantsVoiceReply =
+        params.extracted.kind === 'media' && params.extracted.mediaKind === 'audio' && /\b(voice|audio reply|speak)\b/i.test(aiPromptText);
+      if (wantsVoiceReply) {
+        const ttsBuf = await synthesizeSpeechBuffer(this.pool, trimmed);
+        if (ttsBuf) {
+          const ttsSent = await params.sock
+            .sendMessage(params.remoteJid, { audio: ttsBuf, mimetype: 'audio/ogg; codecs=opus', ptt: true }, sendOpts)
+            .catch(() => undefined);
+          this.rememberBotSentId(params.sessionId, ttsSent?.key?.id);
+        }
+      }
+      const sent = await params.sock.sendMessage(params.remoteJid, { text: trimmed }, sendOpts);
+      if (sent) this.rememberRecentMessage(params.sessionId, sent);
       const outId = sent?.key?.id || `out_${Date.now()}`;
+      this.rememberBotSentId(params.sessionId, outId);
       await this.pool.query(
         `INSERT INTO bot_messages (user_id, session_id, remote_jid, wa_message_id, direction, content)
          VALUES ($1, $2, $3, $4, 'outbound', $5)
@@ -1426,33 +2408,17 @@ export class WhatsAppSessionManager {
     }
   }
 
-  async sendTextMessage(params: {
-    userId: string;
-    sessionId: string;
-    to: string;
-    text: string;
-    waMessageId?: string;
-  }): Promise<{ waMessageId: string; remoteJid: string }> {
-    const owns = await this.verifyOwnership(params.userId, params.sessionId);
+  private async ensureReadySocket(userId: string, sessionId: string): Promise<WASocket> {
+    const owns = await this.verifyOwnership(userId, sessionId);
     if (!owns) {
       throw new Error('Forbidden: WhatsApp session ownership check failed');
     }
-    const active = await this.isUserActive(params.userId);
+    const active = await this.isUserActive(userId);
     if (!active) {
       throw new Error('Forbidden: User account is not active');
     }
 
-    let remoteJid = params.to.trim();
-    if (!remoteJid.includes('@')) {
-      const digits = remoteJid.replace(/\D/g, '');
-      if (!digits) {
-        throw new Error('Invalid recipient phone number');
-      }
-      const normalized = digits.startsWith('0') ? `254${digits.slice(1)}` : digits;
-      remoteJid = `${normalized}@s.whatsapp.net`;
-    }
-
-    let sock = this.sockets.get(params.sessionId);
+    let sock = this.sockets.get(sessionId);
     if (!sock?.user) {
       const connRes = await this.pool.query<{
         encrypted_creds: string | null;
@@ -1462,7 +2428,7 @@ export class WhatsAppSessionManager {
       }>(
         `SELECT encrypted_creds, status, connection_method, phone_number
          FROM bot_connections WHERE session_id = $1 LIMIT 1`,
-        [params.sessionId]
+        [sessionId]
       );
       const conn = connRes.rows[0];
       if (!conn?.encrypted_creds || conn.status === 'disconnected') {
@@ -1470,8 +2436,8 @@ export class WhatsAppSessionManager {
       }
 
       await this.startSession({
-        userId: params.userId,
-        sessionId: params.sessionId,
+        userId,
+        sessionId,
         method: conn.connection_method === 'qr' ? 'qr' : 'pairing_code',
         phoneNumber: conn.phone_number ?? undefined,
         freshAuth: false,
@@ -1480,7 +2446,7 @@ export class WhatsAppSessionManager {
 
       const deadline = Date.now() + 10_000;
       while (Date.now() < deadline) {
-        sock = this.sockets.get(params.sessionId);
+        sock = this.sockets.get(sessionId);
         if (sock?.user) break;
         await new Promise((r) => setTimeout(r, 250));
       }
@@ -1489,15 +2455,72 @@ export class WhatsAppSessionManager {
     if (!sock?.user) {
       throw new Error('WhatsApp session is still reconnecting. Please try again in a few seconds.');
     }
+    return sock;
+  }
 
-    const sent = await sock.sendMessage(remoteJid, { text: params.text });
+  private async touchActivity(sessionId: string) {
     await this.pool
       .query(`UPDATE bot_connections SET last_activity_at = NOW(), updated_at = NOW() WHERE session_id = $1`, [
-        params.sessionId,
+        sessionId,
       ])
       .catch(() => {});
+  }
+
+  async sendTextMessage(params: {
+    userId: string;
+    sessionId: string;
+    to: string;
+    text: string;
+    waMessageId?: string;
+    quotedMessageId?: string;
+    mentions?: string[];
+    forwardFromJid?: string;
+    forwardMessageId?: string;
+  }): Promise<{ waMessageId: string; remoteJid: string }> {
+    const sock = await this.ensureReadySocket(params.userId, params.sessionId);
+    const remoteJid = normalizeRecipientJid(params.to);
+
+    if (params.forwardMessageId) {
+      const cached = this.getRecentMessage(params.sessionId, params.forwardMessageId);
+      if (!cached) {
+        throw new Error('Message to forward is no longer in worker memory cache.');
+      }
+      const forwarded = await sock.sendMessage(remoteJid, { forward: cached });
+      if (forwarded) this.rememberRecentMessage(params.sessionId, forwarded);
+      await this.touchActivity(params.sessionId);
+      const outId = forwarded?.key?.id || `fwd_${Date.now()}`;
+      const fwdPreview = extractPlainTextPreview(cached.message) || '[Forwarded message]';
+      await this.pool.query(
+        `INSERT INTO bot_messages (user_id, session_id, remote_jid, wa_message_id, direction, content)
+         VALUES ($1, $2, $3, $4, 'outbound', $5)
+         ON CONFLICT (session_id, wa_message_id, direction) DO NOTHING`,
+        [params.userId, params.sessionId, remoteJid, outId, fwdPreview]
+      );
+      return { waMessageId: outId, remoteJid };
+    }
+
+    const quotedMsg = params.quotedMessageId
+      ? this.getRecentMessage(params.sessionId, params.quotedMessageId) ??
+        ({
+          key: { remoteJid, id: params.quotedMessageId, fromMe: false },
+          message: { conversation: '' },
+        } as WAMessage)
+      : undefined;
+
+    const mentions = Array.isArray(params.mentions)
+      ? params.mentions.map((m) => normalizeRecipientJid(String(m))).filter(Boolean)
+      : undefined;
+
+    const sent = await sock.sendMessage(
+      remoteJid,
+      { text: params.text, ...(mentions?.length ? { mentions } : {}) },
+      quotedMsg ? { quoted: quotedMsg } : undefined
+    );
+    if (sent) this.rememberRecentMessage(params.sessionId, sent);
+    await this.touchActivity(params.sessionId);
 
     const resolvedWaId = sent?.key?.id || params.waMessageId || `out_${Date.now()}`;
+    this.rememberBotSentId(params.sessionId, resolvedWaId);
     let updatedExisting = false;
     if (params.waMessageId && sent?.key?.id) {
       const upd = await this.pool.query(
@@ -1519,6 +2542,480 @@ export class WhatsAppSessionManager {
     }
 
     return { waMessageId: resolvedWaId, remoteJid };
+  }
+
+  async sendReaction(params: {
+    userId: string;
+    sessionId: string;
+    remoteJid: string;
+    targetMessageId: string;
+    emoji: string;
+    fromMe?: boolean;
+  }): Promise<{ ok: true; remoteJid: string; targetMessageId: string; emoji: string }> {
+    const sock = await this.ensureReadySocket(params.userId, params.sessionId);
+    const remoteJid = normalizeRecipientJid(params.remoteJid);
+    await sock.sendMessage(remoteJid, {
+      react: {
+        text: params.emoji,
+        key: { remoteJid, id: params.targetMessageId, fromMe: Boolean(params.fromMe) },
+      },
+    });
+    await this.touchActivity(params.sessionId);
+    return { ok: true, remoteJid, targetMessageId: params.targetMessageId, emoji: params.emoji };
+  }
+
+  async editMessage(params: {
+    userId: string;
+    sessionId: string;
+    remoteJid: string;
+    targetMessageId: string;
+    newText: string;
+  }): Promise<{ ok: true; remoteJid: string; waMessageId: string }> {
+    const sock = await this.ensureReadySocket(params.userId, params.sessionId);
+    const remoteJid = normalizeRecipientJid(params.remoteJid);
+    const sent = await sock.sendMessage(remoteJid, {
+      text: params.newText,
+      edit: { remoteJid, id: params.targetMessageId, fromMe: true },
+    });
+    await this.pool
+      .query(`UPDATE bot_messages SET content = $1 WHERE session_id = $2 AND wa_message_id = $3`, [
+        params.newText,
+        params.sessionId,
+        params.targetMessageId,
+      ])
+      .catch(() => {});
+    await this.touchActivity(params.sessionId);
+    return { ok: true, remoteJid, waMessageId: sent?.key?.id || params.targetMessageId };
+  }
+
+  async deleteMessage(params: {
+    userId: string;
+    sessionId: string;
+    remoteJid: string;
+    targetMessageId: string;
+    fromMe?: boolean;
+  }): Promise<{ ok: true; remoteJid: string; targetMessageId: string }> {
+    const sock = await this.ensureReadySocket(params.userId, params.sessionId);
+    const remoteJid = normalizeRecipientJid(params.remoteJid);
+    await sock.sendMessage(remoteJid, {
+      delete: { remoteJid, id: params.targetMessageId, fromMe: params.fromMe ?? true },
+    });
+    await this.touchActivity(params.sessionId);
+    return { ok: true, remoteJid, targetMessageId: params.targetMessageId };
+  }
+
+  async pinMessage(params: {
+    userId: string;
+    sessionId: string;
+    remoteJid: string;
+    targetMessageId: string;
+    pin: boolean;
+    durationSec?: number;
+    fromMe?: boolean;
+  }): Promise<{ ok: true; remoteJid: string; pinned: boolean }> {
+    const sock = await this.ensureReadySocket(params.userId, params.sessionId);
+    const remoteJid = normalizeRecipientJid(params.remoteJid);
+    const key: WAMessageKey = {
+      remoteJid,
+      id: params.targetMessageId,
+      fromMe: Boolean(params.fromMe),
+    };
+    const allowedDurations = [86400, 604800, 2592000] as const;
+    const duration = allowedDurations.includes(params.durationSec as 86400 | 604800 | 2592000)
+      ? (params.durationSec as 86400 | 604800 | 2592000)
+      : 86400;
+    await sock.sendMessage(remoteJid, {
+      pin: key,
+      type: params.pin ? proto.PinInChat.Type.PIN_FOR_ALL : proto.PinInChat.Type.UNPIN_FOR_ALL,
+      time: duration,
+    });
+    await this.touchActivity(params.sessionId);
+    return { ok: true, remoteJid, pinned: params.pin };
+  }
+
+  async setEphemeral(params: {
+    userId: string;
+    sessionId: string;
+    remoteJid: string;
+    expirationSec: number;
+  }): Promise<{ ok: true; remoteJid: string; expirationSec: number }> {
+    const sock = await this.ensureReadySocket(params.userId, params.sessionId);
+    const remoteJid = normalizeRecipientJid(params.remoteJid);
+    await sock.sendMessage(remoteJid, {
+      disappearingMessagesInChat: params.expirationSec > 0 ? params.expirationSec : false,
+    });
+    await this.touchActivity(params.sessionId);
+    return { ok: true, remoteJid, expirationSec: params.expirationSec };
+  }
+
+  async markMessagesRead(params: {
+    userId: string;
+    sessionId: string;
+    remoteJid: string;
+    messageIds: string[];
+  }): Promise<{ ok: true; remoteJid: string; count: number }> {
+    const sock = await this.ensureReadySocket(params.userId, params.sessionId);
+    const remoteJid = normalizeRecipientJid(params.remoteJid);
+    const keys = params.messageIds.filter(Boolean).map((id) => ({ remoteJid, id, fromMe: false }));
+    if (keys.length > 0) {
+      await sock.readMessages(keys);
+    }
+    await this.touchActivity(params.sessionId);
+    return { ok: true, remoteJid, count: keys.length };
+  }
+
+  async sendPresence(params: {
+    userId: string;
+    sessionId: string;
+    remoteJid: string;
+    state: 'composing' | 'recording' | 'paused' | 'available';
+  }): Promise<{ ok: true; remoteJid: string; state: string }> {
+    const sock = await this.ensureReadySocket(params.userId, params.sessionId);
+    const remoteJid = normalizeRecipientJid(params.remoteJid);
+    await sock.sendPresenceUpdate(params.state, remoteJid);
+    return { ok: true, remoteJid, state: params.state };
+  }
+
+  async sendPoll(params: {
+    userId: string;
+    sessionId: string;
+    remoteJid: string;
+    name: string;
+    values: string[];
+    selectableCount?: number;
+  }): Promise<{ ok: true; waMessageId: string; remoteJid: string }> {
+    const sock = await this.ensureReadySocket(params.userId, params.sessionId);
+    const remoteJid = normalizeRecipientJid(params.remoteJid);
+    const cleanValues = params.values.map((v) => String(v).trim()).filter(Boolean).slice(0, 12);
+    if (!params.name.trim() || cleanValues.length < 2) {
+      throw new Error('Poll name and at least 2 options are required');
+    }
+    const sent = await sock.sendMessage(remoteJid, {
+      poll: {
+        name: params.name.trim(),
+        values: cleanValues,
+        selectableCount: Math.max(1, Math.min(cleanValues.length, Number(params.selectableCount) || 1)),
+      },
+    });
+    if (sent) this.rememberRecentMessage(params.sessionId, sent);
+    const outId = sent?.key?.id || `poll_${Date.now()}`;
+    await this.pool
+      .query(
+        `INSERT INTO bot_messages (user_id, session_id, remote_jid, wa_message_id, direction, content)
+         VALUES ($1, $2, $3, $4, 'outbound', $5)
+         ON CONFLICT (session_id, wa_message_id, direction) DO NOTHING`,
+        [params.userId, params.sessionId, remoteJid, outId, `[Poll] ${params.name}: ${cleanValues.join(' / ')}`]
+      )
+      .catch(() => {});
+    await this.touchActivity(params.sessionId);
+    return { ok: true, waMessageId: outId, remoteJid };
+  }
+
+  async sendMedia(params: {
+    userId: string;
+    sessionId: string;
+    remoteJid: string;
+    mediaType: 'image' | 'video' | 'audio' | 'document' | 'sticker';
+    urlOrBase64: string;
+    mimeType?: string;
+    fileName?: string;
+    caption?: string;
+    ptt?: boolean;
+  }): Promise<{ ok: true; waMessageId: string; remoteJid: string }> {
+    const sock = await this.ensureReadySocket(params.userId, params.sessionId);
+    const remoteJid = normalizeRecipientJid(params.remoteJid);
+    const { buffer, mimeType: detectedMime } = await resolveMediaPayload(params.urlOrBase64, 16 * 1024 * 1024);
+    const mime = params.mimeType || detectedMime;
+
+    let sent: WAMessage | undefined;
+    if (params.mediaType === 'image') {
+      sent = await sock.sendMessage(remoteJid, {
+        image: buffer,
+        caption: params.caption,
+        mimetype: mime || 'image/jpeg',
+      });
+    } else if (params.mediaType === 'video') {
+      sent = await sock.sendMessage(remoteJid, {
+        video: buffer,
+        caption: params.caption,
+        mimetype: mime || 'video/mp4',
+      });
+    } else if (params.mediaType === 'audio') {
+      sent = await sock.sendMessage(remoteJid, {
+        audio: buffer,
+        mimetype: mime || 'audio/ogg; codecs=opus',
+        ptt: Boolean(params.ptt),
+      });
+    } else if (params.mediaType === 'sticker') {
+      sent = await sock.sendMessage(remoteJid, {
+        sticker: buffer,
+      });
+    } else {
+      sent = await sock.sendMessage(remoteJid, {
+        document: buffer,
+        mimetype: mime || 'application/octet-stream',
+        fileName: params.fileName || 'file',
+        caption: params.caption,
+      });
+    }
+
+    if (sent) this.rememberRecentMessage(params.sessionId, sent);
+    const outId = sent?.key?.id || `media_${Date.now()}`;
+    const label = `[Sent ${params.mediaType}${params.fileName ? `: ${params.fileName}` : ''}]${params.caption ? ` ${params.caption}` : ''}`;
+    await this.pool
+      .query(
+        `INSERT INTO bot_messages (user_id, session_id, remote_jid, wa_message_id, direction, content)
+         VALUES ($1, $2, $3, $4, 'outbound', $5)
+         ON CONFLICT (session_id, wa_message_id, direction) DO NOTHING`,
+        [params.userId, params.sessionId, remoteJid, outId, label]
+      )
+      .catch(() => {});
+    await this.touchActivity(params.sessionId);
+    return { ok: true, waMessageId: outId, remoteJid };
+  }
+
+  async sendLocation(params: {
+    userId: string;
+    sessionId: string;
+    remoteJid: string;
+    latitude: number;
+    longitude: number;
+    name?: string;
+    address?: string;
+  }): Promise<{ ok: true; waMessageId: string; remoteJid: string }> {
+    const sock = await this.ensureReadySocket(params.userId, params.sessionId);
+    const remoteJid = normalizeRecipientJid(params.remoteJid);
+    const sent = await sock.sendMessage(remoteJid, {
+      location: {
+        degreesLatitude: params.latitude,
+        degreesLongitude: params.longitude,
+        name: params.name,
+        address: params.address,
+      },
+    });
+    if (sent) this.rememberRecentMessage(params.sessionId, sent);
+    const outId = sent?.key?.id || `loc_${Date.now()}`;
+    await this.pool
+      .query(
+        `INSERT INTO bot_messages (user_id, session_id, remote_jid, wa_message_id, direction, content)
+         VALUES ($1, $2, $3, $4, 'outbound', $5)
+         ON CONFLICT (session_id, wa_message_id, direction) DO NOTHING`,
+        [params.userId, params.sessionId, remoteJid, outId, `[Location] ${params.name || `${params.latitude}, ${params.longitude}`}`]
+      )
+      .catch(() => {});
+    await this.touchActivity(params.sessionId);
+    return { ok: true, waMessageId: outId, remoteJid };
+  }
+
+  async sendContact(params: {
+    userId: string;
+    sessionId: string;
+    remoteJid: string;
+    displayName: string;
+    phone: string;
+  }): Promise<{ ok: true; waMessageId: string; remoteJid: string }> {
+    const sock = await this.ensureReadySocket(params.userId, params.sessionId);
+    const remoteJid = normalizeRecipientJid(params.remoteJid);
+    const vcard = buildVCard(params.displayName, params.phone);
+    const sent = await sock.sendMessage(remoteJid, {
+      contacts: {
+        displayName: params.displayName,
+        contacts: [{ vcard }],
+      },
+    });
+    if (sent) this.rememberRecentMessage(params.sessionId, sent);
+    const outId = sent?.key?.id || `vcard_${Date.now()}`;
+    await this.pool
+      .query(
+        `INSERT INTO bot_messages (user_id, session_id, remote_jid, wa_message_id, direction, content)
+         VALUES ($1, $2, $3, $4, 'outbound', $5)
+         ON CONFLICT (session_id, wa_message_id, direction) DO NOTHING`,
+        [params.userId, params.sessionId, remoteJid, outId, `[Contact] ${params.displayName} (${params.phone})`]
+      )
+      .catch(() => {});
+    await this.touchActivity(params.sessionId);
+    return { ok: true, waMessageId: outId, remoteJid };
+  }
+
+  async publishStatus(params: {
+    userId: string;
+    sessionId: string;
+    text?: string;
+    imageBase64OrUrl?: string;
+    caption?: string;
+    backgroundColor?: string;
+  }): Promise<{ ok: true; waMessageId: string; recipients: number }> {
+    const sock = await this.ensureReadySocket(params.userId, params.sessionId);
+    const contactsRes = await this.pool
+      .query<{ remote_jid: string }>(
+        `SELECT DISTINCT remote_jid
+         FROM bot_messages
+         WHERE user_id = $1 AND remote_jid LIKE '%@s.whatsapp.net'
+         LIMIT 500`,
+        [params.userId]
+      )
+      .catch(() => ({ rows: [] as Array<{ remote_jid: string }> }));
+    const ownJid = sock.user?.id ? `${normalizeBareJid(sock.user.id)}@s.whatsapp.net` : null;
+    const statusJidList = Array.from(
+      new Set([...(ownJid ? [ownJid] : []), ...contactsRes.rows.map((r) => r.remote_jid)])
+    );
+
+    let sent: WAMessage | undefined;
+    if (params.imageBase64OrUrl) {
+      const { buffer, mimeType } = await resolveMediaPayload(params.imageBase64OrUrl, 16 * 1024 * 1024);
+      sent = await sock.sendMessage(
+        'status@broadcast',
+        { image: buffer, caption: params.caption || params.text, mimetype: mimeType || 'image/jpeg' },
+        { statusJidList } as Record<string, unknown>
+      );
+    } else if (params.text?.trim()) {
+      sent = await sock.sendMessage(
+        'status@broadcast',
+        { text: params.text.trim() },
+        {
+          backgroundColor: params.backgroundColor || '#0b5c43',
+          font: 1,
+          statusJidList,
+        } as Record<string, unknown>
+      );
+    } else {
+      throw new Error('Either text or imageBase64OrUrl is required to publish a status');
+    }
+
+    await this.touchActivity(params.sessionId);
+    return { ok: true, waMessageId: sent?.key?.id || `status_${Date.now()}`, recipients: statusJidList.length };
+  }
+
+  async getGroupMetadata(params: {
+    userId: string;
+    sessionId: string;
+    groupJid: string;
+  }): Promise<{
+    ok: true;
+    id: string;
+    subject: string;
+    desc: string;
+    owner: string | null;
+    participants: number;
+    size: number;
+  }> {
+    const sock = await this.ensureReadySocket(params.userId, params.sessionId);
+    const meta = await sock.groupMetadata(params.groupJid.trim());
+    await this.saveGroupMetadataSnapshot(params.sessionId, meta.id, {
+      subject: meta.subject,
+      desc: meta.desc,
+      size: meta.size ?? meta.participants.length,
+    });
+    return {
+      ok: true,
+      id: meta.id,
+      subject: meta.subject,
+      desc: meta.desc || '',
+      owner: meta.owner || null,
+      participants: meta.participants.length,
+      size: meta.size ?? meta.participants.length,
+    };
+  }
+
+  async dispatchAction(params: {
+    userId: string;
+    sessionId: string;
+    remoteJid: string;
+    action: string;
+    payload: Record<string, unknown>;
+  }): Promise<unknown> {
+    const p = params.payload || {};
+    const act = params.action.trim().toLowerCase();
+    switch (act) {
+      case 'react':
+        return this.sendReaction({
+          userId: params.userId,
+          sessionId: params.sessionId,
+          remoteJid: params.remoteJid,
+          targetMessageId: String(p.targetMessageId || ''),
+          emoji: String(p.emoji ?? ''),
+          fromMe: Boolean(p.fromMe),
+        });
+      case 'edit':
+        return this.editMessage({
+          userId: params.userId,
+          sessionId: params.sessionId,
+          remoteJid: params.remoteJid,
+          targetMessageId: String(p.targetMessageId || ''),
+          newText: String(p.newText || ''),
+        });
+      case 'delete':
+        return this.deleteMessage({
+          userId: params.userId,
+          sessionId: params.sessionId,
+          remoteJid: params.remoteJid,
+          targetMessageId: String(p.targetMessageId || ''),
+          fromMe: p.fromMe === undefined ? true : Boolean(p.fromMe),
+        });
+      case 'pin':
+      case 'unpin':
+        return this.pinMessage({
+          userId: params.userId,
+          sessionId: params.sessionId,
+          remoteJid: params.remoteJid,
+          targetMessageId: String(p.targetMessageId || ''),
+          pin: act === 'unpin' ? false : Boolean(p.pin ?? true),
+          durationSec: p.durationSec ? Number(p.durationSec) : undefined,
+          fromMe: Boolean(p.fromMe),
+        });
+      case 'ephemeral':
+        return this.setEphemeral({
+          userId: params.userId,
+          sessionId: params.sessionId,
+          remoteJid: params.remoteJid,
+          expirationSec: Number(p.expirationSec) || 0,
+        });
+      case 'read':
+        return this.markMessagesRead({
+          userId: params.userId,
+          sessionId: params.sessionId,
+          remoteJid: params.remoteJid,
+          messageIds: Array.isArray(p.messageIds) ? p.messageIds.map(String) : [],
+        });
+      case 'presence':
+        return this.sendPresence({
+          userId: params.userId,
+          sessionId: params.sessionId,
+          remoteJid: params.remoteJid,
+          state: (['composing', 'recording', 'paused', 'available'].includes(String(p.state))
+            ? String(p.state)
+            : 'composing') as 'composing' | 'recording' | 'paused' | 'available',
+        });
+      case 'poll':
+        return this.sendPoll({
+          userId: params.userId,
+          sessionId: params.sessionId,
+          remoteJid: params.remoteJid,
+          name: String(p.name || ''),
+          values: Array.isArray(p.values) ? p.values.map(String) : [],
+          selectableCount: p.selectableCount ? Number(p.selectableCount) : undefined,
+        });
+      case 'location':
+        return this.sendLocation({
+          userId: params.userId,
+          sessionId: params.sessionId,
+          remoteJid: params.remoteJid,
+          latitude: Number(p.latitude),
+          longitude: Number(p.longitude),
+          name: typeof p.name === 'string' ? p.name : undefined,
+          address: typeof p.address === 'string' ? p.address : undefined,
+        });
+      case 'contact':
+        return this.sendContact({
+          userId: params.userId,
+          sessionId: params.sessionId,
+          remoteJid: params.remoteJid,
+          displayName: String(p.displayName || ''),
+          phone: String(p.phone || ''),
+        });
+      default:
+        throw new Error(`Unsupported WhatsApp action: ${params.action}`);
+    }
   }
 
   async pauseSession(sessionId: string, userId?: string, reason?: string) {
@@ -1648,6 +3145,13 @@ export class WhatsAppSessionManager {
     if (timer) {
       clearTimeout(timer);
       this.timers.delete(sessionId);
+    }
+    const batchPrefix = `${sessionId}::`;
+    for (const [k, batch] of this.pendingTextBatches.entries()) {
+      if (k.startsWith(batchPrefix)) {
+        clearTimeout(batch.timer);
+        this.pendingTextBatches.delete(k);
+      }
     }
     this.sessionStartedAt.delete(sessionId);
     this.lastPresencePing.delete(sessionId);

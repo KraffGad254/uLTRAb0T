@@ -314,10 +314,83 @@ async function executeWorkerJob(
       const text = typeof payload.text === 'string' ? payload.text : '';
       const waMessageId =
         typeof payload.waMessageId === 'string' && payload.waMessageId.trim() ? payload.waMessageId.trim() : undefined;
-      if (!userId || !sessionId || !to || !text) {
-        throw new Error('userId, sessionId, to, and text are required');
+      const quotedMessageId =
+        typeof payload.quotedMessageId === 'string' && payload.quotedMessageId.trim()
+          ? payload.quotedMessageId.trim()
+          : undefined;
+      const forwardFromJid =
+        typeof payload.forwardFromJid === 'string' && payload.forwardFromJid.trim()
+          ? payload.forwardFromJid.trim()
+          : undefined;
+      const forwardMessageId =
+        typeof payload.forwardMessageId === 'string' && payload.forwardMessageId.trim()
+          ? payload.forwardMessageId.trim()
+          : undefined;
+      const mentions = Array.isArray(payload.mentions) ? payload.mentions.map(String) : undefined;
+      if (!userId || !sessionId || !to || (!text && !forwardMessageId)) {
+        throw new Error('userId, sessionId, to, and text (or forwardMessageId) are required');
       }
-      await manager.sendTextMessage({ userId, sessionId, to, text, waMessageId });
+      await manager.sendTextMessage({
+        userId,
+        sessionId,
+        to,
+        text,
+        waMessageId,
+        quotedMessageId,
+        mentions,
+        forwardFromJid,
+        forwardMessageId,
+      });
+    } else if (job.type === 'WA_ACTION') {
+      const userId = typeof payload.userId === 'string' ? payload.userId.trim() : '';
+      const sessionId = typeof payload.sessionId === 'string' ? payload.sessionId.trim() : '';
+      const remoteJid = typeof payload.remoteJid === 'string' ? payload.remoteJid.trim() : '';
+      const action = typeof payload.action === 'string' ? payload.action.trim() : '';
+      const actionPayload = parseObject(payload.payload);
+      if (!userId || !sessionId || !remoteJid || !action) {
+        throw new Error('userId, sessionId, remoteJid, and action are required');
+      }
+      await assertUserActive(pool, userId);
+      const owns = await manager.verifyOwnership(userId, sessionId);
+      if (!owns) throw new Error('Forbidden: WhatsApp session ownership check failed');
+      await manager.dispatchAction({ userId, sessionId, remoteJid, action, payload: actionPayload });
+    } else if (job.type === 'WA_SEND_MEDIA') {
+      const userId = typeof payload.userId === 'string' ? payload.userId.trim() : '';
+      const sessionId = typeof payload.sessionId === 'string' ? payload.sessionId.trim() : '';
+      const remoteJid = typeof payload.remoteJid === 'string' ? payload.remoteJid.trim() : '';
+      const mediaType = String(payload.mediaType || '').trim() as 'image' | 'video' | 'audio' | 'document' | 'sticker';
+      const urlOrBase64 = typeof payload.urlOrBase64 === 'string' ? payload.urlOrBase64.trim() : '';
+      if (!userId || !sessionId || !remoteJid || !urlOrBase64) {
+        throw new Error('userId, sessionId, remoteJid, and urlOrBase64 are required');
+      }
+      if (!['image', 'video', 'audio', 'document', 'sticker'].includes(mediaType)) {
+        throw new Error('Invalid mediaType');
+      }
+      await manager.sendMedia({
+        userId,
+        sessionId,
+        remoteJid,
+        mediaType,
+        urlOrBase64,
+        mimeType: typeof payload.mimeType === 'string' ? payload.mimeType : undefined,
+        fileName: typeof payload.fileName === 'string' ? payload.fileName : undefined,
+        caption: typeof payload.caption === 'string' ? payload.caption : undefined,
+        ptt: Boolean(payload.ptt),
+      });
+    } else if (job.type === 'WA_PUBLISH_STATUS') {
+      const userId = typeof payload.userId === 'string' ? payload.userId.trim() : '';
+      const sessionId = typeof payload.sessionId === 'string' ? payload.sessionId.trim() : '';
+      if (!userId || !sessionId) {
+        throw new Error('userId and sessionId are required');
+      }
+      await manager.publishStatus({
+        userId,
+        sessionId,
+        text: typeof payload.text === 'string' ? payload.text : undefined,
+        imageBase64OrUrl: typeof payload.imageBase64OrUrl === 'string' ? payload.imageBase64OrUrl : undefined,
+        caption: typeof payload.caption === 'string' ? payload.caption : undefined,
+        backgroundColor: typeof payload.backgroundColor === 'string' ? payload.backgroundColor : undefined,
+      });
     } else if (job.type === 'WA_KEEPALIVE' || job.type === 'WA_PING') {
       const sessionId = typeof payload.sessionId === 'string' ? payload.sessionId.trim() : '';
       const userId = typeof payload.userId === 'string' ? payload.userId.trim() : '';

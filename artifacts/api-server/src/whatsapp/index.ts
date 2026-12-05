@@ -16,6 +16,7 @@ import { hasAdminSession } from './admin-auth.js';
 import { handleAdminApiRequest } from './admin-api.js';
 import { adminPage, appIconSvg, loginPage, pwaManifest, securityHeaders, serviceWorkerScript } from './admin-page.js';
 import { getPwaIcons } from './pwa-icons.js';
+import { WORKER_CAPABILITIES, WORKER_VERSION } from './worker-meta.js';
 
 const { Pool } = pg;
 const dbUrl = getWorkerDatabaseUrl();
@@ -58,6 +59,7 @@ if (dbUrl) {
 
 const manager = new WhatsAppSessionManager(pool);
 const MAX_INTERNAL_BODY_BYTES = 64 * 1024;
+const MAX_MEDIA_INTERNAL_BODY_BYTES = 24 * 1024 * 1024;
 const seenSignatures = new Map<string, number>();
 
 let heartbeatTimer: NodeJS.Timeout | null = null;
@@ -184,7 +186,7 @@ function sendJson(res: http.ServerResponse, status: number, value: unknown) {
   res.end(JSON.stringify(value));
 }
 
-async function readRawBody(req: http.IncomingMessage): Promise<string> {
+async function readRawBody(req: http.IncomingMessage, maxBytes = MAX_INTERNAL_BODY_BYTES): Promise<string> {
   return new Promise((resolve, reject) => {
     const chunks: Buffer[] = [];
     let size = 0;
@@ -193,7 +195,7 @@ async function readRawBody(req: http.IncomingMessage): Promise<string> {
     req.on('data', (chunk: Buffer | string) => {
       const buffer = Buffer.isBuffer(chunk) ? chunk : Buffer.from(chunk);
       size += buffer.length;
-      if (size > MAX_INTERNAL_BODY_BYTES) {
+      if (size > maxBytes) {
         exceededLimit = true;
         chunks.length = 0;
         req.resume();
@@ -390,6 +392,7 @@ const server = http.createServer(async (req, res) => {
       sendJson(res, 200, {
         ok: true,
         service: 'ultimate-bot-worker',
+        version: WORKER_VERSION,
         alwaysOnline: true,
         database: 'connected',
         activeSessions: manager.activeSocketCount(),
@@ -397,6 +400,7 @@ const server = http.createServer(async (req, res) => {
         uptimeSec,
         keepAliveTriggered,
         keepAlive: manager.getKeepAliveStatus(),
+        capabilities: WORKER_CAPABILITIES,
       });
     } catch {
       if (!isInternalPoll) {
@@ -417,12 +421,14 @@ const server = http.createServer(async (req, res) => {
       sendJson(res, 503, {
         ok: false,
         service: 'ultimate-bot-worker',
+        version: WORKER_VERSION,
         alwaysOnline: true,
         database: 'offline',
         activeSessions: manager.activeSocketCount(),
         connectedSessions: manager.openSocketCount(),
         uptimeSec,
         keepAlive: manager.getKeepAliveStatus(),
+        capabilities: WORKER_CAPABILITIES,
       });
     }
     return;
@@ -436,8 +442,44 @@ const server = http.createServer(async (req, res) => {
   const isDisconnect = pathname === '/internal/whatsapp/disconnect';
   const isPause = pathname === '/internal/whatsapp/pause';
   const isPing = pathname === '/internal/whatsapp/ping';
+  const isAction = pathname === '/internal/whatsapp/action';
+  const isReact = pathname === '/internal/whatsapp/react';
+  const isEdit = pathname === '/internal/whatsapp/edit';
+  const isDelete = pathname === '/internal/whatsapp/delete';
+  const isPin = pathname === '/internal/whatsapp/pin';
+  const isEphemeral = pathname === '/internal/whatsapp/ephemeral';
+  const isRead = pathname === '/internal/whatsapp/read';
+  const isPresence = pathname === '/internal/whatsapp/presence';
+  const isPoll = pathname === '/internal/whatsapp/poll';
+  const isSendMedia = pathname === '/internal/whatsapp/send-media';
+  const isSendLocation = pathname === '/internal/whatsapp/send-location';
+  const isSendContact = pathname === '/internal/whatsapp/send-contact';
+  const isStatus = pathname === '/internal/whatsapp/status';
+  const isGroupMeta = pathname === '/internal/whatsapp/group/metadata';
 
-  if (req.method !== 'POST' || (!isConnect && !isReconnect && !isSend && !isDisconnect && !isPause && !isPing)) {
+  const isKnownInternal =
+    isConnect ||
+    isReconnect ||
+    isSend ||
+    isDisconnect ||
+    isPause ||
+    isPing ||
+    isAction ||
+    isReact ||
+    isEdit ||
+    isDelete ||
+    isPin ||
+    isEphemeral ||
+    isRead ||
+    isPresence ||
+    isPoll ||
+    isSendMedia ||
+    isSendLocation ||
+    isSendContact ||
+    isStatus ||
+    isGroupMeta;
+
+  if (req.method !== 'POST' || !isKnownInternal) {
     sendJson(res, 404, { error: 'Not found' });
     return;
   }
@@ -447,9 +489,11 @@ const server = http.createServer(async (req, res) => {
     return;
   }
 
+  const bodyLimit =
+    isSendMedia || isStatus || isAction ? MAX_MEDIA_INTERNAL_BODY_BYTES : MAX_INTERNAL_BODY_BYTES;
   let rawBody: string;
   try {
-    rawBody = await readRawBody(req);
+    rawBody = await readRawBody(req, bodyLimit);
   } catch {
     sendJson(res, 413, { error: 'Request body is too large' });
     return;
@@ -477,7 +521,7 @@ const server = http.createServer(async (req, res) => {
   }
 
   try {
-    const body = JSON.parse(rawBody) as {
+    const body = JSON.parse(rawBody) as Record<string, unknown> & {
       userId?: string;
       sessionId?: string;
       method?: 'pairing_code' | 'qr';
@@ -486,6 +530,10 @@ const server = http.createServer(async (req, res) => {
       to?: string;
       text?: string;
       waMessageId?: string;
+      quotedMessageId?: string;
+      mentions?: string[];
+      forwardFromJid?: string;
+      forwardMessageId?: string;
       reason?: string;
     };
 
@@ -591,8 +639,21 @@ const server = http.createServer(async (req, res) => {
       const text = typeof body.text === 'string' ? body.text : '';
       const waMessageId =
         typeof body.waMessageId === 'string' && body.waMessageId.trim() ? body.waMessageId.trim() : undefined;
-      if (!to || !text) {
-        sendJson(res, 400, { error: 'to and text are required' });
+      const quotedMessageId =
+        typeof body.quotedMessageId === 'string' && body.quotedMessageId.trim()
+          ? body.quotedMessageId.trim()
+          : undefined;
+      const forwardFromJid =
+        typeof body.forwardFromJid === 'string' && body.forwardFromJid.trim()
+          ? body.forwardFromJid.trim()
+          : undefined;
+      const forwardMessageId =
+        typeof body.forwardMessageId === 'string' && body.forwardMessageId.trim()
+          ? body.forwardMessageId.trim()
+          : undefined;
+      const mentions = Array.isArray(body.mentions) ? body.mentions.map(String) : undefined;
+      if (!to || (!text && !forwardMessageId)) {
+        sendJson(res, 400, { error: 'to and text (or forwardMessageId) are required' });
         return;
       }
       const sentResult = await manager.sendTextMessage({
@@ -601,6 +662,10 @@ const server = http.createServer(async (req, res) => {
         to,
         text,
         waMessageId,
+        quotedMessageId,
+        mentions,
+        forwardFromJid,
+        forwardMessageId,
       });
       sendJson(res, 200, { ok: true, ...sentResult });
       recordWorkerActivity({
@@ -611,6 +676,247 @@ const server = http.createServer(async (req, res) => {
         ok: true,
         durationMs: Date.now() - reqStartedAt,
       });
+      return;
+    }
+
+    if (isAction) {
+      const remoteJid = typeof body.remoteJid === 'string' ? body.remoteJid.trim() : '';
+      const action = typeof body.action === 'string' ? body.action.trim() : '';
+      const payload =
+        body.payload && typeof body.payload === 'object' && !Array.isArray(body.payload)
+          ? (body.payload as Record<string, unknown>)
+          : {};
+      if (!remoteJid || !action) {
+        sendJson(res, 400, { error: 'remoteJid and action are required' });
+        return;
+      }
+      const out = await manager.dispatchAction({ userId, sessionId, remoteJid, action, payload });
+      sendJson(res, 200, typeof out === 'object' && out ? { ok: true, ...(out as Record<string, unknown>) } : { ok: true });
+      recordWorkerActivity({
+        category: 'vercel',
+        summary: `POST /internal/whatsapp/action (${action})`,
+        detail: `Session ${sessionId.slice(0, 14)}`,
+        status: 200,
+        ok: true,
+        durationMs: Date.now() - reqStartedAt,
+      });
+      return;
+    }
+
+    if (isReact) {
+      const remoteJid = typeof body.remoteJid === 'string' ? body.remoteJid.trim() : '';
+      const targetMessageId = typeof body.targetMessageId === 'string' ? body.targetMessageId.trim() : '';
+      const emoji = typeof body.emoji === 'string' ? body.emoji : '';
+      if (!remoteJid || !targetMessageId) {
+        sendJson(res, 400, { error: 'remoteJid and targetMessageId are required' });
+        return;
+      }
+      const out = await manager.sendReaction({
+        userId,
+        sessionId,
+        remoteJid,
+        targetMessageId,
+        emoji,
+        fromMe: Boolean(body.fromMe),
+      });
+      sendJson(res, 200, out);
+      return;
+    }
+
+    if (isEdit) {
+      const remoteJid = typeof body.remoteJid === 'string' ? body.remoteJid.trim() : '';
+      const targetMessageId = typeof body.targetMessageId === 'string' ? body.targetMessageId.trim() : '';
+      const newText = typeof body.newText === 'string' ? body.newText : '';
+      if (!remoteJid || !targetMessageId || !newText) {
+        sendJson(res, 400, { error: 'remoteJid, targetMessageId, and newText are required' });
+        return;
+      }
+      const out = await manager.editMessage({ userId, sessionId, remoteJid, targetMessageId, newText });
+      sendJson(res, 200, out);
+      return;
+    }
+
+    if (isDelete) {
+      const remoteJid = typeof body.remoteJid === 'string' ? body.remoteJid.trim() : '';
+      const targetMessageId = typeof body.targetMessageId === 'string' ? body.targetMessageId.trim() : '';
+      if (!remoteJid || !targetMessageId) {
+        sendJson(res, 400, { error: 'remoteJid and targetMessageId are required' });
+        return;
+      }
+      const out = await manager.deleteMessage({
+        userId,
+        sessionId,
+        remoteJid,
+        targetMessageId,
+        fromMe: body.fromMe === undefined ? true : Boolean(body.fromMe),
+      });
+      sendJson(res, 200, out);
+      return;
+    }
+
+    if (isPin) {
+      const remoteJid = typeof body.remoteJid === 'string' ? body.remoteJid.trim() : '';
+      const targetMessageId = typeof body.targetMessageId === 'string' ? body.targetMessageId.trim() : '';
+      if (!remoteJid || !targetMessageId) {
+        sendJson(res, 400, { error: 'remoteJid and targetMessageId are required' });
+        return;
+      }
+      const out = await manager.pinMessage({
+        userId,
+        sessionId,
+        remoteJid,
+        targetMessageId,
+        pin: body.pin === undefined ? true : Boolean(body.pin),
+        durationSec: typeof body.durationSec === 'number' ? body.durationSec : undefined,
+        fromMe: Boolean(body.fromMe),
+      });
+      sendJson(res, 200, out);
+      return;
+    }
+
+    if (isEphemeral) {
+      const remoteJid = typeof body.remoteJid === 'string' ? body.remoteJid.trim() : '';
+      const expirationSec = Number(body.expirationSec ?? 0);
+      if (!remoteJid || !Number.isFinite(expirationSec)) {
+        sendJson(res, 400, { error: 'remoteJid and expirationSec are required' });
+        return;
+      }
+      const out = await manager.setEphemeral({ userId, sessionId, remoteJid, expirationSec });
+      sendJson(res, 200, out);
+      return;
+    }
+
+    if (isRead) {
+      const remoteJid = typeof body.remoteJid === 'string' ? body.remoteJid.trim() : '';
+      const messageIds = Array.isArray(body.messageIds) ? body.messageIds.map(String) : [];
+      if (!remoteJid || messageIds.length === 0) {
+        sendJson(res, 400, { error: 'remoteJid and messageIds are required' });
+        return;
+      }
+      const out = await manager.markMessagesRead({ userId, sessionId, remoteJid, messageIds });
+      sendJson(res, 200, out);
+      return;
+    }
+
+    if (isPresence) {
+      const remoteJid = typeof body.remoteJid === 'string' ? body.remoteJid.trim() : '';
+      const state = typeof body.state === 'string' ? body.state.trim() : '';
+      if (!remoteJid || !['composing', 'recording', 'paused', 'available'].includes(state)) {
+        sendJson(res, 400, { error: 'remoteJid and valid presence state are required' });
+        return;
+      }
+      const out = await manager.sendPresence({
+        userId,
+        sessionId,
+        remoteJid,
+        state: state as 'composing' | 'recording' | 'paused' | 'available',
+      });
+      sendJson(res, 200, out);
+      return;
+    }
+
+    if (isPoll) {
+      const remoteJid = typeof body.remoteJid === 'string' ? body.remoteJid.trim() : '';
+      const name = typeof body.name === 'string' ? body.name.trim() : '';
+      const values = Array.isArray(body.values) ? body.values.map(String) : [];
+      if (!remoteJid || !name || values.length < 2) {
+        sendJson(res, 400, { error: 'remoteJid, name, and at least 2 poll values are required' });
+        return;
+      }
+      const out = await manager.sendPoll({
+        userId,
+        sessionId,
+        remoteJid,
+        name,
+        values,
+        selectableCount: typeof body.selectableCount === 'number' ? body.selectableCount : undefined,
+      });
+      sendJson(res, 200, out);
+      return;
+    }
+
+    if (isSendMedia) {
+      const remoteJid = typeof body.remoteJid === 'string' ? body.remoteJid.trim() : '';
+      const mediaType = typeof body.mediaType === 'string' ? body.mediaType.trim() : '';
+      const urlOrBase64 = typeof body.urlOrBase64 === 'string' ? body.urlOrBase64.trim() : '';
+      if (
+        !remoteJid ||
+        !urlOrBase64 ||
+        !['image', 'video', 'audio', 'document', 'sticker'].includes(mediaType)
+      ) {
+        sendJson(res, 400, { error: 'remoteJid, valid mediaType, and urlOrBase64 are required' });
+        return;
+      }
+      const out = await manager.sendMedia({
+        userId,
+        sessionId,
+        remoteJid,
+        mediaType: mediaType as 'image' | 'video' | 'audio' | 'document' | 'sticker',
+        urlOrBase64,
+        mimeType: typeof body.mimeType === 'string' ? body.mimeType : undefined,
+        fileName: typeof body.fileName === 'string' ? body.fileName : undefined,
+        caption: typeof body.caption === 'string' ? body.caption : undefined,
+        ptt: Boolean(body.ptt),
+      });
+      sendJson(res, 200, out);
+      return;
+    }
+
+    if (isSendLocation) {
+      const remoteJid = typeof body.remoteJid === 'string' ? body.remoteJid.trim() : '';
+      const latitude = Number(body.latitude);
+      const longitude = Number(body.longitude);
+      if (!remoteJid || !Number.isFinite(latitude) || !Number.isFinite(longitude)) {
+        sendJson(res, 400, { error: 'remoteJid, latitude, and longitude are required' });
+        return;
+      }
+      const out = await manager.sendLocation({
+        userId,
+        sessionId,
+        remoteJid,
+        latitude,
+        longitude,
+        name: typeof body.name === 'string' ? body.name : undefined,
+        address: typeof body.address === 'string' ? body.address : undefined,
+      });
+      sendJson(res, 200, out);
+      return;
+    }
+
+    if (isSendContact) {
+      const remoteJid = typeof body.remoteJid === 'string' ? body.remoteJid.trim() : '';
+      const displayName = typeof body.displayName === 'string' ? body.displayName.trim() : '';
+      const phone = typeof body.phone === 'string' ? body.phone.trim() : '';
+      if (!remoteJid || !displayName || !phone) {
+        sendJson(res, 400, { error: 'remoteJid, displayName, and phone are required' });
+        return;
+      }
+      const out = await manager.sendContact({ userId, sessionId, remoteJid, displayName, phone });
+      sendJson(res, 200, out);
+      return;
+    }
+
+    if (isStatus) {
+      const out = await manager.publishStatus({
+        userId,
+        sessionId,
+        text: typeof body.text === 'string' ? body.text : undefined,
+        imageBase64OrUrl: typeof body.imageBase64OrUrl === 'string' ? body.imageBase64OrUrl : undefined,
+        caption: typeof body.caption === 'string' ? body.caption : undefined,
+        backgroundColor: typeof body.backgroundColor === 'string' ? body.backgroundColor : undefined,
+      });
+      sendJson(res, 200, out);
+      return;
+    }
+
+    if (isGroupMeta) {
+      const groupJid = typeof body.groupJid === 'string' ? body.groupJid.trim() : '';
+      if (!groupJid) {
+        sendJson(res, 400, { error: 'groupJid is required' });
+        return;
+      }
+      const out = await manager.getGroupMetadata({ userId, sessionId, groupJid });
+      sendJson(res, 200, out);
       return;
     }
 
