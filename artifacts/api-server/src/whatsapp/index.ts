@@ -789,7 +789,14 @@ async function boot() {
   });
 }
 
+let shuttingDown = false;
+
 async function shutdown() {
+  if (shuttingDown) return;
+  shuttingDown = true;
+  const forceExitTimer = setTimeout(() => process.exit(0), 5_000);
+  forceExitTimer.unref();
+
   if (neonRestoreTimer) {
     clearTimeout(neonRestoreTimer);
     neonRestoreTimer = null;
@@ -807,6 +814,9 @@ async function shutdown() {
     jobPoller = null;
   }
   const serverClosed = new Promise<void>((resolve) => server.close(() => resolve()));
+  if (typeof server.closeIdleConnections === 'function') {
+    server.closeIdleConnections();
+  }
   await manager.shutdownAll();
   await serverClosed;
   await pool.end().catch(() => {});
