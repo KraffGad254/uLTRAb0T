@@ -259,7 +259,7 @@ const server = http.createServer(async (req, res) => {
     return;
   }
 
-  if ((req.method === 'GET' || req.method === 'HEAD') && pathname === '/icon.svg') {
+  if ((req.method === 'GET' || req.method === 'HEAD') && (pathname === '/icon.svg' || pathname === '/favicon.ico')) {
     res.writeHead(200, {
       ...securityHeaders,
       'Cache-Control': 'public, max-age=86400',
