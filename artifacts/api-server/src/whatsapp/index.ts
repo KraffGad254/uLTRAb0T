@@ -239,7 +239,14 @@ function verifyHmac(rawBody: string, timestamp: string | undefined, signature: s
 }
 
 const server = http.createServer(async (req, res) => {
-  const parsedReqUrl = new URL(req.url || '/', 'http://localhost');
+  try {
+  let parsedReqUrl: URL;
+  try {
+    parsedReqUrl = new URL(req.url || '/', 'http://localhost');
+  } catch {
+    sendJson(res, 400, { error: 'Invalid request URL' });
+    return;
+  }
   const pathname = parsedReqUrl.pathname;
 
   if ((req.method === 'GET' || req.method === 'HEAD') && pathname === '/manifest.webmanifest') {
@@ -330,6 +337,22 @@ const server = http.createServer(async (req, res) => {
       'Content-Type': 'text/html; charset=utf-8',
     });
     res.end(req.method === 'HEAD' ? undefined : adminPage);
+    return;
+  }
+
+  if ((req.method === 'GET' || req.method === 'HEAD') && (pathname === '/healthz' || pathname === '/readyz')) {
+    if (req.method === 'HEAD') {
+      res.writeHead(200, { ...securityHeaders, 'Content-Type': 'application/json; charset=utf-8' });
+      res.end();
+      return;
+    }
+    sendJson(res, 200, {
+      ok: true,
+      service: 'ultimate-bot-worker',
+      alwaysOnline: true,
+      database: neonConnected ? 'connected' : 'connecting',
+      uptimeSec: Math.floor(process.uptime()),
+    });
     return;
   }
 
@@ -646,11 +669,37 @@ const server = http.createServer(async (req, res) => {
       ok: false,
       durationMs: Date.now() - reqStartedAt,
     });
-    sendJson(res, 500, { error: shortMsg });
+    if (!res.headersSent) {
+      sendJson(res, 500, { error: shortMsg });
+    } else if (!res.writableEnded) {
+      res.end();
+    }
+  }
+  } catch (err) {
+    logger.error({ err }, 'Unhandled HTTP request error');
+    if (!res.headersSent) {
+      sendJson(res, 500, { error: 'Internal server error' });
+    } else if (!res.writableEnded) {
+      res.end();
+    }
   }
 });
 
-const port = Number(cleanEnv('PORT') || cleanEnv('WORKER_PORT')) || 3000;
+server.on('clientError', (err, socket) => {
+  if ((err as NodeJS.ErrnoException).code === 'ECONNRESET' || !socket.writable) return;
+  socket.end('HTTP/1.1 400 Bad Request\r\n\r\n');
+});
+
+function resolveListenPort(): number {
+  const raw = cleanEnv('PORT') || cleanEnv('WORKER_PORT');
+  const parsed = Number(raw);
+  if (Number.isInteger(parsed) && parsed >= 1 && parsed <= 65535) {
+    return parsed;
+  }
+  return 3000;
+}
+
+const port = resolveListenPort();
 let neonRestoreAttempts = 0;
 let neonRestoreTimer: NodeJS.Timeout | null = null;
 let neonRestoreInFlight: Promise<void> | null = null;
@@ -712,8 +761,30 @@ async function verifyNeonAndRestore(): Promise<void> {
 async function boot() {
   server.keepAliveTimeout = 65_000;
   server.headersTimeout = 66_000;
-  server.listen(port, '0.0.0.0', () => {
-    logger.info({ port }, 'Ultimate Bot WhatsApp worker is listening');
+
+  let triedIpv4Fallback = false;
+  server.on('error', (err: NodeJS.ErrnoException) => {
+    if (!triedIpv4Fallback && (err.code === 'EAFNOSUPPORT' || err.code === 'EADDRNOTAVAIL')) {
+      triedIpv4Fallback = true;
+      logger.warn({ port, code: err.code }, 'Dual-stack IPv6 listen unavailable, falling back to 0.0.0.0');
+      server.listen(port, '0.0.0.0');
+      return;
+    }
+    logger.error({ err, port }, 'HTTP server failed to bind port');
+    process.exit(1);
+  });
+
+  // Omit host so Node binds dual-stack '::' (accepting both IPv4 and IPv6 on Railway Metal Edge / Private Networking).
+  server.listen(port, () => {
+    const addr = server.address();
+    logger.info(
+      {
+        port,
+        address: typeof addr === 'object' && addr ? addr.address : undefined,
+        family: typeof addr === 'object' && addr ? addr.family : undefined,
+      },
+      'Ultimate Bot WhatsApp worker is listening'
+    );
     void verifyNeonAndRestore();
   });
 }

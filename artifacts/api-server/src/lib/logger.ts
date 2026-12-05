@@ -1,6 +1,5 @@
 import pino from "pino";
 
-const isProduction = process.env.NODE_ENV === "production";
 const VALID_LOG_LEVELS = new Set(["fatal", "error", "warn", "info", "debug", "trace", "silent"]);
 
 export function resolveLogLevel(): string {
@@ -15,12 +14,4 @@ export const logger = pino({
     "req.headers.cookie",
     "res.headers['set-cookie']",
   ],
-  ...(isProduction
-    ? {}
-    : {
-        transport: {
-          target: "pino-pretty",
-          options: { colorize: true },
-        },
-      }),
 });
