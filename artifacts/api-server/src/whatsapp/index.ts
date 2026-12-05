@@ -2,8 +2,16 @@ import crypto from 'node:crypto';
 import http from 'node:http';
 import pg from 'pg';
 import { logger } from '../lib/logger.js';
-import { getWorkerDatabaseUrl, getWorkerSigningSecret } from './neon-auth-state.js';
+import {
+  cleanEnv,
+  getWorkerDatabaseUrl,
+  getWorkerSigningSecret,
+  loadOrGenerateWorkerSecrets,
+} from './neon-auth-state.js';
+import { syncEnvAiProviders } from './ai-router.js';
 import { normalizeWhatsAppPhone, WhatsAppSessionManager } from './session-manager.js';
+import { startJobPoller } from './worker-jobs.js';
+import { recordWorkerActivity } from './worker-activity.js';
 import { hasAdminSession } from './admin-auth.js';
 import { handleAdminApiRequest } from './admin-api.js';
 import { adminPage, appIconSvg, loginPage, pwaManifest, securityHeaders, serviceWorkerScript } from './admin-page.js';
@@ -15,10 +23,10 @@ let neonConnected = false;
 
 const unconfiguredPool = {
   query: async () => {
-    throw new Error('NEON_DATABASE_URL is required and must point to the shared Neon database.');
+    throw new Error('DATABASE_URL / NEON_DATABASE_URL is required and must point to the shared Neon database.');
   },
   connect: async () => {
-    throw new Error('NEON_DATABASE_URL is required and must point to the shared Neon database.');
+    throw new Error('DATABASE_URL / NEON_DATABASE_URL is required and must point to the shared Neon database.');
   },
   end: async () => {},
 } as unknown as pg.Pool;
@@ -30,27 +38,143 @@ if (dbUrl) {
     const isLocalDatabase = dbHost === 'localhost' || dbHost === '127.0.0.1';
     const realPool = new Pool({
       connectionString: dbUrl,
-      max: 15,
+      max: Number(cleanEnv('PG_POOL_MAX')) || 35,
       connectionTimeoutMillis: 15_000,
       idleTimeoutMillis: 30_000,
       keepAlive: true,
       keepAliveInitialDelayMillis: 10_000,
-      ...(isLocalDatabase ? {} : { ssl: { rejectUnauthorized: true } }),
+      ...(isLocalDatabase ? {} : { ssl: { rejectUnauthorized: false } }),
     });
     realPool.on('error', (err) => {
       logger.error({ err }, 'Unexpected Neon PostgreSQL pool error');
     });
     pool = realPool;
   } catch (err) {
-    logger.error({ err }, 'Invalid NEON_DATABASE_URL — starting HTTP console in offline state');
+    logger.error({ err }, 'Invalid database URL — starting HTTP console in offline state');
   }
 } else {
-  logger.warn('NEON_DATABASE_URL is not set — waiting for shared Neon database configuration');
+  logger.warn('DATABASE_URL / NEON_DATABASE_URL is not set — waiting for shared Neon database configuration');
 }
 
 const manager = new WhatsAppSessionManager(pool);
 const MAX_INTERNAL_BODY_BYTES = 64 * 1024;
 const seenSignatures = new Map<string, number>();
+
+let heartbeatTimer: NodeJS.Timeout | null = null;
+let selfPingTimer: NodeJS.Timeout | null = null;
+let jobPoller: { stop: () => void } | null = null;
+let lastExternalKeepAliveTriggerAt = 0;
+
+function resolvePublicWorkerUrl(): string | null {
+  const explicit = cleanEnv('WORKER_PUBLIC_URL');
+  const railwayDomain = cleanEnv('RAILWAY_PUBLIC_DOMAIN');
+  const railwayStatic = cleanEnv('RAILWAY_STATIC_URL');
+  const renderUrl = cleanEnv('RENDER_EXTERNAL_URL');
+  const flyApp = cleanEnv('FLY_APP_NAME');
+  const koyebDomain = cleanEnv('KOYEB_PUBLIC_DOMAIN');
+
+  const candidate =
+    explicit ||
+    (railwayDomain ? `https://${railwayDomain.replace(/^https?:\/\//i, '')}` : '') ||
+    (railwayStatic ? (railwayStatic.startsWith('http') ? railwayStatic : `https://${railwayStatic}`) : '') ||
+    renderUrl ||
+    (flyApp ? `https://${flyApp}.fly.dev` : '') ||
+    (koyebDomain ? `https://${koyebDomain.replace(/^https?:\/\//i, '')}` : '');
+
+  if (!candidate) return null;
+  try {
+    const parsed = new URL(candidate.startsWith('http') ? candidate : `https://${candidate}`);
+    if (parsed.protocol !== 'https:' && parsed.protocol !== 'http:') return null;
+    return parsed.origin;
+  } catch {
+    return null;
+  }
+}
+
+function parseSettingObj(raw: unknown): Record<string, unknown> | null {
+  if (!raw) return null;
+  if (typeof raw === 'string') {
+    try {
+      const parsed: unknown = JSON.parse(raw);
+      return parsed && typeof parsed === 'object' && !Array.isArray(parsed)
+        ? (parsed as Record<string, unknown>)
+        : null;
+    } catch {
+      return null;
+    }
+  }
+  return typeof raw === 'object' && !Array.isArray(raw) ? (raw as Record<string, unknown>) : null;
+}
+
+async function writeHeartbeat(publicUrl: string | null): Promise<void> {
+  const keepAlive = manager.getKeepAliveStatus();
+  await pool
+    .query(
+      `INSERT INTO system_settings (key, value, updated_at)
+       VALUES ('worker_heartbeat', $1::jsonb, NOW())
+       ON CONFLICT (key) DO UPDATE SET value = EXCLUDED.value, updated_at = NOW()`,
+      [
+        JSON.stringify({
+          lastSeenAt: new Date().toISOString(),
+          activeSessions: manager.activeSocketCount(),
+          connectedSessions: manager.openSocketCount(),
+          keepAliveIntervalMs: keepAlive.intervalMs,
+          lastKeepAliveAt: keepAlive.lastSweep?.checkedAt ?? null,
+          lastKeepAliveAlive: keepAlive.lastSweep?.alive ?? null,
+          publicUrl: publicUrl || null,
+        }),
+      ]
+    )
+    .catch((err) => {
+      logger.warn({ err: err instanceof Error ? err.message : String(err) }, 'Failed to update worker_heartbeat');
+    });
+}
+
+async function syncWorkerRegistrationAndHeartbeat(): Promise<void> {
+  const publicUrl = resolvePublicWorkerUrl();
+  let registeredUrl = publicUrl;
+
+  if (publicUrl) {
+    const cfgRes = await pool
+      .query<{ value: unknown }>(`SELECT value FROM system_settings WHERE key = 'worker_config' LIMIT 1`)
+      .catch(() => ({ rows: [] as Array<{ value: unknown }> }));
+    const existing = parseSettingObj(cfgRes.rows[0]?.value);
+    const existingUrl = typeof existing?.url === 'string' ? existing.url.trim() : '';
+
+    if (!existingUrl || existing?.autoRegistered === true) {
+      await pool
+        .query(
+          `INSERT INTO system_settings (key, value, updated_at)
+           VALUES ('worker_config', $1::jsonb, NOW())
+           ON CONFLICT (key) DO UPDATE SET value = EXCLUDED.value, updated_at = NOW()`,
+          [JSON.stringify({ url: publicUrl, autoRegistered: true })]
+        )
+        .catch(() => {});
+    } else {
+      registeredUrl = existingUrl;
+    }
+  }
+
+  await writeHeartbeat(publicUrl);
+
+  if (!heartbeatTimer) {
+    heartbeatTimer = setInterval(() => {
+      void writeHeartbeat(publicUrl);
+    }, 15_000);
+    heartbeatTimer.unref();
+  }
+
+  if (registeredUrl && !selfPingTimer) {
+    const pingUrl = `${registeredUrl.replace(/\/+$/, '')}/health`;
+    selfPingTimer = setInterval(() => {
+      void fetch(pingUrl, {
+        headers: { 'X-Worker-Self-Ping': '1' },
+        signal: AbortSignal.timeout(10_000),
+      }).catch(() => {});
+    }, 240_000);
+    selfPingTimer.unref();
+  }
+}
 
 function sendJson(res: http.ServerResponse, status: number, value: unknown) {
   res.writeHead(status, {
@@ -115,7 +239,8 @@ function verifyHmac(rawBody: string, timestamp: string | undefined, signature: s
 }
 
 const server = http.createServer(async (req, res) => {
-  const pathname = new URL(req.url || '/', 'http://localhost').pathname;
+  const parsedReqUrl = new URL(req.url || '/', 'http://localhost');
+  const pathname = parsedReqUrl.pathname;
 
   if ((req.method === 'GET' || req.method === 'HEAD') && pathname === '/manifest.webmanifest') {
     res.writeHead(200, {
@@ -209,8 +334,31 @@ const server = http.createServer(async (req, res) => {
   }
 
   if ((req.method === 'GET' || req.method === 'HEAD') && pathname === '/health') {
+    const startedAt = Date.now();
+    const uptimeSec = Math.floor(process.uptime());
+    const isInternalPoll =
+      req.headers['x-admin-console'] === '1' || req.headers['x-worker-self-ping'] === '1';
+    const wantsKeepAlive =
+      parsedReqUrl.searchParams.get('keepalive') === '1' ||
+      parsedReqUrl.searchParams.get('pingBots') === '1';
+    let keepAliveTriggered = false;
+    if (wantsKeepAlive && Date.now() - lastExternalKeepAliveTriggerAt >= 60_000) {
+      lastExternalKeepAliveTriggerAt = Date.now();
+      keepAliveTriggered = true;
+      void manager.pingAllConnectedBots('vercel');
+    }
     try {
       await pool.query('SELECT 1');
+      if (!isInternalPoll) {
+        recordWorkerActivity({
+          category: 'vercel',
+          summary: `${req.method} /health${wantsKeepAlive ? '?keepalive=1' : ''} (200)`,
+          detail: `${manager.openSocketCount()} connected / ${manager.activeSocketCount()} socket(s)`,
+          status: 200,
+          ok: true,
+          durationMs: Date.now() - startedAt,
+        });
+      }
       if (req.method === 'HEAD') {
         res.writeHead(200, { ...securityHeaders, 'Content-Type': 'application/json; charset=utf-8' });
         res.end();
@@ -219,10 +367,25 @@ const server = http.createServer(async (req, res) => {
       sendJson(res, 200, {
         ok: true,
         service: 'ultimate-bot-worker',
+        alwaysOnline: true,
         database: 'connected',
         activeSessions: manager.activeSocketCount(),
+        connectedSessions: manager.openSocketCount(),
+        uptimeSec,
+        keepAliveTriggered,
+        keepAlive: manager.getKeepAliveStatus(),
       });
     } catch {
+      if (!isInternalPoll) {
+        recordWorkerActivity({
+          category: 'vercel',
+          summary: `${req.method} /health (503)`,
+          detail: 'Database unavailable',
+          status: 503,
+          ok: false,
+          durationMs: Date.now() - startedAt,
+        });
+      }
       if (req.method === 'HEAD') {
         res.writeHead(503, { ...securityHeaders, 'Content-Type': 'application/json; charset=utf-8' });
         res.end();
@@ -231,8 +394,12 @@ const server = http.createServer(async (req, res) => {
       sendJson(res, 503, {
         ok: false,
         service: 'ultimate-bot-worker',
+        alwaysOnline: true,
         database: 'offline',
         activeSessions: manager.activeSocketCount(),
+        connectedSessions: manager.openSocketCount(),
+        uptimeSec,
+        keepAlive: manager.getKeepAliveStatus(),
       });
     }
     return;
@@ -242,8 +409,12 @@ const server = http.createServer(async (req, res) => {
 
   const isConnect = pathname === '/internal/whatsapp/connect';
   const isReconnect = pathname === '/internal/whatsapp/reconnect';
+  const isSend = pathname === '/internal/whatsapp/send';
   const isDisconnect = pathname === '/internal/whatsapp/disconnect';
-  if (req.method !== 'POST' || (!isConnect && !isReconnect && !isDisconnect)) {
+  const isPause = pathname === '/internal/whatsapp/pause';
+  const isPing = pathname === '/internal/whatsapp/ping';
+
+  if (req.method !== 'POST' || (!isConnect && !isReconnect && !isSend && !isDisconnect && !isPause && !isPing)) {
     sendJson(res, 404, { error: 'Not found' });
     return;
   }
@@ -261,6 +432,8 @@ const server = http.createServer(async (req, res) => {
     return;
   }
 
+  const reqStartedAt = Date.now();
+
   if (
     !verifyHmac(
       rawBody,
@@ -268,6 +441,14 @@ const server = http.createServer(async (req, res) => {
       req.headers['x-worker-signature'] as string | undefined
     )
   ) {
+    recordWorkerActivity({
+      category: 'vercel',
+      summary: `POST ${pathname} (401)`,
+      detail: 'Invalid or expired HMAC signature',
+      status: 401,
+      ok: false,
+      durationMs: Date.now() - reqStartedAt,
+    });
     sendJson(res, 401, { error: 'Invalid worker signature' });
     return;
   }
@@ -279,6 +460,10 @@ const server = http.createServer(async (req, res) => {
       method?: 'pairing_code' | 'qr';
       phoneNumber?: string;
       freshAuth?: boolean;
+      to?: string;
+      text?: string;
+      waMessageId?: string;
+      reason?: string;
     };
 
     if (!body || typeof body !== 'object' || Array.isArray(body)) {
@@ -288,6 +473,63 @@ const server = http.createServer(async (req, res) => {
 
     const userId = typeof body.userId === 'string' ? body.userId.trim() : '';
     const sessionId = typeof body.sessionId === 'string' ? body.sessionId.trim() : '';
+
+    if (isPing) {
+      if (sessionId) {
+        if (!userId) {
+          sendJson(res, 400, { error: 'userId is required when sessionId is provided' });
+          return;
+        }
+        const owns = await manager.verifyOwnership(userId, sessionId);
+        if (!owns) {
+          sendJson(res, 403, { error: 'Session ownership mismatch' });
+          return;
+        }
+        const active = await manager.isUserActive(userId);
+        if (!active) {
+          sendJson(res, 403, { error: 'User account is suspended or inactive' });
+          return;
+        }
+        const outcome = await manager.pingSession(sessionId, 'vercel');
+        sendJson(res, 200, outcome);
+        return;
+      }
+
+      const sweep = await manager.pingAllConnectedBots('vercel');
+      sendJson(res, 200, { ok: true, ...sweep });
+      return;
+    }
+
+    if (isDisconnect || isPause) {
+      if (!sessionId) {
+        sendJson(res, 400, { error: 'sessionId is required' });
+        return;
+      }
+      if (userId) {
+        const owns = await manager.verifyOwnership(userId, sessionId);
+        if (!owns) {
+          sendJson(res, 403, { error: 'Session ownership mismatch' });
+          return;
+        }
+      }
+      if (isPause) {
+        const reason = typeof body.reason === 'string' ? body.reason.trim() : undefined;
+        await manager.pauseSession(sessionId, userId || undefined, reason);
+      } else {
+        await manager.disconnectSession(sessionId, userId || undefined);
+      }
+      sendJson(res, 200, { ok: true });
+      recordWorkerActivity({
+        category: 'vercel',
+        summary: `POST ${pathname} (200)`,
+        detail: `Session ${sessionId.slice(0, 14)}`,
+        status: 200,
+        ok: true,
+        durationMs: Date.now() - reqStartedAt,
+      });
+      return;
+    }
+
     if (!userId || !sessionId) {
       sendJson(res, 400, { error: 'userId and sessionId are required' });
       return;
@@ -295,13 +537,57 @@ const server = http.createServer(async (req, res) => {
 
     const owns = await manager.verifyOwnership(userId, sessionId);
     if (!owns) {
+      recordWorkerActivity({
+        category: 'vercel',
+        summary: `POST ${pathname} (403)`,
+        detail: 'Session ownership mismatch',
+        status: 403,
+        ok: false,
+        durationMs: Date.now() - reqStartedAt,
+      });
       sendJson(res, 403, { error: 'Session ownership mismatch' });
       return;
     }
 
-    if (isDisconnect) {
-      await manager.disconnectSession(sessionId, userId);
-      sendJson(res, 200, { ok: true });
+    const active = await manager.isUserActive(userId);
+    if (!active) {
+      recordWorkerActivity({
+        category: 'vercel',
+        summary: `POST ${pathname} (403)`,
+        detail: 'User suspended/inactive',
+        status: 403,
+        ok: false,
+        durationMs: Date.now() - reqStartedAt,
+      });
+      sendJson(res, 403, { error: 'User account is suspended or inactive' });
+      return;
+    }
+
+    if (isSend) {
+      const to = typeof body.to === 'string' ? body.to.trim() : '';
+      const text = typeof body.text === 'string' ? body.text : '';
+      const waMessageId =
+        typeof body.waMessageId === 'string' && body.waMessageId.trim() ? body.waMessageId.trim() : undefined;
+      if (!to || !text) {
+        sendJson(res, 400, { error: 'to and text are required' });
+        return;
+      }
+      const sentResult = await manager.sendTextMessage({
+        userId,
+        sessionId,
+        to,
+        text,
+        waMessageId,
+      });
+      sendJson(res, 200, { ok: true, ...sentResult });
+      recordWorkerActivity({
+        category: 'vercel',
+        summary: `POST /internal/whatsapp/send (200)`,
+        detail: `Session ${sessionId.slice(0, 14)}`,
+        status: 200,
+        ok: true,
+        durationMs: Date.now() - reqStartedAt,
+      });
       return;
     }
 
@@ -328,8 +614,7 @@ const server = http.createServer(async (req, res) => {
       return;
     }
 
-    const isInitialConnect = isConnect;
-    if (isInitialConnect && method === 'pairing_code' && (!resolvedPhone || !/^\d{6,15}$/.test(resolvedPhone))) {
+    if (isConnect && method === 'pairing_code' && (!resolvedPhone || !/^\d{6,15}$/.test(resolvedPhone))) {
       sendJson(res, 400, { error: 'A valid phone number is required for pairing code setup' });
       return;
     }
@@ -339,17 +624,33 @@ const server = http.createServer(async (req, res) => {
       sessionId,
       method,
       phoneNumber: resolvedPhone ?? undefined,
-      freshAuth: isInitialConnect ? Boolean(body.freshAuth ?? true) : false,
-      waitForCodeMs: isInitialConnect ? 8_000 : 0,
+      freshAuth: isConnect ? Boolean(body.freshAuth ?? true) : false,
+      waitForCodeMs: isConnect ? 8_000 : 0,
     });
     sendJson(res, 200, { ok: true, ...result });
+    recordWorkerActivity({
+      category: 'vercel',
+      summary: `POST ${pathname} (200)`,
+      detail: `Session ${sessionId.slice(0, 14)} · ${method}`,
+      status: 200,
+      ok: true,
+      durationMs: Date.now() - reqStartedAt,
+    });
   } catch (err) {
-    logger.error({ err }, 'Authenticated WhatsApp worker request failed');
-    sendJson(res, 500, { error: 'Worker request failed' });
+    const shortMsg = err instanceof Error ? err.message.slice(0, 180) : 'Worker request failed';
+    recordWorkerActivity({
+      category: 'vercel',
+      summary: `POST ${pathname} (500)`,
+      detail: shortMsg.slice(0, 120),
+      status: 500,
+      ok: false,
+      durationMs: Date.now() - reqStartedAt,
+    });
+    sendJson(res, 500, { error: shortMsg });
   }
 });
 
-const port = 3000;
+const port = Number(cleanEnv('PORT') || cleanEnv('WORKER_PORT')) || 3000;
 let neonRestoreAttempts = 0;
 let neonRestoreTimer: NodeJS.Timeout | null = null;
 let neonRestoreInFlight: Promise<void> | null = null;
@@ -372,7 +673,20 @@ async function verifyNeonAndRestore(): Promise<void> {
         neonRestoreTimer = null;
       }
       logger.info('Connected to shared Neon database');
-      await manager.restoreActiveSessions();
+
+      await loadOrGenerateWorkerSecrets(pool);
+      await syncEnvAiProviders(pool);
+      await syncWorkerRegistrationAndHeartbeat();
+      manager.startWatchdog();
+      if (!jobPoller) {
+        jobPoller = startJobPoller(pool, manager);
+      }
+      recordWorkerActivity({
+        category: 'system',
+        summary: 'Worker connected to Neon DB & ready',
+        ok: true,
+      });
+      void manager.restoreActiveSessions();
     } catch (err) {
       neonRestoreAttempts += 1;
       const retryDelayMs = Math.min(60_000, 5000 * 2 ** Math.min(neonRestoreAttempts - 1, 3));
@@ -408,6 +722,18 @@ async function shutdown() {
   if (neonRestoreTimer) {
     clearTimeout(neonRestoreTimer);
     neonRestoreTimer = null;
+  }
+  if (heartbeatTimer) {
+    clearInterval(heartbeatTimer);
+    heartbeatTimer = null;
+  }
+  if (selfPingTimer) {
+    clearInterval(selfPingTimer);
+    selfPingTimer = null;
+  }
+  if (jobPoller) {
+    jobPoller.stop();
+    jobPoller = null;
   }
   const serverClosed = new Promise<void>((resolve) => server.close(() => resolve()));
   await manager.shutdownAll();

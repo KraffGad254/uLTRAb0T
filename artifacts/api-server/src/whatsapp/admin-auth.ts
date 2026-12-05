@@ -1,6 +1,6 @@
 import crypto from 'node:crypto';
 import type { IncomingMessage, ServerResponse } from 'node:http';
-import { cleanEnv, getWorkerMasterSecret } from './neon-auth-state.js';
+import { cleanEnv, getOptionalWorkerMasterSecret } from './neon-auth-state.js';
 
 const COOKIE_NAME = 'ultimate_bot_admin';
 const SESSION_SECONDS = 8 * 60 * 60;
@@ -26,8 +26,7 @@ const sessionFallbackSecret = crypto.randomBytes(32).toString('hex');
 let claimedPinRecord: { salt: string; hash: Buffer } | null = null;
 
 function sessionSigningSecret(): string {
-  const configured = cleanEnv('APP_SECRET');
-  return configured || sessionFallbackSecret;
+  return cleanEnv('APP_SECRET') || getOptionalWorkerMasterSecret() || sessionFallbackSecret;
 }
 
 function signSession(issuedAt: string, nonce: string): string {

@@ -3,7 +3,7 @@ import http from 'node:http';
 import QRCode from 'qrcode';
 import type { Pool } from 'pg';
 import { decryptWorkerSecret, encryptWorkerSecret } from './neon-auth-state.js';
-import { runBotDryRunTest, testSingleAiProvider } from './ai-router.js';
+import { runBotDryRunTest, testSingleAiProvider, upsertAiModelSync } from './ai-router.js';
 import {
   adminPinConfigured,
   claimInitialAdminPin,
@@ -16,6 +16,7 @@ import {
 } from './admin-auth.js';
 import { securityHeaders } from './admin-page.js';
 import type { WhatsAppSessionManager } from './session-manager.js';
+import { clearWorkerActivity, getWorkerActivitySnapshot } from './worker-activity.js';
 
 const MAX_BODY_BYTES = 64 * 1024;
 const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i;
@@ -340,6 +341,13 @@ async function saveProvider(pool: Pool, body: JsonObject, res: http.ServerRespon
     sendJson(res, 500, { error: 'Provider settings could not be saved.' });
     return;
   }
+  await upsertAiModelSync(pool, {
+    modelId: provider.default_model,
+    providerId: provider.id,
+    name: `${provider.name} (${provider.default_model})`,
+    enabled: provider.enabled,
+    isDefault: provider.priority === 1,
+  });
   sendJson(res, 200, { ok: true, provider: safeProvider(provider) });
 }
 
@@ -464,6 +472,16 @@ async function bulkSaveProviders(pool: Pool, body: JsonObject, res: http.ServerR
     throw err;
   } finally {
     client.release();
+  }
+
+  for (const row of created) {
+    await upsertAiModelSync(pool, {
+      modelId: row.default_model,
+      providerId: row.id,
+      name: `${row.name} (${row.default_model})`,
+      enabled: row.enabled,
+      isDefault: row.priority === 1,
+    });
   }
 
   sendJson(res, 200, {
@@ -899,6 +917,16 @@ export async function handleAdminApiRequest(
       return true;
     }
 
+    if (req.method === 'GET' && pathname === '/admin/api/logs') {
+      sendJson(res, 200, {
+        ...getWorkerActivitySnapshot(),
+        activeSessions: manager.activeSocketCount(),
+        connectedSessions: manager.openSocketCount(),
+        keepAlive: manager.getKeepAliveStatus(),
+      });
+      return true;
+    }
+
     const postRoutes = new Set([
       '/admin/api/providers/save',
       '/admin/api/providers/bulk-save',
@@ -909,10 +937,22 @@ export async function handleAdminApiRequest(
       '/admin/api/whatsapp/connect',
       '/admin/api/whatsapp/reconnect',
       '/admin/api/whatsapp/disconnect',
+      '/admin/api/whatsapp/ping-all',
+      '/admin/api/logs/clear',
     ]);
     if (req.method === 'POST' && postRoutes.has(pathname)) {
       if (!isAdminMutationRequest(req)) {
         sendJson(res, 403, { error: 'This request was blocked. Reload the page and try again.' });
+        return true;
+      }
+      if (pathname === '/admin/api/logs/clear') {
+        clearWorkerActivity();
+        sendJson(res, 200, { ok: true });
+        return true;
+      }
+      if (pathname === '/admin/api/whatsapp/ping-all') {
+        const sweep = await manager.pingAllConnectedBots('admin');
+        sendJson(res, 200, { ok: true, ...sweep });
         return true;
       }
       const body = await getBody(req, res);

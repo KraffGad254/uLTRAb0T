@@ -900,6 +900,84 @@ const sharedStyles = `  <style>
       flex: 0 1 auto;
     }
 
+    .btn-spinner {
+      width: 16px;
+      height: 16px;
+      flex: none;
+      border: 2px solid currentColor;
+      border-right-color: transparent;
+      border-radius: 50%;
+      display: inline-block;
+      animation: ub-spin .65s linear infinite;
+    }
+    @keyframes ub-spin { to { transform: rotate(360deg); } }
+    @media (prefers-reduced-motion: reduce) {
+      .btn-spinner { animation-duration: 1.5s; }
+    }
+
+    .logs-summary {
+      margin-top: 14px;
+      padding: 13px 15px;
+      border: 1px solid var(--border);
+      border-radius: 14px;
+      background: var(--surface-inset);
+      font-size: 14px;
+      line-height: 1.5;
+      color: var(--text);
+    }
+    .logs-summary strong { color: #39f18d; }
+    .logs-summary.waiting strong { color: #ffd980; }
+    .logs-list {
+      display: grid;
+      gap: 8px;
+      margin-top: 14px;
+      max-height: 360px;
+      overflow-y: auto;
+    }
+    .log-row {
+      display: flex;
+      align-items: flex-start;
+      justify-content: space-between;
+      gap: 12px;
+      padding: 11px 13px;
+      border: 1px solid var(--border);
+      border-radius: 12px;
+      background: #060b08;
+      font-size: 13.5px;
+      line-height: 1.45;
+    }
+    .log-row.err { border-color: var(--danger-border); background: rgba(242, 104, 95, .07); }
+    .log-main { min-width: 0; flex: 1; }
+    .log-head {
+      display: flex;
+      align-items: center;
+      flex-wrap: wrap;
+      gap: 8px;
+      font-weight: 650;
+      color: var(--text);
+      overflow-wrap: anywhere;
+    }
+    .log-tag {
+      font: 750 11px/1.2 var(--font-mono);
+      letter-spacing: .06em;
+      text-transform: uppercase;
+      color: #39f18d;
+    }
+    .log-row.err .log-tag { color: #ffb3ad; }
+    .log-detail {
+      margin-top: 3px;
+      color: var(--text-muted);
+      font-size: 12.5px;
+      overflow-wrap: anywhere;
+    }
+    .log-time {
+      flex: none;
+      color: var(--text-dim);
+      font: 12px/1.4 var(--font-mono);
+      font-variant-numeric: tabular-nums;
+      white-space: nowrap;
+    }
+
     .bottom-nav {
       display: none;
     }
@@ -1155,6 +1233,27 @@ const sharedPwaScript = `    const $ = (id) => document.getElementById(id);
       } catch {}
     }
 
+    function setButtonLoading(buttonOrId, loading, loadingLabel, restoreLabel) {
+      const btn = typeof buttonOrId === "string" ? $(buttonOrId) : buttonOrId;
+      if (!btn) return;
+      if (loading) {
+        if (!btn.dataset.origLabel) {
+          btn.dataset.origLabel = (btn.textContent || "").trim();
+        }
+        btn.disabled = true;
+        btn.setAttribute("aria-busy", "true");
+        const spinner = document.createElement("span");
+        spinner.className = "btn-spinner";
+        spinner.setAttribute("aria-hidden", "true");
+        btn.replaceChildren(spinner, document.createTextNode(loadingLabel || "Please wait…"));
+      } else {
+        btn.disabled = false;
+        btn.removeAttribute("aria-busy");
+        btn.textContent = restoreLabel || btn.dataset.origLabel || btn.textContent || "";
+        delete btn.dataset.origLabel;
+      }
+    }
+
     async function api(path, options) {
       const settings = options || {};
       const method = settings.method || "GET";
@@ -1306,7 +1405,7 @@ ${sharedPwaScript}
         return;
       }
       try {
-        const response = await fetch("/health", { cache: "no-store" });
+        const response = await fetch("/health", { cache: "no-store", headers: { "X-Admin-Console": "1" } });
         const data = await response.json();
         if (!response.ok || data.ok !== true) throw new Error("offline");
         $("light").className = "light online";
@@ -1319,9 +1418,13 @@ ${sharedPwaScript}
       }
     }
 
-    $("refresh").addEventListener("click", () => {
-      refreshHealth();
-      checkSession();
+    $("refresh").addEventListener("click", async () => {
+      setButtonLoading("refresh", true, "Checking…");
+      try {
+        await Promise.allSettled([refreshHealth(), checkSession()]);
+      } finally {
+        setButtonLoading("refresh", false, null, "Check");
+      }
     });
 
     $("login-form").addEventListener("submit", async function (event) {
@@ -1331,7 +1434,7 @@ ${sharedPwaScript}
         notice("login-notice", "You are offline. Reconnect to verify your Admin PIN.", true);
         return;
       }
-      $("login-button").disabled = true;
+      setButtonLoading("login-button", true, "Signing in… Please wait");
       const pin = $("admin-pin").value;
       $("admin-pin").value = "";
       try {
@@ -1339,7 +1442,7 @@ ${sharedPwaScript}
         window.location.replace("/");
       } catch (error) {
         notice("login-notice", error.message || "Admin access could not be verified.", true);
-        $("login-button").disabled = false;
+        setButtonLoading("login-button", false, null, "Sign In & Open Console");
       }
     });
 
@@ -1350,7 +1453,7 @@ ${sharedPwaScript}
         notice("login-notice", "You are offline. Reconnect to save the initial Admin PIN.", true);
         return;
       }
-      $("setup-button").disabled = true;
+      setButtonLoading("setup-button", true, "Saving PIN… Please wait");
       const pin = $("setup-pin").value;
       $("setup-pin").value = "";
       try {
@@ -1358,7 +1461,7 @@ ${sharedPwaScript}
         window.location.replace("/");
       } catch (error) {
         notice("login-notice", error.message || "Could not save initial admin PIN.", true);
-        $("setup-button").disabled = false;
+        setButtonLoading("setup-button", false, null, "Set PIN & Open Console");
       }
     });
 
@@ -1466,6 +1569,27 @@ ${sharedStyles}
             <button id="open-guide" type="button">WebView Guide</button>
           </div>
         </div>
+      </div>
+
+      <div class="panel" aria-label="Vercel fetch and worker activity logs">
+        <div class="panel-head">
+          <div>
+            <h2>Vercel Fetch &amp; 10m Keep-Alive Logs</h2>
+            <p class="panel-copy">Every connected user bot on an active plan is pinged automatically every 10 minutes (with 6h Signal pre-key sync and auto-reconnect) so bots stay online 24/7 for 30+ days even when Android WhatsApp is offline, or on demand from Vercel via <code>POST /internal/whatsapp/ping</code> or <code>GET /health?keepalive=1</code>.</p>
+          </div>
+          <div class="topbar-cta">
+            <button id="ping-all-bots-btn" class="small primary" type="button">Ping All Bots</button>
+            <button id="refresh-logs-btn" class="small" type="button">Refresh Logs</button>
+            <button id="clear-logs-btn" class="small" type="button">Clear</button>
+          </div>
+        </div>
+        <div id="keepalive-status-banner" class="logs-summary" style="margin-bottom:8px">
+          <strong>30-Day Always-On Keep-Alive Active:</strong> Waiting for first 10m sweep (all connected active-plan bots stay online even when Android is offline).
+        </div>
+        <div id="vercel-fetch-banner" class="logs-summary waiting">
+          <strong>Waiting for Vercel fetch:</strong> Link your Worker URL above in Vercel (<code>WHATSAPP_WORKER_URL</code> or Engine Settings) to see live requests arrive here.
+        </div>
+        <div id="logs-list" class="logs-list" aria-live="polite"></div>
       </div>
     </section>
 
@@ -2055,8 +2179,7 @@ ${sharedPwaScript}
         return;
       }
       if (buttonEl) {
-        buttonEl.disabled = true;
-        buttonEl.textContent = "Testing…";
+        setButtonLoading(buttonEl, true, "Testing…");
       }
       clearNotice("provider-notice");
       try {
@@ -2099,8 +2222,7 @@ ${sharedPwaScript}
         $("provider-test-reply").textContent = err.message || "Test could not run.";
       } finally {
         if (buttonEl) {
-          buttonEl.disabled = false;
-          buttonEl.textContent = "Test AI";
+          setButtonLoading(buttonEl, false, null, buttonEl.id === "test-provider-btn" ? "Test This AI" : "Test AI");
         }
       }
     }
@@ -2245,8 +2367,7 @@ ${sharedPwaScript}
             return;
           }
           if (delArmTimer) clearTimeout(delArmTimer);
-          delBtn.disabled = true;
-          delBtn.textContent = "Deleting…";
+          setButtonLoading(delBtn, true, "Deleting…");
           await deleteWorkerById(provider.id, provider.name);
         });
 
@@ -2607,22 +2728,133 @@ ${sharedPwaScript}
         return;
       }
       try {
-        const response = await fetch("/health", { cache: "no-store" });
+        const response = await fetch("/health", { cache: "no-store", headers: { "X-Admin-Console": "1" } });
         const data = await response.json();
         if (!response.ok || data.ok !== true) throw new Error("offline");
         $("light").className = "light online";
         $("status").textContent = "ONLINE";
-        $("detail").textContent = "Worker active and connected to shared Neon PostgreSQL";
+        $("detail").textContent = "Worker active 24/7 and connected to shared Neon PostgreSQL";
         $("health").textContent = "Healthy (Neon connected)";
         const activeCount = Number.isFinite(data.activeSessions) ? data.activeSessions : 0;
-        $("sessions").textContent = String(activeCount);
-        saveSnapshot({ health: { ok: true, activeSessions: activeCount, checkedAt: Date.now() } });
+        const connectedCount = Number.isFinite(data.connectedSessions) ? data.connectedSessions : activeCount;
+        $("sessions").textContent = connectedCount + " open / " + activeCount + " sockets";
+        saveSnapshot({ health: { ok: true, activeSessions: activeCount, connectedSessions: connectedCount, checkedAt: Date.now() } });
       } catch {
         $("light").className = "light offline";
         $("status").textContent = "OFFLINE";
         $("detail").textContent = "Unable to reach worker — local snapshot preserved";
         $("health").textContent = "Unavailable";
       }
+    }
+
+    function renderActivityLogs(data) {
+      const keepAliveBanner = $("keepalive-status-banner");
+      const banner = $("vercel-fetch-banner");
+      const list = $("logs-list");
+      if (!banner || !list) return;
+
+      if (keepAliveBanner) {
+        const sweep = data && data.keepAlive && data.keepAlive.lastSweep;
+        keepAliveBanner.replaceChildren();
+        const strong = document.createElement("strong");
+        if (sweep) {
+          const agoSec = Math.max(0, Math.round((Date.now() - Date.parse(sweep.checkedAt)) / 1000));
+          const agoLabel = agoSec < 60 ? (agoSec + "s ago") : (Math.floor(agoSec / 60) + "m ago");
+          strong.textContent = "10m Keep-Alive Active: ";
+          keepAliveBanner.append(
+            strong,
+            document.createTextNode(
+              "Last sweep " + agoLabel + " (" + sweep.source + ") — " +
+              sweep.alive + " alive, " + sweep.recovered + " recovered / " +
+              sweep.totalDesired + " active bot(s) in " + sweep.durationMs + "ms."
+            )
+          );
+        } else {
+          strong.textContent = "10m Auto Keep-Alive Active: ";
+          keepAliveBanner.append(
+            strong,
+            document.createTextNode("Each connected user bot is pinged every 10 minutes automatically (and on Vercel ping requests).")
+          );
+        }
+      }
+
+      if (data && data.lastVercelFetchAt) {
+        const agoSec = Math.max(0, Math.round((Date.now() - Date.parse(data.lastVercelFetchAt)) / 1000));
+        const agoLabel = agoSec < 60 ? (agoSec + "s ago") : (Math.floor(agoSec / 60) + "m ago");
+        banner.className = "logs-summary";
+        banner.replaceChildren();
+        const strong = document.createElement("strong");
+        strong.textContent = "Vercel Fetch Active (" + Number(data.vercelFetchCount || 0) + " total): ";
+        banner.append(
+          strong,
+          document.createTextNode("Last request " + agoLabel + " — " + (data.lastVercelEndpoint || "GET /health"))
+        );
+      } else {
+        banner.className = "logs-summary waiting";
+        banner.replaceChildren();
+        const strong = document.createElement("strong");
+        strong.textContent = "Waiting for Vercel fetch: ";
+        banner.append(
+          strong,
+          document.createTextNode("No requests from Vercel yet in this boot. Make sure WHATSAPP_WORKER_URL in Vercel points to your Worker URL above.")
+        );
+      }
+
+      list.replaceChildren();
+      const entries = Array.isArray(data && data.entries) ? data.entries : [];
+      if (!entries.length) {
+        const empty = document.createElement("div");
+        empty.className = "callout";
+        empty.textContent = "No worker or Vercel fetch events recorded yet.";
+        list.append(empty);
+        return;
+      }
+
+      for (const entry of entries.slice(0, 40)) {
+        const row = document.createElement("div");
+        row.className = "log-row" + (entry.ok === false ? " err" : "");
+
+        const main = document.createElement("div");
+        main.className = "log-main";
+
+        const head = document.createElement("div");
+        head.className = "log-head";
+
+        const tag = document.createElement("span");
+        tag.className = "log-tag";
+        tag.textContent = "[" + String(entry.category || "system").toUpperCase() + "]";
+
+        const sum = document.createElement("span");
+        sum.textContent = String(entry.summary || "");
+
+        head.append(tag, sum);
+        main.append(head);
+
+        if (entry.detail || typeof entry.durationMs === "number") {
+          const detail = document.createElement("div");
+          detail.className = "log-detail";
+          const parts = [];
+          if (entry.detail) parts.push(entry.detail);
+          if (typeof entry.durationMs === "number") parts.push(entry.durationMs + "ms");
+          detail.textContent = parts.join(" · ");
+          main.append(detail);
+        }
+
+        const time = document.createElement("div");
+        time.className = "log-time";
+        time.textContent = formatClock(entry.at);
+
+        row.append(main, time);
+        list.append(row);
+      }
+    }
+
+    async function refreshLogs() {
+      if (navigator.onLine === false) return;
+      try {
+        const data = await api("/admin/api/logs");
+        renderActivityLogs(data);
+      } catch {}
     }
 
     async function loadProviders(keepId) {
@@ -2721,10 +2953,44 @@ ${sharedPwaScript}
       }
     }
 
-    $("refresh").addEventListener("click", () => {
-      refreshHealth();
-      refreshWhatsApp();
-      flushOfflineQueue();
+    $("refresh").addEventListener("click", async () => {
+      setButtonLoading("refresh", true, "Refreshing…");
+      try {
+        await Promise.allSettled([refreshHealth(), refreshWhatsApp(), flushOfflineQueue(), refreshLogs()]);
+      } finally {
+        setButtonLoading("refresh", false, null, "Refresh");
+      }
+    });
+
+    $("ping-all-bots-btn").addEventListener("click", async () => {
+      if (navigator.onLine === false) return;
+      setButtonLoading("ping-all-bots-btn", true, "Pinging bots…");
+      try {
+        await api("/admin/api/whatsapp/ping-all", { method: "POST", body: {} });
+        await Promise.allSettled([refreshHealth(), refreshLogs()]);
+      } finally {
+        setButtonLoading("ping-all-bots-btn", false, null, "Ping All Bots");
+      }
+    });
+
+    $("refresh-logs-btn").addEventListener("click", async () => {
+      setButtonLoading("refresh-logs-btn", true, "Refreshing…");
+      try {
+        await refreshLogs();
+      } finally {
+        setButtonLoading("refresh-logs-btn", false, null, "Refresh Logs");
+      }
+    });
+
+    $("clear-logs-btn").addEventListener("click", async () => {
+      if (navigator.onLine === false) return;
+      setButtonLoading("clear-logs-btn", true, "Clearing…");
+      try {
+        await api("/admin/api/logs/clear", { method: "POST", body: {} });
+        await refreshLogs();
+      } finally {
+        setButtonLoading("clear-logs-btn", false, null, "Clear");
+      }
     });
 
     $("copy").addEventListener("click", async function () {
@@ -2739,7 +3005,7 @@ ${sharedPwaScript}
     });
 
     $("logout").addEventListener("click", async function () {
-      this.disabled = true;
+      setButtonLoading(this, true, "Signing out…");
       await clearAuthShellCache();
       try {
         localStorage.removeItem(SNAPSHOT_KEY);
@@ -2761,7 +3027,7 @@ ${sharedPwaScript}
         notice("wa-notice", "A saved session exists. Reconnect it, or disconnect it before linking a new device.", true);
         return;
       }
-      $("connect-button").disabled = true;
+      setButtonLoading("connect-button", true, "Pairing… Please wait");
       $("pairing-code").classList.remove("visible");
       $("qr-box").classList.remove("visible");
       try {
@@ -2782,7 +3048,9 @@ ${sharedPwaScript}
       } catch (error) {
         notice("wa-notice", error.message || "WhatsApp pairing could not start.", true);
       } finally {
-        $("connect-button").disabled = Boolean(currentConnection && currentConnection.hasSavedSession);
+        const hasSaved = Boolean(currentConnection && currentConnection.hasSavedSession);
+        setButtonLoading("connect-button", false, null, hasSaved ? "Disconnect Before New Pairing" : "Start New Pairing");
+        $("connect-button").disabled = hasSaved;
       }
     });
 
@@ -2791,7 +3059,7 @@ ${sharedPwaScript}
         notice("wa-notice", "You are offline. Reconnect to resume the saved WhatsApp session.", true);
         return;
       }
-      this.disabled = true;
+      setButtonLoading(this, true, "Reconnecting… Please wait");
       try {
         await api("/admin/api/whatsapp/reconnect", {
           method: "POST",
@@ -2802,7 +3070,7 @@ ${sharedPwaScript}
       } catch (error) {
         notice("wa-notice", error.message || "Reconnect could not start.", true);
       } finally {
-        this.disabled = false;
+        setButtonLoading(this, false, null, "Reconnect Saved Session");
       }
     });
 
@@ -2818,7 +3086,7 @@ ${sharedPwaScript}
         resetDisconnectConfirm();
         return;
       }
-      this.disabled = true;
+      setButtonLoading(this, true, "Disconnecting… Wait");
       try {
         await api("/admin/api/whatsapp/disconnect", {
           method: "POST",
@@ -2831,7 +3099,7 @@ ${sharedPwaScript}
       } catch (error) {
         notice("wa-notice", error.message || "Disconnect could not be completed.", true);
       } finally {
-        this.disabled = false;
+        setButtonLoading(this, false, null, "Confirm Disconnect");
       }
     });
 
@@ -2920,8 +3188,7 @@ ${sharedPwaScript}
       const preset = PROVIDER_PRESETS[batchType] || PROVIDER_PRESETS.openrouter;
       const sharedKey = $("bulk-api-key").value;
 
-      this.disabled = true;
-      this.textContent = "Adding " + items.length + " models…";
+      setButtonLoading(this, true, "Adding " + items.length + " models…");
       try {
         const data = await api("/admin/api/providers/bulk-save", {
           method: "POST",
@@ -2940,8 +3207,7 @@ ${sharedPwaScript}
       } catch (error) {
         notice("bulk-notice", error.message || "Batch add could not be completed.", true);
       } finally {
-        this.disabled = false;
-        this.textContent = "Add Selected Models to Pool";
+        setButtonLoading(this, false, null, "Add Selected Models to Pool");
       }
     });
 
@@ -2972,7 +3238,7 @@ ${sharedPwaScript}
         notice("provider-notice", "You are offline. Reconnect to clear a saved key.", true);
         return;
       }
-      this.disabled = true;
+      setButtonLoading(this, true, "Clearing…");
       try {
         const values = currentProviderFormValues();
         const data = await api("/admin/api/providers/save", {
@@ -2985,7 +3251,7 @@ ${sharedPwaScript}
       } catch (error) {
         notice("provider-notice", error.message || "Could not clear API key.", true);
       } finally {
-        this.disabled = false;
+        setButtonLoading(this, false, null, "Clear Key");
       }
     });
 
@@ -3002,9 +3268,12 @@ ${sharedPwaScript}
     $("confirm-delete-provider-btn").addEventListener("click", async function () {
       if (!editingProviderId) return;
       const current = providers.find((p) => p.id === editingProviderId);
-      this.disabled = true;
-      await deleteWorkerById(editingProviderId, current ? current.name : "AI Worker");
-      this.disabled = false;
+      setButtonLoading(this, true, "Deleting… Wait");
+      try {
+        await deleteWorkerById(editingProviderId, current ? current.name : "AI Worker");
+      } finally {
+        setButtonLoading(this, false, null, "Confirm Delete");
+      }
     });
 
     document.querySelectorAll(".bot-sample").forEach((btn) => {
@@ -3026,8 +3295,7 @@ ${sharedPwaScript}
         notice("bot-test-notice", "Enter a test message first.", true);
         return;
       }
-      $("bot-test-run").disabled = true;
-      $("bot-test-run").textContent = "Testing Bot…";
+      setButtonLoading("bot-test-run", true, "Testing Bot… Please wait");
       try {
         const data = await api("/admin/api/bot/test", {
           method: "POST",
@@ -3045,8 +3313,7 @@ ${sharedPwaScript}
       } catch (error) {
         notice("bot-test-notice", error.message || "Bot test could not run.", true);
       } finally {
-        $("bot-test-run").disabled = false;
-        $("bot-test-run").textContent = "Test Bot Now";
+        setButtonLoading("bot-test-run", false, null, "Test Bot Now");
       }
     });
 
@@ -3123,7 +3390,7 @@ ${sharedPwaScript}
         return;
       }
 
-      $("save-provider").disabled = true;
+      setButtonLoading("save-provider", true, "Saving… Please wait");
       isSavingProvider = true;
       try {
         const body = { ...values, apiKey };
@@ -3151,16 +3418,14 @@ ${sharedPwaScript}
         }
       } finally {
         isSavingProvider = false;
-        $("save-provider").disabled = false;
+        setButtonLoading("save-provider", false, null, editingProviderId ? "Save Changes" : "Add AI Worker");
       }
     });
 
     window.addEventListener("online", async () => {
       updateOfflineBanner();
       await flushOfflineQueue();
-      await refreshHealth();
-      await loadProviders(editingProviderId);
-      await refreshWhatsApp();
+      await Promise.allSettled([refreshHealth(), loadProviders(editingProviderId), refreshWhatsApp(), refreshLogs()]);
     });
     window.addEventListener("offline", () => {
       updateOfflineBanner();
@@ -3175,12 +3440,16 @@ ${sharedPwaScript}
 
     hydrateFromLocalStorage();
     setActiveTab(activeTab, false);
-    refreshHealth();
-    flushOfflineQueue().then(() => loadProviders(editingProviderId));
-    refreshWhatsApp();
+    Promise.allSettled([
+      refreshHealth(),
+      flushOfflineQueue().then(() => loadProviders(editingProviderId)),
+      refreshWhatsApp(),
+      refreshLogs(),
+    ]);
     setInterval(autosaveTick, 2000);
     setInterval(refreshHealth, 10000);
     setInterval(refreshWhatsApp, 5000);
+    setInterval(refreshLogs, 5000);
   </script>
 </body>
 </html>`;

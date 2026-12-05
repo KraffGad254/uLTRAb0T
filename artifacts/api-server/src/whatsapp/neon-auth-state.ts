@@ -19,18 +19,164 @@ export function cleanEnv(name: string): string {
 }
 
 export function getWorkerDatabaseUrl(): string {
-  return cleanEnv('NEON_DATABASE_URL');
+  return cleanEnv('DATABASE_URL') || cleanEnv('POSTGRES_URL') || cleanEnv('NEON_DATABASE_URL');
+}
+
+type AutoSecrets = {
+  masterSecret: string;
+  workerSigningSecret: string;
+};
+
+let loadedAutoSecrets: AutoSecrets | null = null;
+let cachedPublicAppUrl: { url: string; expiresAt: number } | null = null;
+
+function parseJsonSetting(raw: unknown): Record<string, unknown> | null {
+  if (!raw) return null;
+  if (typeof raw === 'string') {
+    try {
+      const parsed: unknown = JSON.parse(raw);
+      return parsed && typeof parsed === 'object' && !Array.isArray(parsed)
+        ? (parsed as Record<string, unknown>)
+        : null;
+    } catch {
+      return null;
+    }
+  }
+  if (typeof raw === 'object' && !Array.isArray(raw)) {
+    return raw as Record<string, unknown>;
+  }
+  return null;
+}
+
+function legacyMasterFallback(dbUrl: string): string {
+  return crypto.createHash('sha256').update(`ultimate-bot-master-v1:${dbUrl}`).digest('hex');
+}
+
+export async function loadOrGenerateWorkerSecrets(pool: Pool): Promise<AutoSecrets> {
+  const existingRes = await pool
+    .query<{ value: unknown }>(`SELECT value FROM system_settings WHERE key = 'app_auto_secrets' LIMIT 1`)
+    .catch(() => ({ rows: [] as Array<{ value: unknown }> }));
+  const existingObj = parseJsonSetting(existingRes.rows[0]?.value);
+  const existingMaster = typeof existingObj?.masterSecret === 'string' ? existingObj.masterSecret.trim() : '';
+  const existingSigning =
+    typeof existingObj?.workerSigningSecret === 'string' ? existingObj.workerSigningSecret.trim() : '';
+
+  if (existingMaster && existingSigning) {
+    loadedAutoSecrets = { masterSecret: existingMaster, workerSigningSecret: existingSigning };
+    return loadedAutoSecrets;
+  }
+
+  let hasLegacy = false;
+  try {
+    const legacyRes = await pool.query<{ has_legacy: boolean }>(
+      `SELECT (
+         EXISTS (SELECT 1 FROM ai_providers WHERE COALESCE(encrypted_api_key, '') <> '')
+         OR EXISTS (SELECT 1 FROM bot_connections WHERE encrypted_creds IS NOT NULL)
+         OR EXISTS (SELECT 1 FROM system_settings WHERE key = 'lipwa_config')
+       ) AS has_legacy`
+    );
+    hasLegacy = Boolean(legacyRes.rows[0]?.has_legacy);
+  } catch {
+    hasLegacy = false;
+  }
+
+  const dbUrl = getWorkerDatabaseUrl();
+  const masterSecret =
+    existingMaster || (hasLegacy && dbUrl ? legacyMasterFallback(dbUrl) : crypto.randomBytes(32).toString('hex'));
+  const workerSigningSecret = existingSigning || crypto.randomBytes(32).toString('hex');
+
+  await pool
+    .query(
+      `INSERT INTO system_settings (key, value, updated_at)
+       VALUES ('app_auto_secrets', $1::jsonb, NOW())
+       ON CONFLICT (key) DO NOTHING`,
+      [JSON.stringify({ masterSecret, workerSigningSecret })]
+    )
+    .catch(() => {});
+
+  const reloadedRes = await pool
+    .query<{ value: unknown }>(`SELECT value FROM system_settings WHERE key = 'app_auto_secrets' LIMIT 1`)
+    .catch(() => ({ rows: [] as Array<{ value: unknown }> }));
+  const reloadedObj = parseJsonSetting(reloadedRes.rows[0]?.value);
+  const finalMaster =
+    (typeof reloadedObj?.masterSecret === 'string' && reloadedObj.masterSecret.trim()) || masterSecret;
+  const finalSigning =
+    (typeof reloadedObj?.workerSigningSecret === 'string' && reloadedObj.workerSigningSecret.trim()) ||
+    workerSigningSecret;
+
+  loadedAutoSecrets = { masterSecret: finalMaster, workerSigningSecret: finalSigning };
+  return loadedAutoSecrets;
 }
 
 export function getWorkerMasterSecret(): string {
-  const configured = cleanEnv('APP_SECRET');
+  const configured =
+    cleanEnv('APP_SECRET') ||
+    cleanEnv('SESSION_SECRET') ||
+    cleanEnv('WHATSAPP_WORKER_SECRET') ||
+    cleanEnv('WHATSAPP_SESSION_ENCRYPTION_KEY') ||
+    loadedAutoSecrets?.masterSecret ||
+    '';
   if (configured) return configured;
 
-  throw new Error('APP_SECRET is required and must match the Vercel application.');
+  const dbUrl = getWorkerDatabaseUrl();
+  if (dbUrl) {
+    return legacyMasterFallback(dbUrl);
+  }
+
+  throw new Error('APP_SECRET or shared PostgreSQL app_auto_secrets is required.');
+}
+
+export function getOptionalWorkerMasterSecret(): string | null {
+  try {
+    return getWorkerMasterSecret();
+  } catch {
+    return null;
+  }
 }
 
 export function getWorkerSigningSecret(): string {
+  const configured = cleanEnv('WHATSAPP_WORKER_SECRET') || loadedAutoSecrets?.workerSigningSecret || '';
+  if (configured) return configured;
   return getWorkerMasterSecret();
+}
+
+export async function resolvePublicAppUrl(pool?: Pool): Promise<string> {
+  const envUrl = cleanEnv('APP_URL') || cleanEnv('NEXT_PUBLIC_APP_URL');
+  if (envUrl) {
+    try {
+      const parsed = new URL(envUrl.startsWith('http') ? envUrl : `https://${envUrl}`);
+      return parsed.origin;
+    } catch {
+      // fall through
+    }
+  }
+
+  const now = Date.now();
+  if (cachedPublicAppUrl && cachedPublicAppUrl.expiresAt > now) {
+    return cachedPublicAppUrl.url;
+  }
+
+  let resolved = 'https://ultimatebot.vercel.app';
+  if (pool) {
+    const res = await pool
+      .query<{ value: unknown }>(`SELECT value FROM system_settings WHERE key = 'public_app_url' LIMIT 1`)
+      .catch(() => ({ rows: [] as Array<{ value: unknown }> }));
+    const rawVal = res.rows[0]?.value;
+    const obj = parseJsonSetting(rawVal);
+    const candidate =
+      (obj && typeof obj.url === 'string' ? obj.url.trim() : '') ||
+      (typeof rawVal === 'string' ? rawVal.trim().replace(/^(['"])([\s\S]*)\1$/, '$2') : '');
+    if (candidate) {
+      try {
+        resolved = new URL(candidate.startsWith('http') ? candidate : `https://${candidate}`).origin;
+      } catch {
+        // keep default
+      }
+    }
+  }
+
+  cachedPublicAppUrl = { url: resolved, expiresAt: now + 60_000 };
+  return resolved;
 }
 
 function getAesKey(): Buffer {
@@ -98,22 +244,47 @@ export async function useNeonAuthState(pool: Pool, sessionId: string): Promise<{
     creds = initAuthCreds();
   }
 
-  let saveChain: Promise<void> = Promise.resolve();
+  const withTransientRetry = async <T>(op: () => Promise<T>): Promise<T> => {
+    try {
+      return await op();
+    } catch {
+      await new Promise((r) => setTimeout(r, 1200));
+      return op();
+    }
+  };
+
+  let saveInFlight: Promise<void> | null = null;
+  let saveQueued = false;
   let keyChain: Promise<void> = Promise.resolve();
 
+  const runCredSave = async (): Promise<void> => {
+    try {
+      do {
+        saveQueued = false;
+        const encryptedPayload = encryptJson(creds);
+        await withTransientRetry(() =>
+          pool.query(
+            `UPDATE bot_connections SET encrypted_creds = $1, updated_at = NOW() WHERE session_id = $2`,
+            [encryptedPayload, sessionId]
+          )
+        );
+      } while (saveQueued);
+    } finally {
+      saveInFlight = null;
+    }
+  };
+
   const saveCreds = async () => {
-    const run = saveChain.then(async () => {
-      await pool.query(
-        `UPDATE bot_connections SET encrypted_creds = $1, updated_at = NOW() WHERE session_id = $2`,
-        [encryptJson(creds), sessionId]
-      );
-    });
-    saveChain = run.catch(() => {});
-    return run;
+    if (saveInFlight) {
+      saveQueued = true;
+      return saveInFlight;
+    }
+    saveInFlight = runCredSave();
+    return saveInFlight;
   };
 
   const flushSaves = async () => {
-    await Promise.allSettled([saveChain, keyChain]);
+    await Promise.allSettled([saveInFlight ?? Promise.resolve(), keyChain]);
   };
 
   const clearAll = async () => {
@@ -161,36 +332,51 @@ export async function useNeonAuthState(pool: Pool, sessionId: string): Promise<{
         return out;
       },
       set: async (data) => {
-        const run = keyChain.then(async () => {
-          const client = await pool.connect();
-          try {
-            await client.query('BEGIN');
-            for (const category of Object.keys(data) as (keyof SignalDataTypeMap)[]) {
-              const entries = data[category];
-              if (!entries) continue;
-              for (const [id, value] of Object.entries(entries)) {
-                if (value) {
-                  await client.query(
-                    `INSERT INTO whatsapp_auth_keys (session_id, key_type, key_id, encrypted_value, updated_at)
-                     VALUES ($1, $2, $3, $4, NOW())
-                     ON CONFLICT (session_id, key_type, key_id)
-                     DO UPDATE SET encrypted_value = EXCLUDED.encrypted_value, updated_at = NOW()`,
-                    [sessionId, category, id, encryptJson(value)]
-                  );
-                } else {
-                  await client.query(
-                    `DELETE FROM whatsapp_auth_keys WHERE session_id = $1 AND key_type = $2 AND key_id = $3`,
-                    [sessionId, category, id]
-                  );
-                }
-              }
+        const upsertTypes: string[] = [];
+        const upsertIds: string[] = [];
+        const upsertValues: string[] = [];
+        const deleteTypes: string[] = [];
+        const deleteIds: string[] = [];
+
+        for (const category of Object.keys(data) as (keyof SignalDataTypeMap)[]) {
+          const entries = data[category];
+          if (!entries) continue;
+          for (const [id, value] of Object.entries(entries)) {
+            if (value) {
+              upsertTypes.push(category);
+              upsertIds.push(id);
+              upsertValues.push(encryptJson(value));
+            } else {
+              deleteTypes.push(category);
+              deleteIds.push(id);
             }
-            await client.query('COMMIT');
-          } catch (e) {
-            await client.query('ROLLBACK');
-            throw e;
-          } finally {
-            client.release();
+          }
+        }
+
+        if (upsertIds.length === 0 && deleteIds.length === 0) return;
+
+        const run = keyChain.then(async () => {
+          if (upsertIds.length > 0) {
+            await withTransientRetry(() =>
+              pool.query(
+                `INSERT INTO whatsapp_auth_keys (session_id, key_type, key_id, encrypted_value, updated_at)
+                 SELECT $1, u.key_type, u.key_id, u.encrypted_value, NOW()
+                 FROM UNNEST($2::text[], $3::text[], $4::text[]) AS u(key_type, key_id, encrypted_value)
+                 ON CONFLICT (session_id, key_type, key_id)
+                 DO UPDATE SET encrypted_value = EXCLUDED.encrypted_value, updated_at = NOW()`,
+                [sessionId, upsertTypes, upsertIds, upsertValues]
+              )
+            );
+          }
+          if (deleteIds.length > 0) {
+            await withTransientRetry(() =>
+              pool.query(
+                `DELETE FROM whatsapp_auth_keys w
+                 USING UNNEST($2::text[], $3::text[]) AS d(key_type, key_id)
+                 WHERE w.session_id = $1 AND w.key_type = d.key_type AND w.key_id = d.key_id`,
+                [sessionId, deleteTypes, deleteIds]
+              )
+            );
           }
         });
         keyChain = run.catch(() => {});
