@@ -31,7 +31,10 @@ if (dbUrl) {
     const realPool = new Pool({
       connectionString: dbUrl,
       max: 15,
-      connectionTimeoutMillis: 5000,
+      connectionTimeoutMillis: 15_000,
+      idleTimeoutMillis: 30_000,
+      keepAlive: true,
+      keepAliveInitialDelayMillis: 10_000,
       ...(isLocalDatabase ? {} : { ssl: { rejectUnauthorized: true } }),
     });
     realPool.on('error', (err) => {
@@ -347,24 +350,54 @@ const server = http.createServer(async (req, res) => {
 });
 
 const port = 3000;
+let neonRestoreAttempts = 0;
+let neonRestoreTimer: NodeJS.Timeout | null = null;
+let neonRestoreInFlight: Promise<void> | null = null;
 
-async function verifyNeonAndRestore() {
-  if (!dbUrl || pool === unconfiguredPool) return;
-  try {
-    await pool.query('SELECT 1');
-    await pool.query('SELECT id FROM users LIMIT 0');
-    await pool.query('SELECT session_id FROM bot_connections LIMIT 0');
-    await pool.query('SELECT key_id FROM whatsapp_auth_keys LIMIT 0');
-    await pool.query('SELECT id FROM ai_providers LIMIT 0');
-    neonConnected = true;
-    logger.info('Connected to shared Neon database');
-    await manager.restoreActiveSessions();
-  } catch (err) {
-    logger.error({ err }, 'Shared Neon database is currently unreachable; HTTP console remains in offline state');
-  }
+async function verifyNeonAndRestore(): Promise<void> {
+  if (!dbUrl || pool === unconfiguredPool || neonConnected) return;
+  if (neonRestoreInFlight) return neonRestoreInFlight;
+
+  neonRestoreInFlight = (async () => {
+    try {
+      await pool.query('SELECT 1');
+      await pool.query('SELECT id FROM users LIMIT 0');
+      await pool.query('SELECT session_id FROM bot_connections LIMIT 0');
+      await pool.query('SELECT key_id FROM whatsapp_auth_keys LIMIT 0');
+      await pool.query('SELECT id FROM ai_providers LIMIT 0');
+      neonConnected = true;
+      neonRestoreAttempts = 0;
+      if (neonRestoreTimer) {
+        clearTimeout(neonRestoreTimer);
+        neonRestoreTimer = null;
+      }
+      logger.info('Connected to shared Neon database');
+      await manager.restoreActiveSessions();
+    } catch (err) {
+      neonRestoreAttempts += 1;
+      const retryDelayMs = Math.min(60_000, 5000 * 2 ** Math.min(neonRestoreAttempts - 1, 3));
+      logger.error(
+        { err, retryDelayMs },
+        'Shared Neon database is currently unreachable; retrying restore automatically'
+      );
+      if (!neonRestoreTimer) {
+        neonRestoreTimer = setTimeout(() => {
+          neonRestoreTimer = null;
+          void verifyNeonAndRestore();
+        }, retryDelayMs);
+        neonRestoreTimer.unref();
+      }
+    } finally {
+      neonRestoreInFlight = null;
+    }
+  })();
+
+  return neonRestoreInFlight;
 }
 
 async function boot() {
+  server.keepAliveTimeout = 65_000;
+  server.headersTimeout = 66_000;
   server.listen(port, '0.0.0.0', () => {
     logger.info({ port }, 'Ultimate Bot WhatsApp worker is listening');
     void verifyNeonAndRestore();
@@ -372,12 +405,24 @@ async function boot() {
 }
 
 async function shutdown() {
+  if (neonRestoreTimer) {
+    clearTimeout(neonRestoreTimer);
+    neonRestoreTimer = null;
+  }
   const serverClosed = new Promise<void>((resolve) => server.close(() => resolve()));
   await manager.shutdownAll();
   await serverClosed;
   await pool.end().catch(() => {});
   process.exit(0);
 }
+
+process.on('unhandledRejection', (reason) => {
+  logger.error({ err: reason instanceof Error ? reason : String(reason) }, 'Unhandled rejection prevented worker crash');
+});
+
+process.on('uncaughtException', (err) => {
+  logger.error({ err }, 'Uncaught exception caught on always-on worker');
+});
 
 process.on('SIGTERM', () => void shutdown());
 process.on('SIGINT', () => void shutdown());

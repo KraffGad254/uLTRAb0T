@@ -2668,8 +2668,10 @@ ${sharedPwaScript}
 
       if (data.status === "connected") {
         $("pairing-hint").textContent = fromCache
-          ? "Last known status: Linked and live. Reconnect to refresh real-time status."
-          : "WhatsApp is linked and live. Incoming messages and !commands are handled by this worker.";
+          ? "Last known status: Linked and always-on. Reconnect to refresh real-time status."
+          : "WhatsApp is linked and always-on. Incoming messages and !commands are handled automatically—even if your phone goes offline.";
+      } else if (data.status === "reconnecting" || data.status === "initializing") {
+        $("pairing-hint").textContent = "WhatsApp session is auto-reconnecting in the background. Your linked device stays saved even when your phone is offline.";
       } else if (data.status === "waiting_pairing_code" || data.status === "waiting_qr") {
         $("pairing-hint").textContent = "Open WhatsApp on your phone → Linked devices → Link a device, then enter the pairing code or scan the QR before it expires.";
       } else if (data.needsAttention) {
