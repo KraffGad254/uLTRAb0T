@@ -1333,28 +1333,34 @@ const sharedStyles = `  <style>
       right: 0;
       bottom: 0;
       z-index: 45;
-      display: grid;
-      grid-template-columns: repeat(5, minmax(0, 1fr));
+      display: flex;
+      align-items: stretch;
+      overflow-x: auto;
+      scrollbar-width: none;
+      gap: 2px;
       height: calc(58px + env(safe-area-inset-bottom));
       padding: 4px 6px env(safe-area-inset-bottom);
       background: rgba(8, 11, 15, 0.94);
       backdrop-filter: blur(12px);
       border-top: 1px solid var(--border);
     }
+    .bottom-nav::-webkit-scrollbar { display: none; }
     .bottom-tab {
+      flex: 1 0 64px;
       display: flex;
       flex-direction: column;
       align-items: center;
       justify-content: center;
       gap: 3px;
       min-height: 46px;
-      padding: 2px;
+      padding: 2px 4px;
       border: 0;
       border-radius: 8px;
       background: transparent;
       color: var(--text-muted);
       font-size: 11px;
       font-weight: 600;
+      white-space: nowrap;
     }
     .bottom-tab svg { width: 19px; height: 19px; flex: none; }
     .bottom-tab.active {
@@ -1856,9 +1862,21 @@ ${sharedStyles}
             <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M21 11.5a8.5 8.5 0 0 1-12.5 7.5L3 21l2-5.2A8.5 8.5 0 1 1 21 11.5Z"/></svg>
             <span>WhatsApp Fleet</span>
           </button>
+          <button type="button" class="nav-btn" data-nav-tab="contacts">
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="9" cy="8" r="3.5"/><path d="M2.5 19.5a6.5 6.5 0 0 1 13 0"/><circle cx="17.5" cy="10.5" r="2.5"/><path d="M16 19.5a5 5 0 0 1 6 0"/></svg>
+            <span>Contacts &amp; Status</span>
+          </button>
           <button type="button" class="nav-btn" data-nav-tab="workers">
             <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 2v4"/><path d="M12 18v4"/><path d="M4.93 4.93l2.83 2.83"/><path d="M16.24 16.24l2.83 2.83"/><path d="M2 12h4"/><path d="M18 12h4"/><circle cx="12" cy="12" r="4"/></svg>
             <span>AI Workers</span>
+          </button>
+          <button type="button" class="nav-btn" data-nav-tab="persona">
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M19 14c1.49-1.46 3-3.21 3-5.5A5.5 5.5 0 0 0 16.5 3c-1.76 0-3 .5-4.5 2-1.5-1.5-2.74-2-4.5-2A5.5 5.5 0 0 0 2 8.5c0 2.3 1.5 4.05 3 5.5l7 7Z"/></svg>
+            <span>Persona &amp; Mood</span>
+          </button>
+          <button type="button" class="nav-btn" data-nav-tab="platform">
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 7h16"/><path d="M4 12h16"/><path d="M4 17h16"/><circle cx="9" cy="7" r="2" fill="currentColor"/><circle cx="15" cy="12" r="2" fill="currentColor"/><circle cx="10" cy="17" r="2" fill="currentColor"/></svg>
+            <span>Users &amp; Modules</span>
           </button>
           <button type="button" class="nav-btn" data-nav-tab="logs">
             <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 6h16"/><path d="M4 12h16"/><path d="M4 18h10"/></svg>
@@ -1896,6 +1914,7 @@ ${sharedStyles}
           </div>
         </div>
         <div class="topbar-right">
+          <span id="ws-status-pill" class="meta-inline" title="Real-time WebSocket stream">WS Connecting</span>
           <button id="open-cmdk" class="btn-sm btn-ghost" type="button" title="Quick commands">
             <span>Command</span>
             <span class="kbd-hint">Ctrl+K</span>
@@ -1991,16 +2010,29 @@ ${sharedStyles}
                     <span class="kv-key">Outbound Retry Queue</span>
                     <span id="ov-pending-retries" class="kv-val">0</span>
                   </div>
+                  <div class="kv-row">
+                    <span class="kv-key">Users &amp; Active Plans</span>
+                    <span id="ov-users-plans" class="kv-val">—</span>
+                  </div>
+                  <div class="kv-row">
+                    <span class="kv-key">Contacts / Unresolved LIDs</span>
+                    <span id="ov-contacts-lids" class="kv-val">—</span>
+                  </div>
+                  <div class="kv-row">
+                    <span class="kv-key">Active 24h Statuses / Scheduled</span>
+                    <span id="ov-statuses-scheduled" class="kv-val">—</span>
+                  </div>
                 </div>
               </div>
               <div class="btn-row">
                 <button id="ov-open-logs" class="btn-sm" type="button">Open Activity Logs</button>
                 <button id="ov-open-fleet" class="btn-sm btn-ghost" type="button">Inspect Connected Fleet</button>
+                <button id="ov-open-contacts" class="btn-sm btn-ghost" type="button">Contacts &amp; Statuses</button>
               </div>
             </div>
           </div>
 
-          <div class="panel" aria-label="Engine v2.0.0 capabilities">
+          <div class="panel" aria-label="Engine v3.0.0 capabilities">
             <div class="panel-head">
               <div>
                 <h2>Worker Engine Capabilities</h2>
@@ -2309,6 +2341,220 @@ ${sharedStyles}
           </div>
         </section>
 
+        <!-- VIEW 3.5: PERSONA, EMOTIONS & CONTACT MEMORY -->
+        <section id="sec-persona" class="section-view" data-tab-section="persona">
+          <div class="view-header">
+            <div>
+              <h1>Persona, Emotions &amp; Contact Radar</h1>
+              <p class="view-sub">Configure reply reliability, human-emotion sensitivity, masked-pain detection, adult persona/flirt controls, and inspect learned contact memory.</p>
+            </div>
+            <div class="view-actions">
+              <button id="refresh-behavior-btn" class="btn-sm" type="button">Sync Profiles</button>
+            </div>
+          </div>
+
+          <div class="panel" aria-label="Reply reliability and persona controls">
+            <div class="panel-head">
+              <div>
+                <h2>Reply Guarantee, Emotion &amp; Adult Persona</h2>
+                <p class="panel-copy">Saved in Neon PostgreSQL across restarts. Direct 1:1 chats default to Always Reply with 0m takeover pause so replies never drop unexpectedly.</p>
+              </div>
+              <span id="behavior-meta" class="meta-inline">Loading…</span>
+            </div>
+
+            <form id="behavior-form">
+              <div class="form-grid">
+                <div class="field">
+                  <label for="beh-reply-mode">Reply Policy</label>
+                  <select id="beh-reply-mode">
+                    <option value="always_reply">Always Reply in 1:1 DMs (Recommended)</option>
+                    <option value="balanced">Balanced (Skip only clear closures like "bye")</option>
+                    <option value="smart_silence">Smart Silence (Selective)</option>
+                  </select>
+                  <p class="field-doc">Controls whether brief messages like "ok" or emojis get a natural warm reply.</p>
+                </div>
+                <div class="field">
+                  <label for="beh-takeover-mins">Owner Takeover Pause (Minutes)</label>
+                  <input id="beh-takeover-mins" type="number" inputmode="numeric" min="0" max="120" step="1" value="0">
+                  <p class="field-doc">0 = Bot stays ready even when you text from your phone. Set 5–30m to step back.</p>
+                </div>
+                <div class="field">
+                  <label for="beh-empathy">Empathy &amp; Subtext Depth</label>
+                  <select id="beh-empathy">
+                    <option value="high">High (Reads hidden hurt, tone shifts &amp; warmth)</option>
+                    <option value="balanced">Balanced (Natural emotional attunement)</option>
+                    <option value="direct">Direct (Concise supportive replies)</option>
+                  </select>
+                </div>
+                <div class="field">
+                  <label for="beh-gender">Persona Gender</label>
+                  <select id="beh-gender">
+                    <option value="neutral">Neutral / Unspecified</option>
+                    <option value="female">Female</option>
+                    <option value="male">Male</option>
+                    <option value="custom">Custom Gender</option>
+                  </select>
+                </div>
+                <div class="field" id="beh-custom-gender-wrap">
+                  <label for="beh-custom-gender">Custom Gender Label</label>
+                  <input id="beh-custom-gender" maxlength="40" placeholder="e.g. non-binary">
+                </div>
+                <div class="field">
+                  <label for="beh-age">Adult Persona Age (18–99 or blank)</label>
+                  <input id="beh-age" type="number" inputmode="numeric" min="18" max="99" step="1" placeholder="Optional (18+)">
+                  <p class="field-doc">Strictly adult (18+) whenever specified.</p>
+                </div>
+                <div class="field">
+                  <label for="beh-vibe">Persona Vibe</label>
+                  <select id="beh-vibe">
+                    <option value="warm_human">Warm Human (Real &amp; empathetic)</option>
+                    <option value="confident_charming">Confident &amp; Charming</option>
+                    <option value="chill_bestie">Chill Bestie</option>
+                    <option value="witty_sharp">Witty &amp; Sharp</option>
+                    <option value="caring_soft">Caring &amp; Soft</option>
+                    <option value="executive_pro">Executive Pro</option>
+                    <option value="custom">Custom Vibe Note</option>
+                  </select>
+                </div>
+                <div class="field">
+                  <label for="beh-flirt-level">Flirt Mode Level (1:1 Chats Only)</label>
+                  <select id="beh-flirt-level">
+                    <option value="off">Off</option>
+                    <option value="subtle">Subtle (Warm compliments &amp; charm)</option>
+                    <option value="playful">Playful (Teasing sparks &amp; confidence)</option>
+                    <option value="romantic">Romantic (Affectionate &amp; respectful 18+)</option>
+                  </select>
+                  <p class="field-doc">Auto-pauses when someone sounds stressed, heartbroken, or masked-pain.</p>
+                </div>
+                <div class="field full">
+                  <label for="beh-vibe-note">Custom Vibe / Relationship Instructions</label>
+                  <textarea id="beh-vibe-note" maxlength="400" placeholder="e.g. Talk like a thoughtful close friend who remembers small details, uses gentle humor, and checks on people warmly."></textarea>
+                </div>
+              </div>
+
+              <div class="form-grid" style="margin-top:12px">
+                <div class="field">
+                  <label class="checkline"><input id="beh-groups-silence" type="checkbox" checked> Limit Smart Silence to groups only</label>
+                </div>
+                <div class="field">
+                  <label class="checkline"><input id="beh-memory-on" type="checkbox" checked> Auto-learn contact likes, dislikes &amp; facts</label>
+                </div>
+                <div class="field">
+                  <label class="checkline"><input id="beh-emotion-on" type="checkbox" checked> Live day-mood prediction from messages</label>
+                </div>
+                <div class="field">
+                  <label class="checkline"><input id="beh-masked-on" type="checkbox" checked> Detect smiling/laughing emojis hiding pain</label>
+                </div>
+                <div class="field">
+                  <label class="checkline"><input id="beh-checkin-on" type="checkbox" checked> Gentle supportive check-ins when mood drops</label>
+                </div>
+                <div class="field">
+                  <label class="checkline"><input id="beh-flirt-on" type="checkbox"> Enable Flirt Mode in 1:1 chats</label>
+                </div>
+                <div class="field">
+                  <label class="checkline"><input id="beh-reminders-on" type="checkbox" checked> Enable !remind WhatsApp scheduler</label>
+                </div>
+              </div>
+
+              <div class="actions">
+                <button id="save-behavior-btn" class="btn-primary" type="submit">Save Persona &amp; Behavior</button>
+              </div>
+            </form>
+            <div id="behavior-notice" class="notice" role="status" aria-live="polite"></div>
+          </div>
+
+          <div class="panel" aria-label="Contact emotional radar and learned memory">
+            <div class="panel-head">
+              <div>
+                <h2>Contact Mood Radar &amp; Learned Memory</h2>
+                <p class="panel-copy">Live mood predictions (including masked hurt behind smiley emojis), learned preferences, owner notes, and per-contact flirt overrides.</p>
+              </div>
+              <span id="contacts-count-meta" class="meta-inline">0 contacts</span>
+            </div>
+
+            <div class="table-toolbar">
+              <div class="segmented" id="contacts-filter-bar" role="tablist" aria-label="Filter contacts by mood">
+                <button type="button" class="active" data-contact-filter="all">All</button>
+                <button type="button" data-contact-filter="masked">Masked Hurt</button>
+                <button type="button" data-contact-filter="rough">Rough / Stressed</button>
+                <button type="button" data-contact-filter="good">Good / Great</button>
+              </div>
+              <input id="contacts-search" class="table-search" type="search" placeholder="Search contact, mood, or likes…">
+            </div>
+
+            <div class="table-wrap">
+              <table>
+                <thead>
+                  <tr>
+                    <th>Contact</th>
+                    <th>Day Mood Prediction</th>
+                    <th>Likes, Facts &amp; Personality</th>
+                    <th>Owner Override</th>
+                    <th class="th-right">Actions</th>
+                  </tr>
+                </thead>
+                <tbody id="contacts-tbody">
+                  <tr><td colspan="5" style="text-align:center;padding:24px;color:var(--text-muted)">Loading learned contacts…</td></tr>
+                </tbody>
+              </table>
+            </div>
+
+            <div id="contact-edit-box" class="doc-details hidden" style="margin-top:16px">
+              <div class="panel-head" style="margin-bottom:10px">
+                <div>
+                  <h2 id="contact-edit-title" style="font-size:15.5px">Edit Contact Memory</h2>
+                  <p class="panel-copy">Customize name, per-contact flirt setting, likes, or private owner notes.</p>
+                </div>
+                <button id="contact-edit-cancel" class="btn-sm btn-ghost" type="button">Close</button>
+              </div>
+              <form id="contact-edit-form">
+                <div class="form-grid">
+                  <div class="field">
+                    <label for="ce-name">Preferred Name</label>
+                    <input id="ce-name" maxlength="80" placeholder="Display name">
+                  </div>
+                  <div class="field">
+                    <label for="ce-flirt">Flirt Override</label>
+                    <select id="ce-flirt">
+                      <option value="">Use global setting</option>
+                      <option value="off">Force Off</option>
+                      <option value="subtle">Subtle</option>
+                      <option value="playful">Playful</option>
+                      <option value="romantic">Romantic</option>
+                    </select>
+                  </div>
+                  <div class="field">
+                    <label for="ce-likes">Likes (comma-separated)</label>
+                    <input id="ce-likes" maxlength="400" placeholder="coffee, jazz, late night drives">
+                  </div>
+                  <div class="field">
+                    <label for="ce-dislikes">Dislikes (comma-separated)</label>
+                    <input id="ce-dislikes" maxlength="400" placeholder="mornings, fake promises">
+                  </div>
+                  <div class="field full">
+                    <label for="ce-notes">Owner Notes (used gently in AI context)</label>
+                    <input id="ce-notes" maxlength="300" placeholder="e.g. Close friend going through exams — check in kindly">
+                  </div>
+                </div>
+                <div class="actions">
+                  <button id="ce-save-btn" class="btn-primary btn-sm" type="submit">Save Contact Override</button>
+                </div>
+              </form>
+            </div>
+          </div>
+
+          <div class="panel" aria-label="Scheduled WhatsApp reminders">
+            <div class="panel-head">
+              <div>
+                <h2>Scheduled WhatsApp Reminders</h2>
+                <p class="panel-copy">Reminders created via <code>!remind &lt;time&gt; &lt;note&gt;</code> in chat are delivered automatically by the 30s watchdog.</p>
+              </div>
+              <span id="reminders-count-meta" class="meta-inline">0 queued</span>
+            </div>
+            <div id="reminders-list" class="logs-list"></div>
+          </div>
+        </section>
+
         <!-- VIEW 4: ACTIVITY & LOGS -->
         <section id="sec-logs" class="section-view" data-tab-section="logs">
           <div class="view-header">
@@ -2346,12 +2592,293 @@ ${sharedStyles}
           </div>
         </section>
 
+        <!-- VIEW 4.5: CONTACTS, LID RESOLUTION & STATUS VIEWER -->
+        <section id="sec-contacts" class="section-view" data-tab-section="contacts">
+          <div class="view-header">
+            <div>
+              <h1>Contacts, LID Resolution &amp; Status Viewer</h1>
+              <p class="view-sub">Inspect WhatsApp contacts &amp; Baileys LID-to-phone resolution (never inventing phone numbers), toggle per-contact status monitoring, and browse or download eligible 24h status updates.</p>
+            </div>
+            <div class="view-actions">
+              <select id="dir-user-select" aria-label="Select account user" style="min-width:210px"></select>
+              <button id="sync-contacts-btn" class="btn-sm btn-primary" type="button">Sync Contacts</button>
+              <button id="refresh-contacts-status-btn" class="btn-sm" type="button">Refresh</button>
+            </div>
+          </div>
+
+          <div class="panel" aria-label="Status monitoring preferences">
+            <div class="panel-head">
+              <div>
+                <h2>Status Viewer Preferences</h2>
+                <p class="panel-copy">Privacy-respecting status monitor: never bypasses view-once protections. Syncs with <code>.status</code> WhatsApp commands and Vercel.</p>
+              </div>
+              <span id="status-prefs-meta" class="meta-inline">All modes</span>
+            </div>
+
+            <form id="status-prefs-form">
+              <div class="form-grid">
+                <div class="field">
+                  <label for="sp-mode">Monitoring Mode</label>
+                  <select id="sp-mode">
+                    <option value="all">Monitor All Contacts (except excluded)</option>
+                    <option value="selected">Monitor Selected Contacts Only</option>
+                    <option value="exclude">All Except Excluded</option>
+                  </select>
+                </div>
+                <div class="field">
+                  <label>Status Capture &amp; Delivery</label>
+                  <div class="kv-list" style="gap:6px">
+                    <label class="checkline"><input id="sp-enabled" type="checkbox" checked> Enable status monitoring</label>
+                    <label class="checkline"><input id="sp-autodownload" type="checkbox"> Auto-download status media to owner self-chat</label>
+                    <label class="checkline"><input id="sp-notify" type="checkbox"> Notify owner in WhatsApp when status updates arrive</label>
+                  </div>
+                </div>
+                <div class="field full">
+                  <label>Eligible Media Filters</label>
+                  <div class="btn-row" style="margin-top:4px">
+                    <label class="checkline"><input id="sp-img" type="checkbox" checked> Images</label>
+                    <label class="checkline"><input id="sp-vid" type="checkbox" checked> Videos</label>
+                    <label class="checkline"><input id="sp-txt" type="checkbox" checked> Text statuses</label>
+                  </div>
+                </div>
+              </div>
+              <div class="actions">
+                <button id="sp-save-btn" class="btn-primary btn-sm" type="submit">Save Status Preferences</button>
+              </div>
+            </form>
+            <div id="status-prefs-notice" class="notice" role="status" aria-live="polite"></div>
+          </div>
+
+          <div class="panel" aria-label="Resolved WhatsApp contacts directory">
+            <div class="panel-head">
+              <div>
+                <h2>Normalized Contacts &amp; LID Identity Map</h2>
+                <p class="panel-copy">Maps <code>@lid</code> addresses to real phone numbers when WhatsApp provides them; unresolved LIDs stay marked cleanly without guessing numbers.</p>
+              </div>
+              <span id="dir-contacts-meta" class="meta-inline">0 contacts</span>
+            </div>
+
+            <div class="table-toolbar">
+              <div class="segmented" id="dir-res-filter" role="tablist" aria-label="Filter contacts by resolution">
+                <button type="button" class="active" data-dir-filter="all">All</button>
+                <button type="button" data-dir-filter="resolved">Resolved PN</button>
+                <button type="button" data-dir-filter="unresolved_lid">Unresolved LID</button>
+                <button type="button" data-dir-filter="group">Groups</button>
+              </div>
+              <input id="dir-contacts-search" class="table-search" type="search" placeholder="Search name, phone, or @lid…">
+            </div>
+
+            <div class="table-wrap">
+              <table>
+                <thead>
+                  <tr>
+                    <th>Contact Name</th>
+                    <th>Phone / Identity</th>
+                    <th>LID Mapping</th>
+                    <th>Status Watch</th>
+                    <th class="th-right">Watch Mode</th>
+                  </tr>
+                </thead>
+                <tbody id="dir-contacts-tbody">
+                  <tr><td colspan="5" style="text-align:center;padding:24px;color:var(--text-muted)">Select a user above to inspect normalized contacts.</td></tr>
+                </tbody>
+              </table>
+            </div>
+          </div>
+
+          <div class="panel" aria-label="Eligible 24h status updates">
+            <div class="panel-head">
+              <div>
+                <h2>Eligible Status Updates (24h Window)</h2>
+                <p class="panel-copy">Live status updates synced via <code>status@broadcast</code> with deduplication and resolved contact identities.</p>
+              </div>
+              <span id="statuses-count-meta" class="meta-inline">0 active</span>
+            </div>
+
+            <div class="table-toolbar">
+              <div class="segmented" id="status-type-filter" role="tablist" aria-label="Filter statuses by media type">
+                <button type="button" class="active" data-status-type="all">All</button>
+                <button type="button" data-status-type="image">Images</button>
+                <button type="button" data-status-type="video">Videos</button>
+                <button type="button" data-status-type="text">Text</button>
+              </div>
+              <input id="status-search" class="table-search" type="search" placeholder="Search sender or caption…">
+            </div>
+
+            <div class="table-wrap">
+              <table>
+                <thead>
+                  <tr>
+                    <th>Sender</th>
+                    <th>Type</th>
+                    <th>Caption / Content</th>
+                    <th>Posted / Expires</th>
+                    <th class="th-right">Action</th>
+                  </tr>
+                </thead>
+                <tbody id="statuses-tbody">
+                  <tr><td colspan="5" style="text-align:center;padding:24px;color:var(--text-muted)">No active status updates recorded yet.</td></tr>
+                </tbody>
+              </table>
+            </div>
+          </div>
+        </section>
+
+        <!-- VIEW 4.8: USERS, QUEUES & MODULAR SETTINGS -->
+        <section id="sec-platform" class="section-view" data-tab-section="platform">
+          <div class="view-header">
+            <div>
+              <h1>Users, Queues &amp; Module Controls</h1>
+              <p class="view-sub">Inspect registered accounts &amp; subscriptions, manage per-user WhatsApp automation modules (<code>bot_user_settings</code>), and retry or cancel background jobs &amp; scheduled messages.</p>
+            </div>
+            <div class="view-actions">
+              <button id="refresh-platform-btn" class="btn-sm" type="button">Sync Platform</button>
+            </div>
+          </div>
+
+          <div class="panel" aria-label="Users and plans directory">
+            <div class="panel-head">
+              <div>
+                <h2>Registered Accounts &amp; Subscriptions</h2>
+                <p class="panel-copy">Isolated multi-user bots in Neon PostgreSQL. Select any user to load or edit their modular bot configuration below.</p>
+              </div>
+              <span id="users-count-meta" class="meta-inline">0 users</span>
+            </div>
+
+            <div class="table-wrap">
+              <table>
+                <thead>
+                  <tr>
+                    <th>Account</th>
+                    <th>Phone</th>
+                    <th>Plan &amp; Status</th>
+                    <th>WhatsApp Line</th>
+                    <th class="th-right">Manage</th>
+                  </tr>
+                </thead>
+                <tbody id="users-tbody">
+                  <tr><td colspan="5" style="text-align:center;padding:24px;color:var(--text-muted)">Loading user accounts…</td></tr>
+                </tbody>
+              </table>
+            </div>
+          </div>
+
+          <div class="panel" aria-label="Per-user modular bot settings">
+            <div class="panel-head">
+              <div>
+                <h2>Per-User Bot Module Settings</h2>
+                <p class="panel-copy">Controls <code>.menu</code> categories, group moderation, anti-link/spam, welcome/goodbye greetings, scheduling, media tools, utilities, and AI model overrides.</p>
+              </div>
+              <select id="settings-user-select" aria-label="Select user for settings" style="min-width:210px"></select>
+            </div>
+
+            <form id="user-settings-form">
+              <div class="form-grid">
+                <div class="field">
+                  <label for="us-prefix">Command Prefix</label>
+                  <select id="us-prefix">
+                    <option value=".">. (dot — e.g. .menu, .status)</option>
+                    <option value="!">! (bang — e.g. !menu, !help)</option>
+                    <option value="/">/ (slash)</option>
+                    <option value="#"># (hash)</option>
+                  </select>
+                </div>
+                <div class="field">
+                  <label for="us-model">Preferred AI Model Override</label>
+                  <input id="us-model" maxlength="120" placeholder="Leave blank for failover pool default">
+                </div>
+                <div class="field">
+                  <label for="us-lang">Response Language</label>
+                  <input id="us-lang" maxlength="32" placeholder="auto">
+                </div>
+                <div class="field">
+                  <label for="us-style">Response Style</label>
+                  <select id="us-style">
+                    <option value="concise">Concise</option>
+                    <option value="natural">Natural</option>
+                    <option value="detailed">Detailed</option>
+                  </select>
+                </div>
+                <div class="field">
+                  <label for="us-flirt">Flirt Setting</label>
+                  <select id="us-flirt">
+                    <option value="off">Off</option>
+                    <option value="subtle">Subtle</option>
+                    <option value="playful">Playful</option>
+                    <option value="romantic">Romantic</option>
+                  </select>
+                </div>
+                <div class="field">
+                  <label for="us-maxwarn">Max Group Warnings Before Kick</label>
+                  <input id="us-maxwarn" type="number" min="1" max="10" step="1" value="3">
+                </div>
+                <div class="field full">
+                  <label>Feature Module Toggles</label>
+                  <div class="form-grid" style="margin-top:6px">
+                    <label class="checkline"><input id="us-ai" type="checkbox" checked> AI Assistant &amp; Chat</label>
+                    <label class="checkline"><input id="us-autoreply" type="checkbox" checked> Auto-Reply Enabled</label>
+                    <label class="checkline"><input id="us-memory" type="checkbox" checked> Contact Memory</label>
+                    <label class="checkline"><input id="us-status" type="checkbox" checked> Status Viewer</label>
+                    <label class="checkline"><input id="us-group" type="checkbox" checked> Group Management</label>
+                    <label class="checkline"><input id="us-welcome" type="checkbox"> Welcome Messages</label>
+                    <label class="checkline"><input id="us-goodbye" type="checkbox"> Goodbye Messages</label>
+                    <label class="checkline"><input id="us-antilink" type="checkbox"> Anti-Link Guard</label>
+                    <label class="checkline"><input id="us-antispam" type="checkbox"> Anti-Spam Flood Guard</label>
+                    <label class="checkline"><input id="us-media" type="checkbox" checked> Stickers &amp; Media Tools</label>
+                    <label class="checkline"><input id="us-schedule" type="checkbox" checked> Scheduled Messages &amp; Reminders</label>
+                    <label class="checkline"><input id="us-util" type="checkbox" checked> Utilities (Weather, Calc, Translate)</label>
+                  </div>
+                </div>
+                <div class="field">
+                  <label for="us-welcome-msg">Welcome Template</label>
+                  <input id="us-welcome-msg" maxlength="400" placeholder="Welcome {name} to {group}!">
+                </div>
+                <div class="field">
+                  <label for="us-goodbye-msg">Goodbye Template</label>
+                  <input id="us-goodbye-msg" maxlength="400" placeholder="Goodbye {name}, wishing you the best!">
+                </div>
+              </div>
+              <div class="actions">
+                <button id="us-save-btn" class="btn-primary" type="submit">Save User Module Settings</button>
+              </div>
+            </form>
+            <div id="user-settings-notice" class="notice" role="status" aria-live="polite"></div>
+          </div>
+
+          <div class="panel" aria-label="Scheduled messages and delivery retry queues">
+            <div class="panel-head">
+              <div>
+                <h2>Scheduled Messages &amp; Delivery Retry Queues</h2>
+                <p class="panel-copy">Live view of <code>bot_scheduled_messages</code>, <code>bot_failed_messages</code>, and <code>worker_jobs</code>.</p>
+              </div>
+              <span id="queues-count-meta" class="meta-inline">0 items</span>
+            </div>
+
+            <div class="table-wrap" style="margin-bottom:14px">
+              <table>
+                <thead>
+                  <tr>
+                    <th>Queue / Target</th>
+                    <th>Content / Type</th>
+                    <th>Status / Attempts</th>
+                    <th>Next Run / Error</th>
+                    <th class="th-right">Action</th>
+                  </tr>
+                </thead>
+                <tbody id="queues-tbody">
+                  <tr><td colspan="5" style="text-align:center;padding:24px;color:var(--text-muted)">Loading queues…</td></tr>
+                </tbody>
+              </table>
+            </div>
+          </div>
+        </section>
+
         <!-- VIEW 5: SETUP GUIDE -->
         <section id="sec-guide" class="section-view" data-tab-section="guide">
           <div class="view-header">
             <div>
               <h1>Architecture &amp; Reference</h1>
-              <p class="view-sub">Shared Neon PostgreSQL persistence, v2.0.0 Personality Studio sync, and built-in WhatsApp command routing.</p>
+              <p class="view-sub">Shared Neon PostgreSQL persistence, v3.0.0 multi-user engine, WebSockets, and interactive <code>.menu</code> commands.</p>
             </div>
           </div>
 
@@ -2360,34 +2887,38 @@ ${sharedStyles}
               <div class="guide-card">
                 <div class="guide-step">01 · Shared Neon DB</div>
                 <h3>Single Source of Truth</h3>
-                <p>Users (<code>users</code>), WhatsApp sessions (<code>bot_connections</code> &amp; <code>whatsapp_auth_keys</code>), Studio rules (<code>bot_personalities</code>), and encrypted keys (<code>ai_providers</code>) live in one database.</p>
+                <p>Users, WhatsApp sessions (<code>bot_connections</code> &amp; <code>whatsapp_auth_keys</code>), LID maps (<code>whatsapp_lid_mappings</code>), contacts (<code>whatsapp_contacts</code>), statuses (<code>whatsapp_status_items</code>), and user settings live in Neon.</p>
               </div>
               <div class="guide-card">
                 <div class="guide-step">02 · Always-On 30d+</div>
-                <h3>Auto-Recovery Watchdog</h3>
-                <p>Active-plan sessions ping every 10 minutes, sync Signal pre-keys every 6 hours, and auto-recover dropped sockets—even when the linked phone is offline.</p>
+                <h3>Auto-Recovery &amp; WebSockets</h3>
+                <p>Active-plan sessions ping every 10 minutes, sync Signal pre-keys every 6 hours, stream real-time events via <code>/internal/ws</code> and <code>/admin/ws</code>, and auto-recover dropped sockets.</p>
               </div>
               <div class="guide-card">
-                <div class="guide-step">03 · Zero-Loss Offline</div>
-                <h3>2s Autosave &amp; Queue</h3>
-                <p>Drafts persist locally every 2 seconds. Provider updates made while offline queue safely and flush automatically to Neon once signal returns.</p>
+                <div class="guide-step">03 · Privacy &amp; Identity</h3>
+                <h3>Safe LID &amp; Status Handling</h3>
+                <p>Never fabricates phone numbers for unresolved <code>@lid</code> accounts and strictly rejects view-once status payloads while giving owners clean status monitoring and downloads.</p>
               </div>
             </div>
 
             <h2 style="font-size:16px;margin:0 0 12px">Built-in WhatsApp Commands</h2>
             <div class="cmd-list">
-              <div class="cmd-item"><code>!help</code><br>Lists active worker commands and usage directly inside chat.</div>
-              <div class="cmd-item"><code>!search &lt;query&gt;</code><br>Runs a live web search and summarizes results back into WhatsApp.</div>
-              <div class="cmd-item"><code>!dl &lt;url&gt;</code><br>Extracts direct downloadable media or document links from URLs.</div>
-              <div class="cmd-item"><code>!persona</code><br>Displays the active personality, tone, and language from the main app.</div>
+              <div class="cmd-item"><code>.menu</code> (or <code>!help</code>)<br>Opens the 9-category interactive menu; reply <code>1</code>–<code>9</code> to drill down or <code>0</code> to go back.</div>
+              <div class="cmd-item"><code>.status list</code> / <code>.status watch</code> / <code>.status all</code><br>Owner-only Status Viewer controls for watching contacts, filtering media, and downloading eligible statuses.</div>
+              <div class="cmd-item"><code>.schedule &lt;time&gt; | &lt;jid/phone&gt; | &lt;msg&gt;</code><br>Schedules one-off, <code>daily</code>, or <code>weekly</code> automated WhatsApp messages.</div>
+              <div class="cmd-item"><code>!remind &lt;time&gt; &lt;note&gt;</code><br>Schedules a WhatsApp reminder (e.g. <code>!remind 30m call Sam</code>).</div>
+              <div class="cmd-item"><code>.tagall</code> / <code>.kick</code> / <code>.warn</code> / <code>.antilink on</code><br>Modular group administration, anti-link, anti-spam flood protection, and welcome/goodbye templates.</div>
+              <div class="cmd-item"><code>.weather &lt;city&gt;</code> / <code>.calc &lt;expr&gt;</code> / <code>.tr &lt;lang&gt; &lt;text&gt;</code><br>Safe utilities, native polls (<code>.poll</code>), sticker conversion (<code>.sticker</code>), and live web search (<code>!search</code>).</div>
+              <div class="cmd-item"><code>!img</code> / <code>!edit</code> / <code>!dl &lt;url&gt;</code><br>AI image generation/editing and SSRF-safe public media URL extraction.</div>
+              <div class="cmd-item"><code>!vibe</code> / <code>!persona</code> / <code>!memory</code> / <code>!forget</code><br>Inspect active persona, masked-emotion mood read, or wipe contact memory.</div>
             </div>
 
             <div class="divider"></div>
-            <h2 style="font-size:16px;margin:0 0 10px">v2.0.0 Studio &amp; Multimodal Pipeline</h2>
+            <h2 style="font-size:16px;margin:0 0 10px">v3.0.0 Platform Architecture &amp; Vercel Bridge</h2>
             <ul class="doc-list">
-              <li><strong>Personality Studio JSONB Sync:</strong> Honors <code>ignoreNumbers</code>, <code>quietHoursEnabled</code> with timezone support, <code>contactOverrides</code>, <code>groupInstructions</code> (mention-only / instructions), and <code>conversationSummaries</code>.</li>
-              <li><strong>Multimodal &amp; Documents:</strong> Processes quoted reply context, images/stickers via vision models, voice notes via Whisper/Gemini transcription (with optional TTS voice reply), and extracts text from PDFs &amp; code/text attachments.</li>
-              <li><strong>Rich Events &amp; Actions:</strong> Handles message edits, reactions, polls, group participant changes, opt-in <code>status@broadcast</code> replies, and debounced 15-minute call auto-replies across 19 HMAC endpoints.</li>
+              <li><strong>30 Authenticated HTTP Endpoints:</strong> All <code>/internal/whatsapp/*</code> endpoints require <code>X-Worker-Timestamp</code> + <code>X-Worker-Signature</code> HMAC-SHA256 verification, replay checks, and per-user authorization.</li>
+              <li><strong>RFC 6455 WebSocket Streams:</strong> Connect Vercel clients to <code>/internal/ws?userId=...&amp;ts=...&amp;sig=...</code> for instant <code>connection.update</code>, <code>message.incoming</code>, <code>status.received</code>, and <code>contact.updated</code> events.</li>
+              <li><strong>See <code>VERCEL_UPDATE.md</code>:</strong> Complete SQL migrations, Next.js API route handlers, HMAC helpers, and frontend UI integration instructions for your Vercel app.</li>
             </ul>
           </div>
         </section>
@@ -2406,9 +2937,21 @@ ${sharedStyles}
       <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M21 11.5a8.5 8.5 0 0 1-12.5 7.5L3 21l2-5.2A8.5 8.5 0 1 1 21 11.5Z"/></svg>
       <span>Fleet</span>
     </button>
+    <button type="button" class="bottom-tab" data-nav-tab="contacts">
+      <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="9" cy="8" r="3.5"/><path d="M2.5 19.5a6.5 6.5 0 0 1 13 0"/></svg>
+      <span>Statuses</span>
+    </button>
     <button type="button" class="bottom-tab" data-nav-tab="workers">
-      <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 2v4"/><path d="M12 18v4"/><path d="M4.93 4.93l2.83 2.83"/><path d="M16.24 16.24l2.83 2.83"/><path d="M2 12h4"/><path d="M18 12h4"/><circle cx="12" cy="12" r="4"/></svg>
+      <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 2v4"/><path d="M12 18v4"/><circle cx="12" cy="12" r="4"/></svg>
       <span>AI Pool</span>
+    </button>
+    <button type="button" class="bottom-tab" data-nav-tab="persona">
+      <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M19 14c1.49-1.46 3-3.21 3-5.5A5.5 5.5 0 0 0 16.5 3c-1.76 0-3 .5-4.5 2-1.5-1.5-2.74-2-4.5-2A5.5 5.5 0 0 0 2 8.5c0 2.3 1.5 4.05 3 5.5l7 7Z"/></svg>
+      <span>Persona</span>
+    </button>
+    <button type="button" class="bottom-tab" data-nav-tab="platform">
+      <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 7h16"/><path d="M4 12h16"/><path d="M4 17h16"/></svg>
+      <span>Modules</span>
     </button>
     <button type="button" class="bottom-tab" data-nav-tab="logs">
       <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 6h16"/><path d="M4 12h16"/><path d="M4 18h10"/></svg>
@@ -2449,7 +2992,10 @@ ${sharedPwaScript}
     const TAB_LABELS = {
       overview: "Overview",
       whatsapp: "WhatsApp Fleet",
+      contacts: "Contacts & Statuses",
       workers: "AI Workers",
+      persona: "Persona & Mood",
+      platform: "Users & Modules",
       logs: "Activity & Logs",
       guide: "Setup Guide"
     };
@@ -2487,7 +3033,8 @@ ${sharedPwaScript}
           ["editMessage", "Edit Messages"],
           ["deleteMessage", "Delete / Revoke"],
           ["mentions", "@Mentions"],
-          ["pinnedMessages", "Pinned Messages"]
+          ["pinnedMessages", "Pinned Messages"],
+          ["interactiveMenu", "Interactive .menu"]
         ]
       },
       {
@@ -2500,23 +3047,34 @@ ${sharedPwaScript}
           ["voiceTranscription", "Voice Transcription"],
           ["audioReply", "Audio TTS Replies"],
           ["mediaSend", "Media Delivery"],
-          ["stickersGifs", "Stickers & GIFs"]
+          ["stickersGifs", "Stickers & GIFs"],
+          ["utilities", "Weather / Calc / Translate"]
         ]
       },
       {
-        title: "Groups, Calls & Status",
+        title: "Groups, Statuses & Identity",
         items: [
-          ["groupMetadata", "Group Metadata"],
-          ["groupEvents", "Group Events"],
+          ["lidResolution", "LID-to-PN Resolver"],
+          ["statusViewer", "Status Viewer"],
           ["statusDetection", "Status Detection"],
           ["statusPublish", "Status Publish"],
+          ["groupMetadata", "Group Metadata"],
+          ["groupEvents", "Group Events"],
+          ["groupModeration", "Anti-Link / Anti-Spam"],
           ["callEvents", "Call Events & Reply"],
           ["polls", "Native Polls"]
         ]
       },
       {
-        title: "Intelligence & Presence",
+        title: "Emotional AI, Real-Time & Jobs",
         items: [
+          ["webSocketStream", "WebSocket Live Stream"],
+          ["contactMemoryProfiling", "Contact Memory Profiling"],
+          ["emotionPrediction", "Day-Mood Prediction"],
+          ["maskedEmotionDetection", "Masked Hurt Detection"],
+          ["personaFlirtSettings", "Persona & Flirt Engine"],
+          ["scheduledMessages", "Scheduled Messages"],
+          ["scheduledReminders", "WhatsApp !remind"],
           ["smartSilence", "Smart Silence Engine"],
           ["humanTakeoverDetection", "Human Takeover Pause"],
           ["readReceipts", "Read Receipts"],
@@ -2533,6 +3091,23 @@ ${sharedPwaScript}
     let providers = [];
     let fleetConnections = [];
     let fleetFilter = "all";
+    let platformUsers = [];
+    let selectedDirectoryUserId = "";
+    let selectedSettingsUserId = "";
+    let directoryContacts = [];
+    let directoryFilter = "all";
+    let statusItems = [];
+    let statusTypeFilter = "all";
+    let statusPreferences = null;
+    let queuesData = { workerJobs: [], failedMessages: [], scheduledMessages: [] };
+    let adminWs = null;
+    let adminWsReconnectTimer = null;
+    let adminWsAttempts = 0;
+    let contactProfiles = [];
+    let contactMoodFilter = "all";
+    let editingContactId = null;
+    let behaviorConfig = null;
+    let scheduledReminders = [];
     let logEntries = [];
     let logFilter = "all";
     let logsLivePolling = true;
@@ -2549,7 +3124,7 @@ ${sharedPwaScript}
     let disconnectResetTimer = null;
     let deleteProviderResetTimer = null;
     let latestCapabilities = null;
-    let latestVersion = "2.0.0";
+    let latestVersion = "3.0.0";
     let fleetLoadedOnce = false;
     const providerTestResults = new Map();
     const inMemoryPendingKeys = new Map();
@@ -2649,7 +3224,7 @@ ${sharedPwaScript}
     }
 
     function setActiveTab(tabName, updateHash) {
-      const valid = new Set(["overview", "whatsapp", "workers", "logs", "guide"]);
+      const valid = new Set(["overview", "whatsapp", "contacts", "workers", "persona", "platform", "logs", "guide"]);
       activeTab = valid.has(tabName) ? tabName : "overview";
       document.querySelectorAll("[data-tab-section]").forEach((sec) => {
         sec.classList.toggle("active", sec.getAttribute("data-tab-section") === activeTab);
@@ -2679,6 +3254,7 @@ ${sharedPwaScript}
 
     if ($("ov-open-logs")) $("ov-open-logs").addEventListener("click", () => setActiveTab("logs", true));
     if ($("ov-open-fleet")) $("ov-open-fleet").addEventListener("click", () => setActiveTab("whatsapp", true));
+    if ($("ov-open-contacts")) $("ov-open-contacts").addEventListener("click", () => setActiveTab("contacts", true));
 
     $("url").textContent = workerUrl;
     $("url-label").textContent = isPreview ? "Preview / Active Worker Endpoint" : "Public HTTPS Worker Endpoint";
@@ -2723,7 +3299,7 @@ ${sharedPwaScript}
         grid.append(col);
       }
     }
-    renderCapabilitiesMatrix(null, "2.0.0");
+    renderCapabilitiesMatrix(null, "3.0.0");
 
     function renderFleetTable() {
       const tbody = $("fleet-tbody");
@@ -3718,6 +4294,15 @@ ${sharedPwaScript}
           $("kpi-providers").textContent = ps.enabled + " / " + ps.total;
           $("kpi-providers-sub").textContent = ps.withKey + " keyed · " + ps.healthy + " tested healthy";
         }
+        if (data.usersSummary && $("ov-users-plans")) {
+          const us = data.usersSummary;
+          $("ov-users-plans").textContent = us.active + " active / " + us.total + " total (" + us.subscribedActive + " paid, " + us.trialing + " trial)";
+        }
+        if (data.platformStats) {
+          const pl = data.platformStats;
+          if ($("ov-contacts-lids")) $("ov-contacts-lids").textContent = pl.contactsTotal + " contacts · " + pl.unresolvedLids + " unresolved LIDs";
+          if ($("ov-statuses-scheduled")) $("ov-statuses-scheduled").textContent = pl.activeStatuses24h + " statuses · " + pl.pendingScheduled + " scheduled";
+        }
       } catch {}
     }
 
@@ -3953,10 +4538,1062 @@ ${sharedPwaScript}
     async function runFullRefresh(btnEl) {
       if (btnEl) setButtonLoading(btnEl, true, "Refreshing…");
       try {
-        await Promise.allSettled([refreshHealth(), refreshOverview(), refreshWhatsApp(), flushOfflineQueue(), refreshLogs()]);
+        await Promise.allSettled([
+          refreshHealth(),
+          refreshOverview(),
+          refreshWhatsApp(),
+          flushOfflineQueue(),
+          refreshLogs(),
+          loadBehaviorAndContacts(),
+          loadPlatformUsers(),
+          loadQueuesDirectory()
+        ]);
       } finally {
-        if (btnEl) setButtonLoading(btnEl, false, null, btnEl.id === "fleet-refresh-btn" ? "Sync Fleet" : "Refresh");
+        if (btnEl) {
+          const origLabel = btnEl.id === "fleet-refresh-btn"
+            ? "Sync Fleet"
+            : btnEl.id === "refresh-platform-btn"
+              ? "Sync Platform"
+              : "Refresh";
+          setButtonLoading(btnEl, false, null, origLabel);
+        }
       }
+    }
+
+    function populateUserSelectors() {
+      const dirSel = $("dir-user-select");
+      const setSel = $("settings-user-select");
+      const list = platformUsers;
+      if (!selectedDirectoryUserId && list.length) {
+        selectedDirectoryUserId = list[0].id;
+      }
+      if (!selectedSettingsUserId && list.length) {
+        selectedSettingsUserId = list[0].id;
+      }
+      [dirSel, setSel].forEach((sel, idx) => {
+        if (!sel) return;
+        const chosen = idx === 0 ? selectedDirectoryUserId : selectedSettingsUserId;
+        sel.replaceChildren();
+        if (!list.length) {
+          const opt = document.createElement("option");
+          opt.value = "";
+          opt.textContent = "No registered users yet";
+          sel.append(opt);
+          return;
+        }
+        for (const u of list) {
+          const opt = document.createElement("option");
+          opt.value = u.id;
+          opt.textContent = (u.name || u.email || u.phone || u.id.slice(0, 8)) + " (" + u.role + " · " + u.waStatus + ")";
+          if (u.id === chosen) opt.selected = true;
+          sel.append(opt);
+        }
+      });
+    }
+
+    function renderUsersDirectory() {
+      const tbody = $("users-tbody");
+      const meta = $("users-count-meta");
+      if (!tbody) return;
+      if (meta) meta.textContent = platformUsers.length + " users";
+      tbody.replaceChildren();
+      if (!platformUsers.length) {
+        const tr = document.createElement("tr");
+        const td = document.createElement("td");
+        td.colSpan = 5;
+        td.style.textAlign = "center";
+        td.style.padding = "22px 16px";
+        td.style.color = "var(--text-muted)";
+        td.textContent = "No user accounts registered in Neon yet.";
+        tr.append(td);
+        tbody.append(tr);
+        return;
+      }
+      for (const u of platformUsers) {
+        const tr = document.createElement("tr");
+        const tdAcc = document.createElement("td");
+        const nameDiv = document.createElement("div");
+        nameDiv.style.fontWeight = "650";
+        nameDiv.style.color = "var(--text)";
+        nameDiv.textContent = u.name || u.email || "User " + u.id.slice(0, 8);
+        const subDiv = document.createElement("div");
+        subDiv.style.fontSize = "12px";
+        subDiv.style.color = "var(--text-muted)";
+        subDiv.textContent = (u.email || "no-email") + " · " + (u.role || "user");
+        tdAcc.append(nameDiv, subDiv);
+
+        const tdPhone = document.createElement("td");
+        tdPhone.className = "mono";
+        tdPhone.textContent = u.phone || "—";
+
+        const tdPlan = document.createElement("td");
+        const stSpan = document.createElement("span");
+        stSpan.className = u.subscriptionStatus === "active" ? "state-ok" : u.subscriptionStatus === "trialing" ? "state-warn" : "state-muted";
+        stSpan.textContent = String(u.subscriptionStatus || "none") + " · " + (u.status || "unknown");
+        tdPlan.append(stSpan);
+
+        const tdWa = document.createElement("td");
+        const waSpan = document.createElement("span");
+        waSpan.className = u.liveSocket ? "state-ok" : u.waStatus === "connected" ? "state-warn" : "state-muted";
+        waSpan.textContent = u.liveSocket ? "Connected · Live" : String(u.waStatus || "none").replaceAll("_", " ");
+        tdWa.append(waSpan);
+
+        const tdAct = document.createElement("td");
+        tdAct.className = "td-right";
+        const rowAct = document.createElement("div");
+        rowAct.className = "row-actions";
+
+        const btnCfg = document.createElement("button");
+        btnCfg.type = "button";
+        btnCfg.className = "btn-sm";
+        btnCfg.textContent = "Modules";
+        btnCfg.addEventListener("click", () => {
+          selectedSettingsUserId = u.id;
+          if ($("settings-user-select")) $("settings-user-select").value = u.id;
+          void loadUserSettings(u.id);
+        });
+
+        const btnDir = document.createElement("button");
+        btnDir.type = "button";
+        btnDir.className = "btn-sm btn-ghost";
+        btnDir.textContent = "Contacts";
+        btnDir.addEventListener("click", () => {
+          selectedDirectoryUserId = u.id;
+          if ($("dir-user-select")) $("dir-user-select").value = u.id;
+          setActiveTab("contacts", true);
+          void Promise.allSettled([loadDirectoryContacts(), loadStatusViewer()]);
+        });
+
+        rowAct.append(btnCfg, btnDir);
+        tdAct.append(rowAct);
+        tr.append(tdAcc, tdPhone, tdPlan, tdWa, tdAct);
+        tbody.append(tr);
+      }
+    }
+
+    function applyUserSettingsToForm(s) {
+      if (!s) return;
+      if ($("us-prefix")) $("us-prefix").value = s.commandPrefix || ".";
+      if ($("us-model")) $("us-model").value = s.aiModel || "";
+      if ($("us-lang")) $("us-lang").value = s.language || "auto";
+      if ($("us-style")) $("us-style").value = s.responseStyle || "natural";
+      if ($("us-flirt")) $("us-flirt").value = s.flirtLevel || "off";
+      if ($("us-maxwarn")) $("us-maxwarn").value = String(s.maxWarnings || 3);
+      if ($("us-ai")) $("us-ai").checked = s.aiEnabled !== false;
+      if ($("us-autoreply")) $("us-autoreply").checked = s.autoReplyEnabled !== false;
+      if ($("us-memory")) $("us-memory").checked = s.memoryEnabled !== false;
+      if ($("us-status")) $("us-status").checked = s.statusViewerEnabled !== false;
+      if ($("us-group")) $("us-group").checked = s.groupManagementEnabled !== false;
+      if ($("us-welcome")) $("us-welcome").checked = Boolean(s.welcomeEnabled);
+      if ($("us-goodbye")) $("us-goodbye").checked = Boolean(s.goodbyeEnabled);
+      if ($("us-antilink")) $("us-antilink").checked = Boolean(s.antiLinkEnabled);
+      if ($("us-antispam")) $("us-antispam").checked = Boolean(s.antiSpamEnabled);
+      if ($("us-media")) $("us-media").checked = s.mediaToolsEnabled !== false;
+      if ($("us-schedule")) $("us-schedule").checked = s.schedulingEnabled !== false;
+      if ($("us-util")) $("us-util").checked = s.utilitiesEnabled !== false;
+      if ($("us-welcome-msg")) $("us-welcome-msg").value = s.welcomeMessage || "";
+      if ($("us-goodbye-msg")) $("us-goodbye-msg").value = s.goodbyeMessage || "";
+    }
+
+    async function loadUserSettings(userId) {
+      if (navigator.onLine === false || !userId) return;
+      try {
+        const res = await api("/admin/api/settings?userId=" + encodeURIComponent(userId));
+        if (res.settings) applyUserSettingsToForm(res.settings);
+      } catch {}
+    }
+
+    function renderDirectoryContacts() {
+      const tbody = $("dir-contacts-tbody");
+      const meta = $("dir-contacts-meta");
+      if (!tbody) return;
+      const query = ($("dir-contacts-search") ? $("dir-contacts-search").value : "").trim().toLowerCase();
+      const filtered = directoryContacts.filter((c) => {
+        if (directoryFilter !== "all" && c.resolutionStatus !== directoryFilter) return false;
+        if (!query) return true;
+        return [
+          c.displayName || "",
+          c.notifyName || "",
+          c.phoneNumber || "",
+          c.primaryJid || "",
+          c.lidJid || ""
+        ].join(" ").toLowerCase().includes(query);
+      });
+      if (meta) meta.textContent = filtered.length + " of " + directoryContacts.length + " contacts";
+      tbody.replaceChildren();
+      if (!filtered.length) {
+        const tr = document.createElement("tr");
+        const td = document.createElement("td");
+        td.colSpan = 5;
+        td.style.textAlign = "center";
+        td.style.padding = "22px 16px";
+        td.style.color = "var(--text-muted)";
+        td.textContent = directoryContacts.length ? "No contacts match the active filter." : "No contacts synced yet for this user.";
+        tr.append(td);
+        tbody.append(tr);
+        return;
+      }
+
+      for (const c of filtered.slice(0, 120)) {
+        const tr = document.createElement("tr");
+        const tdName = document.createElement("td");
+        const title = document.createElement("div");
+        title.style.fontWeight = "650";
+        title.style.color = "var(--text)";
+        title.textContent = c.displayName || c.verifiedName || c.notifyName || (c.phoneNumber ? ("+" + c.phoneNumber) : c.primaryJid);
+        const sub = document.createElement("div");
+        sub.className = "mono";
+        sub.style.fontSize = "11.5px";
+        sub.style.color = "var(--text-muted)";
+        sub.textContent = c.primaryJid;
+        tdName.append(title, sub);
+
+        const tdPhone = document.createElement("td");
+        const phDiv = document.createElement("div");
+        phDiv.className = c.resolutionStatus === "unresolved_lid" ? "state-warn" : c.resolutionStatus === "resolved" ? "state-ok" : "state-muted";
+        phDiv.textContent = c.phoneNumber
+          ? ("+" + c.phoneNumber)
+          : c.isGroup
+            ? "Group Chat"
+            : "Unresolved LID (no phone fabricated)";
+        tdPhone.append(phDiv);
+
+        const tdLid = document.createElement("td");
+        tdLid.className = "mono";
+        tdLid.style.fontSize = "12px";
+        tdLid.textContent = c.lidJid || "—";
+
+        const tdWatch = document.createElement("td");
+        tdWatch.textContent = c.statusWatchMode || "default";
+
+        const tdAct = document.createElement("td");
+        tdAct.className = "td-right";
+        const rowAct = document.createElement("div");
+        rowAct.className = "row-actions";
+        ["watch", "exclude", "default"].forEach((mode) => {
+          const b = document.createElement("button");
+          b.type = "button";
+          b.className = "btn-sm" + (c.statusWatchMode === mode ? " btn-primary" : " btn-ghost");
+          b.textContent = mode === "watch" ? "Watch" : mode === "exclude" ? "Exclude" : "Default";
+          b.addEventListener("click", async () => {
+            setButtonLoading(b, true, "…");
+            try {
+              await api("/admin/api/contacts/watch", {
+                method: "POST",
+                body: { userId: selectedDirectoryUserId || c.userId, idOrJid: c.id, statusWatchMode: mode }
+              });
+              showToast("Status preference updated to " + mode, false);
+              await Promise.allSettled([loadDirectoryContacts(), loadStatusViewer()]);
+            } catch (err) {
+              showToast(err.message || "Could not update contact preference.", true);
+            } finally {
+              setButtonLoading(b, false, null, mode === "watch" ? "Watch" : mode === "exclude" ? "Exclude" : "Default");
+            }
+          });
+          rowAct.append(b);
+        });
+        tdAct.append(rowAct);
+        tr.append(tdName, tdPhone, tdLid, tdWatch, tdAct);
+        tbody.append(tr);
+      }
+    }
+
+    function applyStatusPrefsToForm(p) {
+      if (!p) return;
+      statusPreferences = p;
+      if ($("sp-mode")) $("sp-mode").value = p.monitorMode || "all";
+      if ($("sp-enabled")) $("sp-enabled").checked = p.enabled !== false;
+      if ($("sp-autodownload")) $("sp-autodownload").checked = Boolean(p.autoDownloadToOwner);
+      if ($("sp-notify")) $("sp-notify").checked = Boolean(p.notifyOnStatus);
+      if ($("sp-img")) $("sp-img").checked = p.filterImages !== false;
+      if ($("sp-vid")) $("sp-vid").checked = p.filterVideos !== false;
+      if ($("sp-txt")) $("sp-txt").checked = p.filterTexts !== false;
+      if ($("status-prefs-meta")) {
+        $("status-prefs-meta").textContent = (p.enabled ? "Active" : "Paused") + " · " + (p.monitorMode || "all");
+      }
+    }
+
+    function renderStatusesList() {
+      const tbody = $("statuses-tbody");
+      const meta = $("statuses-count-meta");
+      if (!tbody) return;
+      const query = ($("status-search") ? $("status-search").value : "").trim().toLowerCase();
+      const filtered = statusItems.filter((s) => {
+        if (statusTypeFilter !== "all" && s.mediaType !== statusTypeFilter) return false;
+        if (!query) return true;
+        return [
+          s.senderDisplay || "",
+          s.senderPhoneNumber || "",
+          s.senderRawJid || "",
+          s.caption || "",
+          s.textContent || ""
+        ].join(" ").toLowerCase().includes(query);
+      });
+      if (meta) meta.textContent = filtered.length + " active";
+      tbody.replaceChildren();
+      if (!filtered.length) {
+        const tr = document.createElement("tr");
+        const td = document.createElement("td");
+        td.colSpan = 5;
+        td.style.textAlign = "center";
+        td.style.padding = "22px 16px";
+        td.style.color = "var(--text-muted)";
+        td.textContent = statusItems.length ? "No statuses match the active filter." : "No eligible 24h statuses recorded yet.";
+        tr.append(td);
+        tbody.append(tr);
+        return;
+      }
+
+      for (const s of filtered) {
+        const tr = document.createElement("tr");
+        const tdWho = document.createElement("td");
+        const nm = document.createElement("div");
+        nm.style.fontWeight = "650";
+        nm.style.color = "var(--text)";
+        nm.textContent = s.senderDisplay || s.senderName || s.senderRawJid;
+        const sub = document.createElement("div");
+        sub.className = "mono";
+        sub.style.fontSize = "11.5px";
+        sub.style.color = "var(--text-muted)";
+        sub.textContent = s.senderPhoneNumber ? ("+" + s.senderPhoneNumber) : s.senderRawJid;
+        tdWho.append(nm, sub);
+
+        const tdType = document.createElement("td");
+        tdType.textContent = String(s.mediaType || "text").toUpperCase() + (s.downloadedToOwner ? " · Saved" : "");
+
+        const tdContent = document.createElement("td");
+        tdContent.style.maxWidth = "300px";
+        tdContent.textContent = s.textContent || s.caption || (s.mimetype ? ("[" + s.mimetype + "]") : "[Status Update]");
+
+        const tdTime = document.createElement("td");
+        tdTime.textContent = formatRelative(s.postedAt);
+
+        const tdAct = document.createElement("td");
+        tdAct.className = "td-right";
+        const dlBtn = document.createElement("button");
+        dlBtn.type = "button";
+        dlBtn.className = "btn-sm";
+        dlBtn.disabled = s.isExpired;
+        dlBtn.textContent = s.isExpired ? "Expired" : "Save to Chat";
+        dlBtn.addEventListener("click", async () => {
+          const user = platformUsers.find((u) => u.id === s.userId);
+          if (!user || !user.sessionId) {
+            showToast("No active WhatsApp session for this user.", true);
+            return;
+          }
+          setButtonLoading(dlBtn, true, "Sending…");
+          try {
+            await api("/admin/api/statuses/download", {
+              method: "POST",
+              body: { userId: s.userId, sessionId: user.sessionId, statusId: s.id }
+            });
+            showToast("Delivered eligible status to owner self-chat", false);
+            await loadStatusViewer();
+          } catch (err) {
+            showToast(err.message || "Could not deliver status.", true);
+          } finally {
+            setButtonLoading(dlBtn, false, null, s.isExpired ? "Expired" : "Save to Chat");
+          }
+        });
+        tdAct.append(dlBtn);
+        tr.append(tdWho, tdType, tdContent, tdTime, tdAct);
+        tbody.append(tr);
+      }
+    }
+
+    function renderQueuesDirectory() {
+      const tbody = $("queues-tbody");
+      const meta = $("queues-count-meta");
+      if (!tbody) return;
+      const rows = [];
+      for (const s of queuesData.scheduledMessages || []) {
+        rows.push({
+          kind: "scheduled",
+          id: s.id,
+          label: "SCHEDULE · " + (s.recurrence || "none").toUpperCase(),
+          target: s.remoteJid,
+          detail: s.content,
+          status: s.status,
+          attempts: s.attempts,
+          nextAt: s.sendAt,
+          err: s.lastError
+        });
+      }
+      for (const f of queuesData.failedMessages || []) {
+        rows.push({
+          kind: "failed_message",
+          id: f.id,
+          label: "RETRY OUTBOUND",
+          target: f.remote_jid,
+          detail: "Session " + String(f.session_id || "").slice(0, 10),
+          status: f.status,
+          attempts: f.attempts,
+          nextAt: f.next_retry_at,
+          err: f.last_error
+        });
+      }
+      for (const j of queuesData.workerJobs || []) {
+        rows.push({
+          kind: "job",
+          id: j.id,
+          label: "JOB · " + j.type,
+          target: "Worker Queue",
+          detail: j.type,
+          status: j.status,
+          attempts: j.attempts + "/" + j.max_attempts,
+          nextAt: j.run_after,
+          err: j.last_error
+        });
+      }
+      if (meta) meta.textContent = rows.length + " recent items";
+      tbody.replaceChildren();
+      if (!rows.length) {
+        const tr = document.createElement("tr");
+        const td = document.createElement("td");
+        td.colSpan = 5;
+        td.style.textAlign = "center";
+        td.style.padding = "22px 16px";
+        td.style.color = "var(--text-muted)";
+        td.textContent = "All scheduled messages, retry queues, and background jobs are clear.";
+        tr.append(td);
+        tbody.append(tr);
+        return;
+      }
+
+      for (const item of rows.slice(0, 60)) {
+        const tr = document.createElement("tr");
+        const tdQ = document.createElement("td");
+        const qTitle = document.createElement("div");
+        qTitle.style.fontWeight = "650";
+        qTitle.textContent = item.label;
+        const qTarget = document.createElement("div");
+        qTarget.className = "mono";
+        qTarget.style.fontSize = "11.5px";
+        qTarget.style.color = "var(--text-muted)";
+        qTarget.textContent = item.target;
+        tdQ.append(qTitle, qTarget);
+
+        const tdDetail = document.createElement("td");
+        tdDetail.style.maxWidth = "260px";
+        tdDetail.textContent = String(item.detail || "").slice(0, 120);
+
+        const tdStatus = document.createElement("td");
+        const stEl = document.createElement("span");
+        stEl.className = item.status === "sent" || item.status === "completed" ? "state-ok" : item.status === "failed" ? "state-err" : "state-warn";
+        stEl.textContent = item.status + " (" + item.attempts + ")";
+        tdStatus.append(stEl);
+
+        const tdNext = document.createElement("td");
+        tdNext.textContent = item.err ? item.err.slice(0, 80) : (item.nextAt ? new Date(item.nextAt).toLocaleString() : "—");
+
+        const tdAct = document.createElement("td");
+        tdAct.className = "td-right";
+        const rowAct = document.createElement("div");
+        rowAct.className = "row-actions";
+
+        if (item.kind === "job" || item.kind === "failed_message") {
+          const retryBtn = document.createElement("button");
+          retryBtn.type = "button";
+          retryBtn.className = "btn-sm";
+          retryBtn.textContent = "Retry";
+          retryBtn.addEventListener("click", async () => {
+            setButtonLoading(retryBtn, true, "…");
+            try {
+              await api("/admin/api/queues/retry", { method: "POST", body: { kind: item.kind, id: item.id } });
+              showToast("Requeued item for immediate execution", false);
+              await loadQueuesDirectory();
+            } catch (err) {
+              showToast(err.message || "Retry failed.", true);
+            } finally {
+              setButtonLoading(retryBtn, false, null, "Retry");
+            }
+          });
+          rowAct.append(retryBtn);
+        }
+        if ((item.kind === "scheduled" || item.kind === "failed_message") && item.status !== "sent" && item.status !== "cancelled") {
+          const cancelBtn = document.createElement("button");
+          cancelBtn.type = "button";
+          cancelBtn.className = "btn-sm btn-ghost";
+          cancelBtn.textContent = "Cancel";
+          cancelBtn.addEventListener("click", async () => {
+            setButtonLoading(cancelBtn, true, "…");
+            try {
+              await api("/admin/api/queues/cancel", { method: "POST", body: { kind: item.kind, id: item.id } });
+              showToast("Cancelled queue item", false);
+              await loadQueuesDirectory();
+            } catch (err) {
+              showToast(err.message || "Cancel failed.", true);
+            } finally {
+              setButtonLoading(cancelBtn, false, null, "Cancel");
+            }
+          });
+          rowAct.append(cancelBtn);
+        }
+        tdAct.append(rowAct);
+        tr.append(tdQ, tdDetail, tdStatus, tdNext, tdAct);
+        tbody.append(tr);
+      }
+    }
+
+    async function loadPlatformUsers() {
+      if (navigator.onLine === false) return;
+      try {
+        const data = await api("/admin/api/users");
+        platformUsers = Array.isArray(data.users) ? data.users : [];
+        populateUserSelectors();
+        renderUsersDirectory();
+        if (selectedDirectoryUserId) {
+          void Promise.allSettled([loadDirectoryContacts(), loadStatusViewer()]);
+        }
+        if (selectedSettingsUserId) {
+          void loadUserSettings(selectedSettingsUserId);
+        }
+      } catch {}
+    }
+
+    async function loadDirectoryContacts() {
+      if (navigator.onLine === false) return;
+      try {
+        const qs = selectedDirectoryUserId ? ("?userId=" + encodeURIComponent(selectedDirectoryUserId)) : "";
+        const data = await api("/admin/api/contacts" + qs);
+        directoryContacts = Array.isArray(data.contacts) ? data.contacts : [];
+        renderDirectoryContacts();
+      } catch {}
+    }
+
+    async function loadStatusViewer() {
+      if (navigator.onLine === false) return;
+      try {
+        const qs = selectedDirectoryUserId ? ("?userId=" + encodeURIComponent(selectedDirectoryUserId)) : "";
+        const data = await api("/admin/api/statuses" + qs);
+        statusItems = Array.isArray(data.statuses) ? data.statuses : [];
+        if (data.preferences) applyStatusPrefsToForm(data.preferences);
+        renderStatusesList();
+      } catch {}
+    }
+
+    async function loadQueuesDirectory() {
+      if (navigator.onLine === false) return;
+      try {
+        const data = await api("/admin/api/queues");
+        queuesData = data;
+        renderQueuesDirectory();
+      } catch {}
+    }
+
+    function connectAdminWebSocket() {
+      if (navigator.onLine === false || typeof WebSocket !== "function") return;
+      if (adminWs && (adminWs.readyState === WebSocket.OPEN || adminWs.readyState === WebSocket.CONNECTING)) return;
+      const proto = window.location.protocol === "https:" ? "wss://" : "ws://";
+      const pill = $("ws-status-pill");
+      try {
+        const ws = new WebSocket(proto + window.location.host + "/admin/ws");
+        adminWs = ws;
+        if (pill) pill.textContent = "WS Connecting";
+
+        ws.addEventListener("open", () => {
+          adminWsAttempts = 0;
+          if (pill) {
+            pill.textContent = "WS Live";
+            pill.style.color = "#34d399";
+          }
+        });
+
+        ws.addEventListener("message", (event) => {
+          try {
+            const msg = JSON.parse(String(event.data || "{}"));
+            if (!msg || !msg.type || msg.type === "ws.ready") return;
+            if (msg.type === "connection.update" || msg.type === "session.error") {
+              void Promise.allSettled([refreshOverview(), refreshWhatsApp()]);
+            } else if (msg.type === "contact.updated") {
+              void loadDirectoryContacts();
+            } else if (msg.type === "status.received") {
+              void Promise.allSettled([loadStatusViewer(), refreshOverview()]);
+            } else if (msg.type === "schedule.updated" || msg.type === "queue.updated") {
+              void Promise.allSettled([loadQueuesDirectory(), refreshOverview()]);
+            } else if (msg.type === "settings.updated") {
+              if (selectedSettingsUserId) void loadUserSettings(selectedSettingsUserId);
+            }
+          } catch {}
+        });
+
+        ws.addEventListener("close", () => {
+          adminWs = null;
+          if (pill) {
+            pill.textContent = "WS Reconnecting";
+            pill.style.color = "#fbbf24";
+          }
+          const delay = Math.min(15000, 1500 * Math.pow(1.5, Math.min(adminWsAttempts, 6)));
+          adminWsAttempts += 1;
+          if (adminWsReconnectTimer) clearTimeout(adminWsReconnectTimer);
+          adminWsReconnectTimer = setTimeout(connectAdminWebSocket, delay);
+        });
+      } catch {
+        if (pill) pill.textContent = "WS Unavailable";
+      }
+    }
+
+    if ($("dir-user-select")) {
+      $("dir-user-select").addEventListener("change", function () {
+        selectedDirectoryUserId = this.value;
+        void Promise.allSettled([loadDirectoryContacts(), loadStatusViewer()]);
+      });
+    }
+    if ($("settings-user-select")) {
+      $("settings-user-select").addEventListener("change", function () {
+        selectedSettingsUserId = this.value;
+        void loadUserSettings(selectedSettingsUserId);
+      });
+    }
+    if ($("sync-contacts-btn")) {
+      $("sync-contacts-btn").addEventListener("click", async function () {
+        const user = platformUsers.find((u) => u.id === selectedDirectoryUserId);
+        if (!user || !user.sessionId) {
+          showToast("Selected user has no active WhatsApp session yet.", true);
+          return;
+        }
+        setButtonLoading(this, true, "Syncing…");
+        try {
+          const out = await api("/admin/api/contacts/sync", {
+            method: "POST",
+            body: { userId: user.id, sessionId: user.sessionId }
+          });
+          showToast("Synced " + (out.syncedContacts || 0) + " contacts (" + (out.lidMappingsRecorded || 0) + " LID mappings)", false);
+          await loadDirectoryContacts();
+        } catch (err) {
+          showToast(err.message || "Contact sync failed.", true);
+        } finally {
+          setButtonLoading(this, false, null, "Sync Contacts");
+        }
+      });
+    }
+    if ($("refresh-contacts-status-btn")) {
+      $("refresh-contacts-status-btn").addEventListener("click", async function () {
+        setButtonLoading(this, true, "Refreshing…");
+        try {
+          await Promise.allSettled([loadDirectoryContacts(), loadStatusViewer()]);
+        } finally {
+          setButtonLoading(this, false, null, "Refresh");
+        }
+      });
+    }
+    document.querySelectorAll("[data-dir-filter]").forEach((btn) => {
+      btn.addEventListener("click", () => {
+        directoryFilter = btn.getAttribute("data-dir-filter") || "all";
+        document.querySelectorAll("[data-dir-filter]").forEach((b) => b.classList.toggle("active", b === btn));
+        renderDirectoryContacts();
+      });
+    });
+    if ($("dir-contacts-search")) $("dir-contacts-search").addEventListener("input", renderDirectoryContacts);
+
+    document.querySelectorAll("[data-status-type]").forEach((btn) => {
+      btn.addEventListener("click", () => {
+        statusTypeFilter = btn.getAttribute("data-status-type") || "all";
+        document.querySelectorAll("[data-status-type]").forEach((b) => b.classList.toggle("active", b === btn));
+        renderStatusesList();
+      });
+    });
+    if ($("status-search")) $("status-search").addEventListener("input", renderStatusesList);
+
+    if ($("status-prefs-form")) {
+      $("status-prefs-form").addEventListener("submit", async (e) => {
+        e.preventDefault();
+        clearNotice("status-prefs-notice");
+        if (!selectedDirectoryUserId) {
+          notice("status-prefs-notice", "Select a user account first.", true);
+          return;
+        }
+        setButtonLoading("sp-save-btn", true, "Saving…");
+        try {
+          const res = await api("/admin/api/statuses/preferences", {
+            method: "POST",
+            body: {
+              userId: selectedDirectoryUserId,
+              enabled: $("sp-enabled").checked,
+              monitorMode: $("sp-mode").value,
+              autoDownloadToOwner: $("sp-autodownload").checked,
+              notifyOnStatus: $("sp-notify").checked,
+              filterImages: $("sp-img").checked,
+              filterVideos: $("sp-vid").checked,
+              filterTexts: $("sp-txt").checked
+            }
+          });
+          if (res.preferences) applyStatusPrefsToForm(res.preferences);
+          notice("status-prefs-notice", "Status viewer preferences saved to Neon.", false);
+          showToast("Saved status viewer preferences", false);
+        } catch (err) {
+          notice("status-prefs-notice", err.message || "Could not save status preferences.", true);
+        } finally {
+          setButtonLoading("sp-save-btn", false, null, "Save Status Preferences");
+        }
+      });
+    }
+
+    if ($("user-settings-form")) {
+      $("user-settings-form").addEventListener("submit", async (e) => {
+        e.preventDefault();
+        clearNotice("user-settings-notice");
+        if (!selectedSettingsUserId) {
+          notice("user-settings-notice", "Select a user account first.", true);
+          return;
+        }
+        setButtonLoading("us-save-btn", true, "Saving…");
+        try {
+          const res = await api("/admin/api/settings/save", {
+            method: "POST",
+            body: {
+              userId: selectedSettingsUserId,
+              commandPrefix: $("us-prefix").value,
+              aiModel: $("us-model").value.trim() || null,
+              language: $("us-lang").value.trim() || "auto",
+              responseStyle: $("us-style").value,
+              flirtLevel: $("us-flirt").value,
+              maxWarnings: Number($("us-maxwarn").value) || 3,
+              aiEnabled: $("us-ai").checked,
+              autoReplyEnabled: $("us-autoreply").checked,
+              memoryEnabled: $("us-memory").checked,
+              statusViewerEnabled: $("us-status").checked,
+              groupManagementEnabled: $("us-group").checked,
+              welcomeEnabled: $("us-welcome").checked,
+              goodbyeEnabled: $("us-goodbye").checked,
+              antiLinkEnabled: $("us-antilink").checked,
+              antiSpamEnabled: $("us-antispam").checked,
+              mediaToolsEnabled: $("us-media").checked,
+              schedulingEnabled: $("us-schedule").checked,
+              utilitiesEnabled: $("us-util").checked,
+              welcomeMessage: $("us-welcome-msg").value.trim() || null,
+              goodbyeMessage: $("us-goodbye-msg").value.trim() || null
+            }
+          });
+          if (res.settings) applyUserSettingsToForm(res.settings);
+          notice("user-settings-notice", "User bot module settings saved to Neon and broadcast over WebSocket.", false);
+          showToast("Saved user bot module settings", false);
+        } catch (err) {
+          notice("user-settings-notice", err.message || "Could not save module settings.", true);
+        } finally {
+          setButtonLoading("us-save-btn", false, null, "Save User Module Settings");
+        }
+      });
+    }
+
+    if ($("refresh-platform-btn")) {
+      $("refresh-platform-btn").addEventListener("click", () => runFullRefresh($("refresh-platform-btn")));
+    }
+
+    function applyBehaviorToForm(cfg) {
+      if (!cfg) return;
+      behaviorConfig = cfg;
+      $("beh-reply-mode").value = cfg.replyMode || "always_reply";
+      $("beh-takeover-mins").value = String(Number.isFinite(cfg.manualTakeoverPauseMinutes) ? cfg.manualTakeoverPauseMinutes : 0);
+      $("beh-empathy").value = cfg.empathyLevel || "high";
+      $("beh-gender").value = cfg.personaGender || "neutral";
+      $("beh-custom-gender").value = cfg.personaCustomGender || "";
+      $("beh-custom-gender-wrap").classList.toggle("hidden", $("beh-gender").value !== "custom");
+      $("beh-age").value = cfg.personaAge ? String(cfg.personaAge) : "";
+      $("beh-vibe").value = cfg.personaVibe || "warm_human";
+      $("beh-vibe-note").value = cfg.customVibeNote || "";
+      $("beh-flirt-level").value = cfg.flirtLevel || "off";
+      $("beh-groups-silence").checked = cfg.smartSilenceInGroupsOnly !== false;
+      $("beh-memory-on").checked = cfg.memoryLearningEnabled !== false;
+      $("beh-emotion-on").checked = cfg.emotionTrackingEnabled !== false;
+      $("beh-masked-on").checked = cfg.maskedEmotionDetection !== false;
+      $("beh-checkin-on").checked = cfg.emotionalCheckInEnabled !== false;
+      $("beh-flirt-on").checked = Boolean(cfg.flirtEnabled);
+      $("beh-reminders-on").checked = cfg.remindersEnabled !== false;
+      if ($("behavior-meta")) {
+        const flirtTxt = cfg.flirtEnabled && cfg.flirtLevel !== "off" ? ("Flirt: " + cfg.flirtLevel) : "Flirt off";
+        $("behavior-meta").textContent = String(cfg.replyMode || "always_reply").replaceAll("_", " ") + " · " + flirtTxt;
+      }
+    }
+
+    function renderContactsTable() {
+      const tbody = $("contacts-tbody");
+      const countEl = $("contacts-count-meta");
+      if (!tbody) return;
+      const query = ($("contacts-search") ? $("contacts-search").value : "").trim().toLowerCase();
+      const filtered = contactProfiles.filter((c) => {
+        if (contactMoodFilter === "masked" && !c.maskedEmotionDetected && c.dayMood !== "masked_pain") return false;
+        if (contactMoodFilter === "rough" && c.dayMood !== "rough" && c.dayMood !== "stressed" && c.dayMood !== "masked_pain") return false;
+        if (contactMoodFilter === "good" && c.dayMood !== "good" && c.dayMood !== "great") return false;
+        if (!query) return true;
+        const hay = [
+          c.displayName || "",
+          c.remoteJid || "",
+          c.dayMood || "",
+          c.emotionalState || "",
+          (c.likes || []).join(" "),
+          (c.facts || []).join(" "),
+          c.adminNotes || ""
+        ].join(" ").toLowerCase();
+        return hay.includes(query);
+      });
+
+      if (countEl) countEl.textContent = filtered.length + " of " + contactProfiles.length + " contacts";
+      tbody.replaceChildren();
+      if (!filtered.length) {
+        const tr = document.createElement("tr");
+        const td = document.createElement("td");
+        td.colSpan = 5;
+        td.style.textAlign = "center";
+        td.style.padding = "24px 16px";
+        td.style.color = "var(--text-muted)";
+        td.textContent = contactProfiles.length
+          ? "No contacts match the active mood filter."
+          : "No learned contact profiles yet. As WhatsApp users chat, likes, facts, and day mood predictions appear here.";
+        tr.append(td);
+        tbody.append(tr);
+        return;
+      }
+
+      for (const c of filtered) {
+        const tr = document.createElement("tr");
+
+        const tdWho = document.createElement("td");
+        const nameEl = document.createElement("div");
+        nameEl.style.fontWeight = "650";
+        nameEl.style.color = "var(--text)";
+        nameEl.textContent = c.displayName || c.remoteJid.split("@")[0];
+        const jidEl = document.createElement("div");
+        jidEl.className = "mono";
+        jidEl.style.fontSize = "11.5px";
+        jidEl.style.color = "var(--text-muted)";
+        jidEl.textContent = c.remoteJid.split("@")[0] + " · " + (c.interactionsCount || 0) + " msgs";
+        tdWho.append(nameEl, jidEl);
+
+        const tdMood = document.createElement("td");
+        const moodLine = document.createElement("div");
+        const isPain = c.maskedEmotionDetected || c.dayMood === "masked_pain" || c.dayMood === "rough";
+        const isWarn = c.dayMood === "stressed";
+        moodLine.className = isPain ? "state-err" : isWarn ? "state-warn" : (c.dayMood === "good" || c.dayMood === "great") ? "state-ok" : "state-muted";
+        moodLine.textContent = String(c.dayMood || "neutral").replaceAll("_", " ").toUpperCase() + " (" + c.moodConfidence + "%)";
+        const stateEl = document.createElement("div");
+        stateEl.style.fontSize = "12px";
+        stateEl.style.color = "var(--text-muted)";
+        stateEl.textContent = c.maskedEmotionNote || c.emotionalState || "Steady";
+        tdMood.append(moodLine, stateEl);
+
+        const tdMem = document.createElement("td");
+        const memParts = [];
+        if (c.likes && c.likes.length) memParts.push("Likes: " + c.likes.slice(0, 4).join(", "));
+        if (c.dislikes && c.dislikes.length) memParts.push("Dislikes: " + c.dislikes.slice(0, 3).join(", "));
+        if (c.facts && c.facts.length) memParts.push("Facts: " + c.facts.slice(0, 2).join("; "));
+        if (c.personalityNotes) memParts.push("Read: " + c.personalityNotes);
+        const memEl = document.createElement("div");
+        memEl.style.fontSize = "12.5px";
+        memEl.style.maxWidth = "320px";
+        memEl.textContent = memParts.length ? memParts.join(" · ") : "Learning from next messages…";
+        tdMem.append(memEl);
+
+        const tdOverride = document.createElement("td");
+        const ovLine = document.createElement("div");
+        ovLine.style.fontSize = "12.5px";
+        ovLine.textContent = c.flirtOverride ? ("Flirt: " + c.flirtOverride) : "Global default";
+        tdOverride.append(ovLine);
+        if (c.adminNotes) {
+          const noteEl = document.createElement("div");
+          noteEl.style.fontSize = "11.5px";
+          noteEl.style.color = "var(--text-muted)";
+          noteEl.textContent = c.adminNotes.slice(0, 65);
+          tdOverride.append(noteEl);
+        }
+
+        const tdAct = document.createElement("td");
+        tdAct.className = "td-right";
+        const actions = document.createElement("div");
+        actions.className = "row-actions";
+
+        const editBtn = document.createElement("button");
+        editBtn.type = "button";
+        editBtn.className = "btn-sm";
+        editBtn.textContent = "Edit";
+        editBtn.addEventListener("click", () => {
+          editingContactId = c.id;
+          $("contact-edit-title").textContent = "Edit Memory · " + (c.displayName || c.remoteJid.split("@")[0]);
+          $("ce-name").value = c.displayName || "";
+          $("ce-flirt").value = c.flirtOverride || "";
+          $("ce-likes").value = (c.likes || []).join(", ");
+          $("ce-dislikes").value = (c.dislikes || []).join(", ");
+          $("ce-notes").value = c.adminNotes || "";
+          $("contact-edit-box").classList.remove("hidden");
+          $("ce-name").focus();
+        });
+
+        const delBtn = document.createElement("button");
+        delBtn.type = "button";
+        delBtn.className = "btn-sm btn-ghost";
+        delBtn.textContent = "Forget";
+        delBtn.addEventListener("click", async () => {
+          setButtonLoading(delBtn, true, "Wiping…");
+          try {
+            await api("/admin/api/contacts/delete", { method: "POST", body: { id: c.id } });
+            showToast("Erased saved memory for " + (c.displayName || c.remoteJid.split("@")[0]), false);
+            if (editingContactId === c.id) $("contact-edit-box").classList.add("hidden");
+            await loadBehaviorAndContacts();
+          } catch (err) {
+            showToast(err.message || "Could not erase contact memory.", true);
+          } finally {
+            setButtonLoading(delBtn, false, null, "Forget");
+          }
+        });
+
+        actions.append(editBtn, delBtn);
+        tdAct.append(actions);
+        tr.append(tdWho, tdMood, tdMem, tdOverride, tdAct);
+        tbody.append(tr);
+      }
+    }
+
+    function renderRemindersList() {
+      const list = $("reminders-list");
+      const countEl = $("reminders-count-meta");
+      if (!list) return;
+      const pending = scheduledReminders.filter((r) => r.status === "pending").length;
+      if (countEl) countEl.textContent = pending + " pending · " + scheduledReminders.length + " recent";
+      list.replaceChildren();
+      if (!scheduledReminders.length) {
+        const empty = document.createElement("div");
+        empty.style.padding = "18px 16px";
+        empty.style.color = "var(--text-muted)";
+        empty.style.textAlign = "center";
+        empty.textContent = "No WhatsApp reminders scheduled yet. Users can type !remind 30m check oven.";
+        list.append(empty);
+        return;
+      }
+      for (const r of scheduledReminders) {
+        const row = document.createElement("div");
+        row.className = "log-row" + (r.status === "failed" ? " err" : "");
+        const main = document.createElement("div");
+        main.className = "log-main";
+        const head = document.createElement("div");
+        head.className = "log-head";
+        const tag = document.createElement("span");
+        tag.className = "log-cat";
+        tag.textContent = String(r.status || "pending").toUpperCase();
+        const title = document.createElement("span");
+        title.textContent = r.reminderText;
+        head.append(tag, title);
+        const det = document.createElement("div");
+        det.className = "log-detail tabular";
+        det.textContent = r.remoteJid.split("@")[0] + " · due " + new Date(r.triggerAt).toLocaleString();
+        main.append(head, det);
+        row.append(main);
+        list.append(row);
+      }
+    }
+
+    async function loadBehaviorAndContacts() {
+      if (navigator.onLine === false) return;
+      try {
+        const data = await api("/admin/api/behavior");
+        if (data.config) applyBehaviorToForm(data.config);
+        contactProfiles = Array.isArray(data.contacts) ? data.contacts : [];
+        scheduledReminders = Array.isArray(data.reminders) ? data.reminders : [];
+        renderContactsTable();
+        renderRemindersList();
+      } catch {}
+    }
+
+    if ($("beh-gender")) {
+      $("beh-gender").addEventListener("change", () => {
+        $("beh-custom-gender-wrap").classList.toggle("hidden", $("beh-gender").value !== "custom");
+      });
+    }
+    if ($("refresh-behavior-btn")) {
+      $("refresh-behavior-btn").addEventListener("click", async () => {
+        setButtonLoading("refresh-behavior-btn", true, "Syncing…");
+        try {
+          await loadBehaviorAndContacts();
+          showToast("Synced persona settings & contact mood radar", false);
+        } finally {
+          setButtonLoading("refresh-behavior-btn", false, null, "Sync Profiles");
+        }
+      });
+    }
+    if ($("behavior-form")) {
+      $("behavior-form").addEventListener("submit", async (e) => {
+        e.preventDefault();
+        clearNotice("behavior-notice");
+        const rawAge = $("beh-age").value.trim();
+        const parsedAge = rawAge === "" ? null : Number(rawAge);
+        if (parsedAge !== null && (!Number.isInteger(parsedAge) || parsedAge < 18 || parsedAge > 99)) {
+          notice("behavior-notice", "Adult persona age must be blank or between 18 and 99.", true);
+          return;
+        }
+        setButtonLoading("save-behavior-btn", true, "Saving…");
+        try {
+          const res = await api("/admin/api/behavior/save", {
+            method: "POST",
+            body: {
+              replyMode: $("beh-reply-mode").value,
+              manualTakeoverPauseMinutes: Number($("beh-takeover-mins").value) || 0,
+              smartSilenceInGroupsOnly: $("beh-groups-silence").checked,
+              memoryLearningEnabled: $("beh-memory-on").checked,
+              emotionTrackingEnabled: $("beh-emotion-on").checked,
+              maskedEmotionDetection: $("beh-masked-on").checked,
+              emotionalCheckInEnabled: $("beh-checkin-on").checked,
+              empathyLevel: $("beh-empathy").value,
+              flirtEnabled: $("beh-flirt-on").checked,
+              flirtLevel: $("beh-flirt-level").value,
+              personaGender: $("beh-gender").value,
+              personaCustomGender: $("beh-custom-gender").value.trim(),
+              personaAge: parsedAge,
+              personaVibe: $("beh-vibe").value,
+              customVibeNote: $("beh-vibe-note").value.trim(),
+              remindersEnabled: $("beh-reminders-on").checked,
+            }
+          });
+          if (res.config) applyBehaviorToForm(res.config);
+          notice("behavior-notice", "Persona, emotion intelligence, and reply settings saved to Neon.", false);
+          showToast("Updated bot persona & emotion settings", false);
+        } catch (err) {
+          notice("behavior-notice", err.message || "Could not save behavior settings.", true);
+        } finally {
+          setButtonLoading("save-behavior-btn", false, null, "Save Persona & Behavior");
+        }
+      });
+    }
+    document.querySelectorAll("[data-contact-filter]").forEach((btn) => {
+      btn.addEventListener("click", () => {
+        contactMoodFilter = btn.getAttribute("data-contact-filter") || "all";
+        document.querySelectorAll("[data-contact-filter]").forEach((b) => b.classList.toggle("active", b === btn));
+        renderContactsTable();
+      });
+    });
+    if ($("contacts-search")) $("contacts-search").addEventListener("input", renderContactsTable);
+    if ($("contact-edit-cancel")) {
+      $("contact-edit-cancel").addEventListener("click", () => {
+        editingContactId = null;
+        $("contact-edit-box").classList.add("hidden");
+      });
+    }
+    if ($("contact-edit-form")) {
+      $("contact-edit-form").addEventListener("submit", async (e) => {
+        e.preventDefault();
+        if (!editingContactId) return;
+        setButtonLoading("ce-save-btn", true, "Saving…");
+        try {
+          const splitList = (val) => String(val || "").split(",").map((s) => s.trim()).filter(Boolean);
+          await api("/admin/api/contacts/update", {
+            method: "POST",
+            body: {
+              id: editingContactId,
+              displayName: $("ce-name").value.trim(),
+              flirtOverride: $("ce-flirt").value || null,
+              likes: splitList($("ce-likes").value),
+              dislikes: splitList($("ce-dislikes").value),
+              adminNotes: $("ce-notes").value.trim(),
+            }
+          });
+          $("contact-edit-box").classList.add("hidden");
+          editingContactId = null;
+          showToast("Saved contact profile overrides", false);
+          await loadBehaviorAndContacts();
+        } catch (err) {
+          showToast(err.message || "Could not save contact override.", true);
+        } finally {
+          setButtonLoading("ce-save-btn", false, null, "Save Contact Override");
+        }
+      });
     }
 
     $("refresh").addEventListener("click", () => runFullRefresh($("refresh")));
@@ -4446,7 +6083,10 @@ ${sharedPwaScript}
     const COMMANDS = [
       { id: "nav-overview", label: "Go to Overview", group: "View", run: () => setActiveTab("overview", true) },
       { id: "nav-fleet", label: "Go to WhatsApp Fleet", group: "View", run: () => setActiveTab("whatsapp", true) },
+      { id: "nav-contacts", label: "Go to Contacts & Status Viewer", group: "View", run: () => setActiveTab("contacts", true) },
       { id: "nav-workers", label: "Go to AI Workers & Pool", group: "View", run: () => setActiveTab("workers", true) },
+      { id: "nav-persona", label: "Go to Persona, Emotions & Contact Radar", group: "View", run: () => setActiveTab("persona", true) },
+      { id: "nav-platform", label: "Go to Users, Queues & Module Settings", group: "View", run: () => setActiveTab("platform", true) },
       { id: "nav-logs", label: "Go to Activity & Logs", group: "View", run: () => setActiveTab("logs", true) },
       { id: "nav-guide", label: "Go to Setup Guide", group: "View", run: () => setActiveTab("guide", true) },
       { id: "act-ping", label: "Ping All Connected Bots Now", group: "Action", run: () => $("ping-all-bots-btn").click() },
@@ -4545,7 +6185,7 @@ ${sharedPwaScript}
     window.addEventListener("online", async () => {
       updateOfflineBanner();
       await flushOfflineQueue();
-      await Promise.allSettled([refreshHealth(), refreshOverview(), loadProviders(editingProviderId), refreshWhatsApp(), refreshLogs()]);
+      await Promise.allSettled([refreshHealth(), refreshOverview(), loadProviders(editingProviderId), refreshWhatsApp(), refreshLogs(), loadBehaviorAndContacts()]);
     });
     window.addEventListener("offline", () => {
       updateOfflineBanner();
@@ -4564,12 +6204,16 @@ ${sharedPwaScript}
 
     hydrateFromLocalStorage();
     setActiveTab(activeTab, false);
+    connectAdminWebSocket();
     Promise.allSettled([
       refreshHealth(),
       refreshOverview(),
       flushOfflineQueue().then(() => loadProviders(editingProviderId)),
       refreshWhatsApp(),
       refreshLogs(),
+      loadBehaviorAndContacts(),
+      loadPlatformUsers(),
+      loadQueuesDirectory(),
     ]);
     setInterval(autosaveTick, 2000);
     setInterval(() => {

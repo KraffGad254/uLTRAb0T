@@ -1,0 +1,201 @@
+import type { Pool } from 'pg';
+import { logger } from '../lib/logger.js';
+
+let schemaEnsured = false;
+let ensureInFlight: Promise<void> | null = null;
+
+export async function ensurePlatformTables(pool: Pool): Promise<void> {
+  if (schemaEnsured) return;
+  if (ensureInFlight) return ensureInFlight;
+
+  ensureInFlight = (async () => {
+    try {
+      await pool.query(`
+        CREATE TABLE IF NOT EXISTS whatsapp_lid_mappings (
+          id TEXT PRIMARY KEY,
+          user_id TEXT NOT NULL,
+          lid_jid TEXT NOT NULL,
+          phone_jid TEXT NOT NULL,
+          phone_number TEXT NOT NULL,
+          source TEXT NOT NULL DEFAULT 'baileys',
+          confidence INTEGER NOT NULL DEFAULT 100,
+          created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+          updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+          UNIQUE (user_id, lid_jid)
+        )
+      `);
+
+      await pool.query(`
+        CREATE INDEX IF NOT EXISTS idx_wa_lid_map_phone
+        ON whatsapp_lid_mappings (user_id, phone_jid)
+      `);
+
+      await pool.query(`
+        CREATE TABLE IF NOT EXISTS whatsapp_contacts (
+          id TEXT PRIMARY KEY,
+          user_id TEXT NOT NULL,
+          session_id TEXT,
+          primary_jid TEXT NOT NULL,
+          lid_jid TEXT,
+          phone_jid TEXT,
+          phone_number TEXT,
+          display_name TEXT,
+          verified_name TEXT,
+          notify_name TEXT,
+          is_group BOOLEAN NOT NULL DEFAULT false,
+          resolution_status TEXT NOT NULL DEFAULT 'unresolved_lid',
+          status_watch_mode TEXT NOT NULL DEFAULT 'default',
+          custom_notes TEXT,
+          last_seen_at TIMESTAMPTZ,
+          created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+          updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+          UNIQUE (user_id, primary_jid)
+        )
+      `);
+
+      await pool.query(`
+        CREATE INDEX IF NOT EXISTS idx_wa_contacts_user_updated
+        ON whatsapp_contacts (user_id, updated_at DESC)
+      `);
+      await pool.query(`
+        CREATE INDEX IF NOT EXISTS idx_wa_contacts_user_lid
+        ON whatsapp_contacts (user_id, lid_jid) WHERE lid_jid IS NOT NULL
+      `);
+      await pool.query(`
+        CREATE INDEX IF NOT EXISTS idx_wa_contacts_user_phone
+        ON whatsapp_contacts (user_id, phone_jid) WHERE phone_jid IS NOT NULL
+      `);
+
+      await pool.query(`
+        CREATE TABLE IF NOT EXISTS whatsapp_status_preferences (
+          user_id TEXT PRIMARY KEY,
+          enabled BOOLEAN NOT NULL DEFAULT true,
+          monitor_mode TEXT NOT NULL DEFAULT 'all',
+          auto_download_to_owner BOOLEAN NOT NULL DEFAULT false,
+          notify_on_status BOOLEAN NOT NULL DEFAULT false,
+          filter_images BOOLEAN NOT NULL DEFAULT true,
+          filter_videos BOOLEAN NOT NULL DEFAULT true,
+          filter_texts BOOLEAN NOT NULL DEFAULT true,
+          watched_jids JSONB NOT NULL DEFAULT '[]'::jsonb,
+          excluded_jids JSONB NOT NULL DEFAULT '[]'::jsonb,
+          updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+        )
+      `);
+
+      await pool.query(`
+        CREATE TABLE IF NOT EXISTS whatsapp_status_items (
+          id TEXT PRIMARY KEY,
+          user_id TEXT NOT NULL,
+          session_id TEXT NOT NULL,
+          status_wa_id TEXT NOT NULL,
+          sender_raw_jid TEXT NOT NULL,
+          sender_resolved_jid TEXT,
+          sender_lid_jid TEXT,
+          sender_phone_number TEXT,
+          sender_name TEXT,
+          media_type TEXT NOT NULL,
+          text_content TEXT,
+          caption TEXT,
+          mimetype TEXT,
+          file_length INTEGER,
+          media_preview_b64 TEXT,
+          raw_message_json JSONB,
+          downloaded_to_owner BOOLEAN NOT NULL DEFAULT false,
+          notified_owner BOOLEAN NOT NULL DEFAULT false,
+          posted_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+          expires_at TIMESTAMPTZ NOT NULL DEFAULT (NOW() + INTERVAL '24 hours'),
+          created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+          UNIQUE (session_id, status_wa_id)
+        )
+      `);
+
+      await pool.query(`
+        CREATE INDEX IF NOT EXISTS idx_wa_status_items_user_posted
+        ON whatsapp_status_items (user_id, posted_at DESC)
+      `);
+      await pool.query(`
+        CREATE INDEX IF NOT EXISTS idx_wa_status_items_expires
+        ON whatsapp_status_items (expires_at ASC)
+      `);
+
+      await pool.query(`
+        CREATE TABLE IF NOT EXISTS bot_user_settings (
+          user_id TEXT PRIMARY KEY,
+          command_prefix TEXT NOT NULL DEFAULT '.',
+          ai_enabled BOOLEAN NOT NULL DEFAULT true,
+          auto_reply_enabled BOOLEAN NOT NULL DEFAULT true,
+          ai_model TEXT,
+          language TEXT NOT NULL DEFAULT 'auto',
+          response_style TEXT NOT NULL DEFAULT 'natural',
+          flirt_level TEXT NOT NULL DEFAULT 'off',
+          persona_gender TEXT NOT NULL DEFAULT 'neutral',
+          persona_age INTEGER,
+          persona_vibe TEXT NOT NULL DEFAULT 'warm_human',
+          memory_enabled BOOLEAN NOT NULL DEFAULT true,
+          group_management_enabled BOOLEAN NOT NULL DEFAULT true,
+          welcome_enabled BOOLEAN NOT NULL DEFAULT false,
+          welcome_message TEXT,
+          goodbye_enabled BOOLEAN NOT NULL DEFAULT false,
+          goodbye_message TEXT,
+          anti_link_enabled BOOLEAN NOT NULL DEFAULT false,
+          anti_spam_enabled BOOLEAN NOT NULL DEFAULT false,
+          max_warnings INTEGER NOT NULL DEFAULT 3,
+          status_viewer_enabled BOOLEAN NOT NULL DEFAULT true,
+          media_tools_enabled BOOLEAN NOT NULL DEFAULT true,
+          scheduling_enabled BOOLEAN NOT NULL DEFAULT true,
+          utilities_enabled BOOLEAN NOT NULL DEFAULT true,
+          updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+        )
+      `);
+
+      await pool.query(`
+        CREATE TABLE IF NOT EXISTS bot_scheduled_messages (
+          id TEXT PRIMARY KEY,
+          user_id TEXT NOT NULL,
+          session_id TEXT NOT NULL,
+          remote_jid TEXT NOT NULL,
+          content TEXT NOT NULL,
+          send_at TIMESTAMPTZ NOT NULL,
+          recurrence TEXT NOT NULL DEFAULT 'none',
+          status TEXT NOT NULL DEFAULT 'pending',
+          attempts INTEGER NOT NULL DEFAULT 0,
+          last_error TEXT,
+          created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+          sent_at TIMESTAMPTZ
+        )
+      `);
+
+      await pool.query(`
+        CREATE INDEX IF NOT EXISTS idx_bot_scheduled_messages_due
+        ON bot_scheduled_messages (status, send_at ASC)
+      `);
+
+      await pool.query(`
+        CREATE TABLE IF NOT EXISTS bot_group_warnings (
+          id TEXT PRIMARY KEY,
+          user_id TEXT NOT NULL,
+          group_jid TEXT NOT NULL,
+          participant_jid TEXT NOT NULL,
+          warning_count INTEGER NOT NULL DEFAULT 0,
+          last_reason TEXT,
+          updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+          UNIQUE (user_id, group_jid, participant_jid)
+        )
+      `);
+
+      // Non-fatal compatibility column for retry queue locks/updates if table pre-existed
+      await pool
+        .query(`ALTER TABLE bot_failed_messages ADD COLUMN IF NOT EXISTS updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW()`)
+        .catch(() => {});
+
+      schemaEnsured = true;
+    } catch (err) {
+      logger.error({ err }, 'Failed ensuring platform schema tables in Neon');
+      throw err;
+    } finally {
+      ensureInFlight = null;
+    }
+  })();
+
+  return ensureInFlight;
+}

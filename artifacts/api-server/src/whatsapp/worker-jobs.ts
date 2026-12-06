@@ -1,8 +1,11 @@
 import type { Pool } from 'pg';
 import { logger } from '../lib/logger.js';
+import { resolveOutboundTarget } from './identity-resolver.js';
 import { cleanEnv, decryptWorkerSecret } from './neon-auth-state.js';
 import { normalizeWhatsAppPhone, type WhatsAppSessionManager } from './session-manager.js';
+import { createScheduledMessage } from './user-settings.js';
 import { recordWorkerActivity } from './worker-activity.js';
+import { publishWorkerEvent } from './ws-hub.js';
 
 type WorkerJobRow = {
   id: string;
@@ -404,6 +407,53 @@ async function executeWorkerJob(
       } else {
         await manager.pingAllConnectedBots('job');
       }
+    } else if (job.type === 'WA_SYNC_CONTACTS') {
+      const userId = typeof payload.userId === 'string' ? payload.userId.trim() : '';
+      const sessionId = typeof payload.sessionId === 'string' ? payload.sessionId.trim() : '';
+      if (!userId || !sessionId) throw new Error('userId and sessionId are required');
+      await assertUserActive(pool, userId);
+      const owns = await manager.verifyOwnership(userId, sessionId);
+      if (!owns) throw new Error('Forbidden: WhatsApp session ownership check failed');
+      await manager.syncContactsForSession({ userId, sessionId });
+    } else if (job.type === 'WA_DOWNLOAD_STATUS') {
+      const userId = typeof payload.userId === 'string' ? payload.userId.trim() : '';
+      const sessionId = typeof payload.sessionId === 'string' ? payload.sessionId.trim() : '';
+      const statusId = typeof payload.statusId === 'string' ? payload.statusId.trim() : '';
+      if (!userId || !sessionId || !statusId) throw new Error('userId, sessionId, and statusId are required');
+      await assertUserActive(pool, userId);
+      const owns = await manager.verifyOwnership(userId, sessionId);
+      if (!owns) throw new Error('Forbidden: WhatsApp session ownership check failed');
+      const dl = await manager.downloadStatusForUser({ userId, sessionId, statusId });
+      if (!dl.ok) throw new Error(dl.error || 'Failed to download status');
+    } else if (job.type === 'WA_SCHEDULED_SEND') {
+      const userId = typeof payload.userId === 'string' ? payload.userId.trim() : '';
+      const sessionId = typeof payload.sessionId === 'string' ? payload.sessionId.trim() : '';
+      const to = typeof payload.to === 'string' ? payload.to.trim() : '';
+      const content = typeof payload.content === 'string' ? payload.content.trim() : '';
+      const sendAtRaw = typeof payload.sendAt === 'string' ? payload.sendAt : '';
+      const recurrence =
+        payload.recurrence === 'daily' || payload.recurrence === 'weekly' ? payload.recurrence : 'none';
+      if (!userId || !sessionId || !to || !content) {
+        throw new Error('userId, sessionId, to, and content are required');
+      }
+      await assertUserActive(pool, userId);
+      const owns = await manager.verifyOwnership(userId, sessionId);
+      if (!owns) throw new Error('Forbidden: WhatsApp session ownership check failed');
+      const target = await resolveOutboundTarget(pool, userId, to);
+      const sendAt = sendAtRaw ? new Date(sendAtRaw) : new Date();
+      if (Number.isNaN(sendAt.getTime())) throw new Error('Invalid sendAt timestamp');
+      if (sendAt.getTime() <= Date.now() + 5000) {
+        await manager.sendTextMessage({ userId, sessionId, to: target.targetJid, text: content });
+      } else {
+        await createScheduledMessage(pool, {
+          userId,
+          sessionId,
+          remoteJid: target.targetJid,
+          content,
+          sendAt,
+          recurrence,
+        });
+      }
     } else if (job.type === 'LIPWA_POLL') {
       await runLipwaPollJob(pool, manager, payload);
     } else {
@@ -411,6 +461,14 @@ async function executeWorkerJob(
     }
 
     await pool.query(`UPDATE worker_jobs SET status = 'completed', locked_at = NULL WHERE id = $1`, [job.id]);
+    if (typeof payload.userId === 'string' && payload.userId.trim()) {
+      publishWorkerEvent({
+        type: 'queue.updated',
+        userId: payload.userId.trim(),
+        sessionId: typeof payload.sessionId === 'string' ? payload.sessionId.trim() : undefined,
+        payload: { kind: 'job_completed', jobId: job.id, jobType: job.type },
+      });
+    }
     recordWorkerActivity({
       category: 'job',
       summary: `Job ${job.type} completed`,
@@ -422,6 +480,14 @@ async function executeWorkerJob(
     await pool
       .query(`UPDATE worker_jobs SET status = 'failed', locked_at = NULL, last_error = $1 WHERE id = $2`, [msg, job.id])
       .catch(() => {});
+    if (typeof payload.userId === 'string' && payload.userId.trim()) {
+      publishWorkerEvent({
+        type: 'queue.updated',
+        userId: payload.userId.trim(),
+        sessionId: typeof payload.sessionId === 'string' ? payload.sessionId.trim() : undefined,
+        payload: { kind: 'job_failed', jobId: job.id, jobType: job.type, error: msg.slice(0, 140) },
+      });
+    }
     recordWorkerActivity({
       category: 'job',
       summary: `Job ${job.type} failed`,

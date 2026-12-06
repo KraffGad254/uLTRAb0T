@@ -1,4 +1,4 @@
-export const WORKER_VERSION = '2.0.0';
+export const WORKER_VERSION = '3.0.0';
 
 export const WORKER_CAPABILITIES = {
   quotedReplies: true,
@@ -29,6 +29,19 @@ export const WORKER_CAPABILITIES = {
   imageEditing: true,
   smartSilence: true,
   humanTakeoverDetection: true,
-  interactiveMessages: false,
+  contactMemoryProfiling: true,
+  emotionPrediction: true,
+  maskedEmotionDetection: true,
+  personaFlirtSettings: true,
+  scheduledReminders: true,
+  lidResolution: true,
+  statusViewer: true,
+  interactiveMenu: true,
+  scheduledMessages: true,
+  groupModeration: true,
+  webSocketStream: true,
+  utilities: true,
+  interactiveMessages: true,
+  alwaysOnlineChannel: true,
   channels: false,
 } as const;

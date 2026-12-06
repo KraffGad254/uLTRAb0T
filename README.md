@@ -30,37 +30,38 @@
 
 ## Key Capabilities
 
-### 1. WhatsApp Multi-Device Runtime (`session-manager.ts`)
+### 1. WhatsApp Multi-Device Runtime (`session-manager.ts`, `identity-resolver.ts`, `status-service.ts`)
 - **Pairing Code & QR Linking**: Pair an Android or iOS WhatsApp account via **8-character Pairing Code** (automatically normalizing local Kenyan `07XXXXXXXX` numbers to `2547XXXXXXXX`) or **QR Code** rendered directly in the console.
 - **Persistent Session Restoration**: Encrypted Baileys credentials (`bot_connections.encrypted_creds`) and Signal keys (`whatsapp_auth_keys`) are serialized and stored in Neon PostgreSQL so active sessions automatically reconnect on server restart and cleanly survive WhatsApp's post-pairing `515` stream restart handshake.
-- **Per-Chat Queuing & Deduplication**: Incoming messages (`messages.upsert`) are processed sequentially per chat JID and deduplicated in `bot_messages` (`ON CONFLICT DO NOTHING`), ignoring status broadcasts, newsletters, and self-echoes.
+- **Baileys 7 LID-to-PN Identity Resolution**: Handles `contacts.upsert`, `contacts.update`, `lid-mapping.update`, `messaging-history.set`, and `signalRepository.lidMapping` to resolve `@lid` senders cleanly without ever fabricating phone numbers for unresolved LIDs.
+- **Priority Status Viewer**: Monitors eligible `status@broadcast` updates per contact preference (`all` / `selected` / `exclude`), filters image/video/text updates, delivers downloads to the owner self-chat, expires updates at 24h, and strictly respects view-once protections.
+- **Per-Chat Queuing & Deduplication**: Incoming messages (`messages.upsert`) are processed sequentially per chat JID and deduplicated in `bot_messages` (`ON CONFLICT DO NOTHING`).
 
-### 2. AI Router, Commands & Knowledge Retrieval (`ai-router.ts`)
-Once connected to your WhatsApp device, the worker automatically handles incoming messages:
+### 2. Interactive `.menu`, Modular Features & AI Router (`menu-router.ts`, `feature-modules.ts`, `ai-router.ts`)
+Once connected to your WhatsApp device, the worker routes commands and conversations per user (`bot_user_settings`):
 
 | Trigger / Command | Behavior |
 | :--- | :--- |
-| **`!help`** / `/help` / `!commands` | Lists active bot commands and assistant capabilities in WhatsApp. |
-| **`!persona`** | Shows the bot's active name, persona preset, tone, and language from `bot_personalities`. |
-| **`!search <query>`** *(or live-info questions)* | Queries DuckDuckGo Instant Answer API and grounds the AI reply with live search context. |
-| **`!dl <url>`** *(or inline links)* | Safely inspects public `http://`/`https://` links (with private/loopback IP SSRF protection) and extracts downloadable media/file links. |
-| **Natural Chat Messages** | Combines `bot_personalities`, uploaded training docs (`bot_knowledge_docs`), and recent conversation history (`bot_messages`), then routes to enabled **AI Providers** (`ai_providers`) in priority order with round-robin balancing and automatic failover. |
+| **`.menu`** (or `!help`) | Opens the 9-category interactive menu; reply `1`–`9` for categories or `0` to go back. |
+| **`.status ...`** | Owner-only Status Viewer commands (`list`, `dl`, `watch`, `unwatch`, `all`, `downloads on|off`, `settings`). |
+| **`.schedule`** / **`!remind`** | Schedules one-off, daily, or weekly messages and WhatsApp reminders. |
+| **`.group` / `.tagall` / `.warn` / `.antilink`** | Modular group management, welcome/goodbye greetings, anti-link, and anti-spam flood protection. |
+| **`.weather` / `.calc` / `.tr` / `.poll` / `.sticker`** | Safe math evaluator, Open-Meteo weather, AI translation, native polls, and sticker conversion. |
+| **`!search <query>`** / **`!dl <url>`** | Live DuckDuckGo search grounding and SSRF-safe public media link extraction. |
+| **Natural Chat Messages** | Combines `bot_personalities`, `bot_user_settings`, `bot_contact_profiles` (likes, mood, masked-hurt detection), uploaded docs, and conversation history across priority-ordered **OpenRouter / OpenAI / Groq / DeepSeek / Gemini / Together** failover providers without silent fake fallback copy. |
 
-Supported AI provider presets include **OpenRouter**, **OpenAI**, **Groq**, **DeepSeek**, **Google Gemini (OpenAI-compatible endpoint)**, **Together AI**, and **Custom OpenAI-compatible** HTTPS endpoints. Token usage is logged to `ai_usage`.
-
-### 3. Single Shared Neon Database (`neon-auth-state.ts`)
-This worker uses **one shared Neon PostgreSQL database** (`NEON_DATABASE_URL`) alongside the main application—no secondary database or duplicate schema is created.
+### 3. Single Shared Neon Database (`neon-auth-state.ts`, `platform-schema.ts`)
+This worker uses **one shared Neon PostgreSQL database** (`NEON_DATABASE_URL`) alongside the main application (see [`VERCEL_UPDATE.md`](./VERCEL_UPDATE.md) for the complete SQL migration and Vercel integration guide):
 
 | Shared Neon Table | Purpose in Worker |
 | :--- | :--- |
-| `users` | Verifies active admin accounts (`role = 'admin'`, `status = 'active'`) and user status. |
-| `bot_connections` | Tracks `session_id`, `status`, `connection_method`, pairing/QR tokens, `encrypted_creds`, and activity timestamps. |
-| `whatsapp_auth_keys` | Stores AES-256-GCM encrypted Baileys Signal keys (`pre-key`, `session`, `app-state-sync-key`, etc.). |
-| `bot_personalities` | Controls `bot_name`, `system_prompt`, `tone`, `command_prefix`, `auto_reply_enabled`, `emergency_stop`, and group reply rules. |
-| `bot_knowledge_docs` | Supplies uploaded documents/code snippets matched by relevance for grounded AI replies. |
-| `bot_messages` | Stores inbound/outbound message history and prevents duplicate replies. |
-| `ai_providers` & `ai_models` | Stores priority-ordered LLM configurations and AES-256-GCM encrypted API keys. |
-| `ai_usage` & `subscriptions` | Records token usage and checks active/trialing subscription or admin access. |
+| `users` & `subscriptions` | Verifies active admin/user accounts and active/trialing subscription status. |
+| `bot_connections` & `whatsapp_auth_keys` | Tracks isolated per-user sessions, connection state, and AES-256-GCM encrypted Baileys Signal keys. |
+| `whatsapp_lid_mappings` & `whatsapp_contacts` | Stores persistent LID-to-phone mappings, normalized contacts, and per-contact status watch modes. |
+| `whatsapp_status_preferences` & `whatsapp_status_items` | Stores Status Viewer monitoring rules and deduplicated 24h non-view-once status history. |
+| `bot_user_settings` & `bot_scheduled_messages` & `bot_group_warnings` | Stores per-user command prefix, module toggles, scheduled messages, and group moderation warnings. |
+| `bot_personalities`, `bot_contact_profiles`, `bot_knowledge_docs`, `bot_messages` | Powers AI personalities, emotion/masked-pain memory, RAG docs, and deduplicated message history. |
+| `ai_providers`, `ai_models`, `ai_usage`, `worker_jobs`, `bot_failed_messages` | Stores encrypted AI provider keys, usage logs, background jobs, and retry queues. |
 
 ### 4. Separated Auth (`/login`) & Admin Console (`/`)
 - **`GET /login`**: Standalone Admin Sign-In page protected by server-side rate-limited PIN verification (`WORKER_ADMIN_PIN`), Show/Hide PIN toggle, and a one-time first-run PIN setup form if `WORKER_ADMIN_PIN` is not yet set in environment secrets.
@@ -102,13 +103,13 @@ This worker uses **one shared Neon PostgreSQL database** (`NEON_DATABASE_URL`) a
 | `POST /admin/api/providers/save` | Session Cookie | Creates or updates an AI provider with AES-256-GCM encrypted `apiKey`. |
 | `POST /admin/api/whatsapp/*` | Session Cookie | Checks `status`, starts `connect`, triggers `reconnect`, or executes `disconnect`. |
 
-### Main App Bridge Routes (HMAC-SHA256 Signed)
+### Main App Bridge Routes (31 HMAC-SHA256 Signed POST Routes + `/internal/ws`)
 
-Requests from the main Vercel application must include `X-Worker-Timestamp` (13-digit Unix ms within 60 seconds) and `X-Worker-Signature` (`HMAC-SHA256(APP_SECRET, "${timestamp}.${rawBody}")`):
+Requests from the main Vercel application must include `X-Worker-Timestamp` (13-digit Unix ms within 60 seconds) and `X-Worker-Signature` (`HMAC-SHA256(APP_SECRET, "${timestamp}.${rawBody}")`), plus `/internal/ws?userId=...&ts=...&sig=...` for real-time WebSocket streaming and atomic Neon leader-lease coordination (`worker-lease.ts`) for always-on rolling deploys. See [`VERCEL_UPDATE.md`](./VERCEL_UPDATE.md) for the complete API contract, SQL migration, always-on cron/ensure handlers, and Vercel integration steps:
 
-- `POST /internal/whatsapp/connect` — Starts a fresh or saved WhatsApp session (`method`: `"pairing_code"` or `"qr"`).
-- `POST /internal/whatsapp/reconnect` — Resumes an existing session while preserving its saved `connection_method` and `phone_number`.
-- `POST /internal/whatsapp/disconnect` — Logs out the Baileys socket and clears stored credentials for that session.
+- Session lifecycle & Always-On: `/connect`, `/reconnect`, `/disconnect`, `/pause`, `/ping`, `/diagnostics`, `/channel/ensure`
+- Messaging & media: `/send`, `/send-media`, `/send-location`, `/send-contact`, `/react`, `/edit`, `/delete`, `/pin`, `/ephemeral`, `/read`, `/presence`, `/poll`, `/status`, `/group/metadata`, `/action`
+- v3.0.0 Platform & Automation: `/contacts/list`, `/contacts/sync`, `/contacts/update`, `/statuses/list`, `/statuses/download`, `/statuses/preferences`, `/settings`, `/schedules`, `/retries`
 
 ---
 
@@ -159,14 +160,21 @@ npm run start
 │   │       ├── index.ts                       # Worker entry point
 │   │       ├── lib/logger.ts                  # Pino logger with safe level normalization
 │   │       └── whatsapp/
-│   │           ├── index.ts                   # HTTP server, PWA routes, auth redirects & HMAC bridge
+│   │           ├── index.ts                   # HTTP + WebSocket server, PWA routes & 30 HMAC bridge endpoints
+│   │           ├── platform-schema.ts         # Idempotent Neon schema migrations (v3.0.0 tables)
+│   │           ├── identity-resolver.ts       # Baileys 7 LID-to-PN resolver & contact directory
+│   │           ├── status-service.ts          # Privacy-safe Status Viewer & owner chat downloader
+│   │           ├── user-settings.ts           # Per-user bot settings, schedules & group warnings
+│   │           ├── feature-modules.ts         # Moderation, math/weather/translate, stickers & schedules
+│   │           ├── menu-router.ts             # Interactive .menu navigator & command router
+│   │           ├── ws-hub.ts                  # Pure-Node RFC 6455 WebSocket hub (/internal/ws, /admin/ws)
 │   │           ├── admin-page.ts              # Separated /login and / dashboard HTML + Service Worker
 │   │           ├── admin-auth.ts              # Timing-safe PIN auth, rate limiting & WebView cookies
-│   │           ├── admin-api.ts               # Admin REST handlers for WhatsApp & AI providers
+│   │           ├── admin-api.ts               # Admin REST handlers for WhatsApp fleet, contacts, statuses & settings
 │   │           ├── pwa-icons.ts               # Pure-Node PNG renderer (192, 512, maskable, Apple 180)
 │   │           ├── neon-auth-state.ts         # Serialized Neon Baileys auth state + AES-256-GCM
-│   │           ├── session-manager.ts         # Baileys socket lifecycle, 515 restart flush & restore
-│   │           └── ai-router.ts               # Commands (!help/!search/!dl/!persona) & AI failover
+│   │           ├── session-manager.ts         # Baileys socket lifecycle, watchdog & multi-session restore
+│   │           └── ai-router.ts               # Commands, emotion radar & AI provider failover pool
 │   └── mockup-sandbox/                        # Workspace UI sandbox package
 ├── lib/
 │   ├── db/                                    # Shared Drizzle/pg database package

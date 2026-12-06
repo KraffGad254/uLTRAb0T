@@ -16,8 +16,38 @@ import {
 } from './admin-auth.js';
 import { securityHeaders } from './admin-page.js';
 import type { WhatsAppSessionManager } from './session-manager.js';
-import { clearWorkerActivity, getWorkerActivitySnapshot } from './worker-activity.js';
+import { clearWorkerActivity, getWorkerActivitySnapshot, recordWorkerActivity } from './worker-activity.js';
 import { WORKER_CAPABILITIES, WORKER_VERSION } from './worker-meta.js';
+import {
+  deleteContactProfileById,
+  getBehaviorConfig,
+  listContactProfiles,
+  listUpcomingReminders,
+  saveBehaviorConfig,
+  updateContactAdminOverrides,
+  validateBehaviorPatch,
+  type FlirtLevel,
+} from './behavior-store.js';
+import { ensurePlatformTables } from './platform-schema.js';
+import {
+  listUserContacts,
+  updateContactPreferences,
+  type IdentityResolutionStatus,
+  type StatusWatchMode,
+} from './identity-resolver.js';
+import {
+  getStatusPreferences,
+  listStatuses,
+  saveStatusPreferences,
+  type StatusMediaType,
+} from './status-service.js';
+import {
+  cancelScheduledMessage,
+  getUserBotSettings,
+  listScheduledMessages,
+  updateUserBotSettings,
+} from './user-settings.js';
+import { getWsStats, publishWorkerEvent } from './ws-hub.js';
 
 const MAX_BODY_BYTES = 64 * 1024;
 const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i;
@@ -838,7 +868,8 @@ async function getAdminOverview(
   manager: WhatsAppSessionManager,
   res: http.ServerResponse
 ): Promise<void> {
-  const [fleetRes, trafficRes, jobsRes, retriesRes, providersRes] = await Promise.all([
+  await ensurePlatformTables(pool).catch(() => {});
+  const [fleetRes, trafficRes, jobsRes, retriesRes, providersRes, usersRes, platformRes] = await Promise.all([
     pool
       .query<{
         session_id: string;
@@ -901,10 +932,12 @@ async function getAdminOverview(
       )
       .catch(() => ({ rows: [{ pending: '0' }] })),
     pool
-      .query<{ pending: string }>(
-        `SELECT COUNT(*)::text AS pending FROM bot_failed_messages WHERE status = 'pending_retry'`
+      .query<{ pending: string; dead_letter: string }>(
+        `SELECT COUNT(*) FILTER (WHERE status IN ('pending', 'processing', 'pending_retry'))::text AS pending,
+                COUNT(*) FILTER (WHERE status = 'failed')::text AS dead_letter
+         FROM bot_failed_messages`
       )
-      .catch(() => ({ rows: [{ pending: '0' }] })),
+      .catch(() => ({ rows: [{ pending: '0', dead_letter: '0' }] })),
     pool
       .query<{
         total: string;
@@ -919,6 +952,37 @@ async function getAdminOverview(
          FROM ai_providers`
       )
       .catch(() => ({ rows: [{ total: '0', enabled: '0', with_key: '0', healthy: '0' }] })),
+    pool
+      .query<{
+        total: string;
+        active: string;
+        suspended: string;
+        sub_active: string;
+        sub_trial: string;
+      }>(
+        `SELECT COUNT(DISTINCT u.id)::text AS total,
+                COUNT(DISTINCT u.id) FILTER (WHERE u.status = 'active')::text AS active,
+                COUNT(DISTINCT u.id) FILTER (WHERE u.status <> 'active')::text AS suspended,
+                COUNT(DISTINCT s.user_id) FILTER (WHERE s.status = 'active')::text AS sub_active,
+                COUNT(DISTINCT s.user_id) FILTER (WHERE s.status IN ('trialing', 'pending_trial'))::text AS sub_trial
+         FROM users u
+         LEFT JOIN subscriptions s ON s.user_id = u.id`
+      )
+      .catch(() => ({ rows: [{ total: '0', active: '0', suspended: '0', sub_active: '0', sub_trial: '0' }] })),
+    pool
+      .query<{
+        contacts_total: string;
+        unresolved_lids: string;
+        statuses_24h: string;
+        pending_scheduled: string;
+      }>(
+        `SELECT
+           (SELECT COUNT(*)::text FROM whatsapp_contacts WHERE is_group = false) AS contacts_total,
+           (SELECT COUNT(*)::text FROM whatsapp_contacts WHERE resolution_status = 'unresolved_lid') AS unresolved_lids,
+           (SELECT COUNT(*)::text FROM whatsapp_status_items WHERE expires_at > NOW()) AS statuses_24h,
+           (SELECT COUNT(*)::text FROM bot_scheduled_messages WHERE status = 'pending') AS pending_scheduled`
+      )
+      .catch(() => ({ rows: [{ contacts_total: '0', unresolved_lids: '0', statuses_24h: '0', pending_scheduled: '0' }] })),
   ]);
 
   let connected = 0;
@@ -959,6 +1023,8 @@ async function getAdminOverview(
 
   const trafficRow = trafficRes.rows[0] ?? { inbound_24h: '0', outbound_24h: '0' };
   const provRow = providersRes.rows[0] ?? { total: '0', enabled: '0', with_key: '0', healthy: '0' };
+  const usersRow = usersRes.rows[0] ?? { total: '0', active: '0', suspended: '0', sub_active: '0', sub_trial: '0' };
+  const platRow = platformRes.rows[0] ?? { contacts_total: '0', unresolved_lids: '0', statuses_24h: '0', pending_scheduled: '0' };
 
   sendJson(res, 200, {
     worker: {
@@ -983,12 +1049,27 @@ async function getAdminOverview(
       outbound24h: Number(trafficRow.outbound_24h) || 0,
       pendingJobs: Number(jobsRes.rows[0]?.pending) || 0,
       pendingRetries: Number(retriesRes.rows[0]?.pending) || 0,
+      deadLetterRetries: Number(retriesRes.rows[0]?.dead_letter) || 0,
     },
     providersSummary: {
       total: Number(provRow.total) || 0,
       enabled: Number(provRow.enabled) || 0,
       withKey: Number(provRow.with_key) || 0,
       healthy: Number(provRow.healthy) || 0,
+    },
+    usersSummary: {
+      total: Number(usersRow.total) || 0,
+      active: Number(usersRow.active) || 0,
+      suspended: Number(usersRow.suspended) || 0,
+      subscribedActive: Number(usersRow.sub_active) || 0,
+      trialing: Number(usersRow.sub_trial) || 0,
+    },
+    platformStats: {
+      contactsTotal: Number(platRow.contacts_total) || 0,
+      unresolvedLids: Number(platRow.unresolved_lids) || 0,
+      activeStatuses24h: Number(platRow.statuses_24h) || 0,
+      pendingScheduled: Number(platRow.pending_scheduled) || 0,
+      wsClients: getWsStats(),
     },
   });
 }
@@ -1157,12 +1238,228 @@ export async function handleAdminApiRequest(
       return true;
     }
 
+    if (req.method === 'GET' && pathname === '/admin/api/behavior') {
+      const [config, contacts, reminders] = await Promise.all([
+        getBehaviorConfig(pool),
+        listContactProfiles(pool, 100),
+        listUpcomingReminders(pool, 30),
+      ]);
+      sendJson(res, 200, { config, contacts, reminders });
+      return true;
+    }
+
+    if (req.method === 'GET' && pathname === '/admin/api/users') {
+      const usersRes = await pool
+        .query<{
+          id: string;
+          name: string | null;
+          email: string | null;
+          phone: string | null;
+          role: string;
+          status: string;
+          sub_status: string | null;
+          trial_ends_at: Date | null;
+          current_period_end: Date | null;
+          session_id: string | null;
+          wa_status: string | null;
+        }>(
+          `SELECT u.id::text AS id,
+                  u.name,
+                  u.email,
+                  u.phone,
+                  u.role,
+                  u.status,
+                  s.status AS sub_status,
+                  s.trial_ends_at,
+                  s.current_period_end,
+                  bc.session_id,
+                  bc.status AS wa_status
+           FROM users u
+           LEFT JOIN subscriptions s ON s.user_id = u.id
+           LEFT JOIN bot_connections bc ON bc.user_id = u.id
+           ORDER BY u.created_at DESC NULLS LAST
+           LIMIT 200`
+        )
+        .catch(() => ({
+          rows: [] as Array<{
+            id: string;
+            name: string | null;
+            email: string | null;
+            phone: string | null;
+            role: string;
+            status: string;
+            sub_status: string | null;
+            trial_ends_at: Date | null;
+            current_period_end: Date | null;
+            session_id: string | null;
+            wa_status: string | null;
+          }>,
+        }));
+      sendJson(res, 200, {
+        users: usersRes.rows.map((u) => ({
+          id: u.id,
+          name: u.name,
+          email: u.email,
+          phone: u.phone,
+          role: u.role,
+          status: u.status,
+          subscriptionStatus: u.sub_status || 'none',
+          trialEndsAt: u.trial_ends_at,
+          currentPeriodEnd: u.current_period_end,
+          sessionId: u.session_id,
+          waStatus: u.wa_status || 'none',
+          liveSocket: u.session_id ? manager.isSocketOpen(u.session_id) : false,
+        })),
+      });
+      return true;
+    }
+
+    if (req.method === 'GET' && pathname === '/admin/api/contacts') {
+      await ensurePlatformTables(pool).catch(() => {});
+      const u = new URL(req.url || '/', 'http://localhost');
+      const userId = u.searchParams.get('userId')?.trim() || undefined;
+      const search = u.searchParams.get('search')?.trim() || undefined;
+      const resStatus = u.searchParams.get('resolutionStatus')?.trim() || '';
+      const watchMode = u.searchParams.get('statusWatchMode')?.trim() || '';
+      const out = await listUserContacts(pool, {
+        userId,
+        search,
+        resolutionStatus:
+          resStatus === 'resolved' || resStatus === 'unresolved_lid' || resStatus === 'group'
+            ? (resStatus as IdentityResolutionStatus)
+            : undefined,
+        statusWatchMode:
+          watchMode === 'default' || watchMode === 'watch' || watchMode === 'exclude'
+            ? (watchMode as StatusWatchMode)
+            : undefined,
+        limit: 120,
+      });
+      sendJson(res, 200, out);
+      return true;
+    }
+
+    if (req.method === 'GET' && pathname === '/admin/api/statuses') {
+      await ensurePlatformTables(pool).catch(() => {});
+      const u = new URL(req.url || '/', 'http://localhost');
+      const userId = u.searchParams.get('userId')?.trim() || undefined;
+      const mediaRaw = u.searchParams.get('mediaType')?.trim() || '';
+      const contactQuery = u.searchParams.get('contactQuery')?.trim() || undefined;
+      const [out, preferences] = await Promise.all([
+        listStatuses(pool, {
+          userId,
+          mediaType:
+            mediaRaw === 'text' || mediaRaw === 'image' || mediaRaw === 'video' || mediaRaw === 'audio'
+              ? (mediaRaw as StatusMediaType)
+              : undefined,
+          contactQuery,
+          limit: 60,
+        }),
+        userId ? getStatusPreferences(pool, userId) : Promise.resolve(null),
+      ]);
+      sendJson(res, 200, { ...out, preferences });
+      return true;
+    }
+
+    if (req.method === 'GET' && pathname === '/admin/api/queues') {
+      await ensurePlatformTables(pool).catch(() => {});
+      const [jobsRes, failedRes, scheduled] = await Promise.all([
+        pool
+          .query<{
+            id: string;
+            type: string;
+            status: string;
+            attempts: number;
+            max_attempts: number;
+            last_error: string | null;
+            run_after: Date;
+            created_at: Date;
+          }>(
+            `SELECT id::text AS id, type, status, attempts, max_attempts, last_error, run_after, created_at
+             FROM worker_jobs
+             ORDER BY created_at DESC
+             LIMIT 40`
+          )
+          .catch(() => ({
+            rows: [] as Array<{
+              id: string;
+              type: string;
+              status: string;
+              attempts: number;
+              max_attempts: number;
+              last_error: string | null;
+              run_after: Date;
+              created_at: Date;
+            }>,
+          })),
+        pool
+          .query<{
+            id: string;
+            user_id: string;
+            session_id: string;
+            remote_jid: string;
+            attempts: number;
+            status: string;
+            last_error: string | null;
+            next_retry_at: Date;
+            created_at: Date;
+          }>(
+            `SELECT id::text AS id, user_id::text AS user_id, session_id, remote_jid, attempts, status, last_error, next_retry_at, created_at
+             FROM bot_failed_messages
+             ORDER BY created_at DESC
+             LIMIT 40`
+          )
+          .catch(() => ({
+            rows: [] as Array<{
+              id: string;
+              user_id: string;
+              session_id: string;
+              remote_jid: string;
+              attempts: number;
+              status: string;
+              last_error: string | null;
+              next_retry_at: Date;
+              created_at: Date;
+            }>,
+          })),
+        listScheduledMessages(pool, { limit: 40 }),
+      ]);
+      sendJson(res, 200, {
+        workerJobs: jobsRes.rows,
+        failedMessages: failedRes.rows,
+        scheduledMessages: scheduled,
+      });
+      return true;
+    }
+
+    if (req.method === 'GET' && pathname === '/admin/api/settings') {
+      await ensurePlatformTables(pool).catch(() => {});
+      const u = new URL(req.url || '/', 'http://localhost');
+      const userId = u.searchParams.get('userId')?.trim() || '';
+      if (!userId) {
+        sendJson(res, 400, { error: 'userId query parameter is required.' });
+        return true;
+      }
+      const settings = await getUserBotSettings(pool, userId);
+      sendJson(res, 200, { settings });
+      return true;
+    }
+
     const postRoutes = new Set([
       '/admin/api/providers/save',
       '/admin/api/providers/bulk-save',
       '/admin/api/providers/delete',
       '/admin/api/providers/test',
       '/admin/api/bot/test',
+      '/admin/api/behavior/save',
+      '/admin/api/contacts/update',
+      '/admin/api/contacts/delete',
+      '/admin/api/contacts/sync',
+      '/admin/api/contacts/watch',
+      '/admin/api/statuses/download',
+      '/admin/api/statuses/preferences',
+      '/admin/api/queues/retry',
+      '/admin/api/queues/cancel',
+      '/admin/api/settings/save',
       '/admin/api/whatsapp/status',
       '/admin/api/whatsapp/connect',
       '/admin/api/whatsapp/reconnect',
@@ -1201,6 +1498,164 @@ export async function handleAdminApiRequest(
         await testProvider(pool, body, res);
       } else if (pathname === '/admin/api/bot/test') {
         await testBot(pool, body, res);
+      } else if (pathname === '/admin/api/behavior/save') {
+        const currentCfg = await getBehaviorConfig(pool, true);
+        const checked = validateBehaviorPatch(body, currentCfg);
+        if (!checked.ok) {
+          sendJson(res, 400, { error: checked.error });
+          return true;
+        }
+        const saved = await saveBehaviorConfig(pool, checked.next);
+        recordWorkerActivity({
+          category: 'system',
+          summary: 'Updated global bot persona & emotion settings',
+          detail: `Reply mode: ${saved.replyMode} · Flirt: ${saved.flirtEnabled ? saved.flirtLevel : 'off'}`,
+          ok: true,
+        });
+        sendJson(res, 200, { ok: true, config: saved });
+      } else if (pathname === '/admin/api/contacts/update') {
+        const id = typeof body.id === 'string' ? body.id.trim() : '';
+        if (!id || id.length > 100) {
+          sendJson(res, 400, { error: 'Valid contact profile ID is required.' });
+          return true;
+        }
+        const validFlirt = new Set(['off', 'subtle', 'playful', 'romantic']);
+        const rawFlirt = body.flirtOverride;
+        const flirtOverride: FlirtLevel | null | undefined =
+          rawFlirt === null || rawFlirt === ''
+            ? null
+            : typeof rawFlirt === 'string' && validFlirt.has(rawFlirt)
+              ? (rawFlirt as FlirtLevel)
+              : undefined;
+        await updateContactAdminOverrides(pool, {
+          id,
+          displayName: typeof body.displayName === 'string' ? body.displayName : undefined,
+          adminNotes: typeof body.adminNotes === 'string' ? body.adminNotes : undefined,
+          flirtOverride,
+          likes: Array.isArray(body.likes) ? body.likes.map(String) : undefined,
+          dislikes: Array.isArray(body.dislikes) ? body.dislikes.map(String) : undefined,
+          facts: Array.isArray(body.facts) ? body.facts.map(String) : undefined,
+        });
+        sendJson(res, 200, { ok: true });
+      } else if (pathname === '/admin/api/contacts/delete') {
+        const id = typeof body.id === 'string' ? body.id.trim() : '';
+        if (!id || id.length > 100) {
+          sendJson(res, 400, { error: 'Valid contact profile ID is required.' });
+          return true;
+        }
+        await deleteContactProfileById(pool, id);
+        sendJson(res, 200, { ok: true });
+      } else if (pathname === '/admin/api/contacts/sync') {
+        const userId = typeof body.userId === 'string' ? body.userId.trim() : '';
+        const sessionId = typeof body.sessionId === 'string' ? body.sessionId.trim() : '';
+        if (!userId || !sessionId) {
+          sendJson(res, 400, { error: 'userId and sessionId are required.' });
+          return true;
+        }
+        const synced = await manager.syncContactsForSession({ userId, sessionId });
+        sendJson(res, 200, synced);
+      } else if (pathname === '/admin/api/contacts/watch') {
+        const userId = typeof body.userId === 'string' ? body.userId.trim() : '';
+        const idOrJid = typeof body.idOrJid === 'string' ? body.idOrJid.trim() : '';
+        const mode = typeof body.statusWatchMode === 'string' ? body.statusWatchMode.trim() : '';
+        if (!userId || !idOrJid || !['default', 'watch', 'exclude'].includes(mode)) {
+          sendJson(res, 400, { error: 'userId, idOrJid, and valid statusWatchMode are required.' });
+          return true;
+        }
+        const updated = await updateContactPreferences(pool, {
+          userId,
+          idOrJid,
+          statusWatchMode: mode as StatusWatchMode,
+        });
+        if (!updated) {
+          sendJson(res, 404, { error: 'Contact not found.' });
+          return true;
+        }
+        const prefs = await getStatusPreferences(pool, userId);
+        const nextWatched = prefs.watchedJids.filter((j) => j !== updated.primaryJid && j !== updated.lidJid && j !== updated.phoneJid);
+        const nextExcluded = prefs.excludedJids.filter((j) => j !== updated.primaryJid && j !== updated.lidJid && j !== updated.phoneJid);
+        if (mode === 'watch') nextWatched.push(updated.primaryJid);
+        if (mode === 'exclude') nextExcluded.push(updated.primaryJid);
+        await saveStatusPreferences(pool, userId, { watchedJids: nextWatched, excludedJids: nextExcluded });
+        publishWorkerEvent({
+          type: 'contact.updated',
+          userId,
+          payload: { contactId: updated.id, statusWatchMode: updated.statusWatchMode },
+        });
+        sendJson(res, 200, { ok: true, contact: updated });
+      } else if (pathname === '/admin/api/statuses/download') {
+        const userId = typeof body.userId === 'string' ? body.userId.trim() : '';
+        const sessionId = typeof body.sessionId === 'string' ? body.sessionId.trim() : '';
+        const statusId = typeof body.statusId === 'string' ? body.statusId.trim() : '';
+        if (!userId || !sessionId || !statusId) {
+          sendJson(res, 400, { error: 'userId, sessionId, and statusId are required.' });
+          return true;
+        }
+        const out = await manager.downloadStatusForUser({ userId, sessionId, statusId });
+        if (!out.ok) {
+          sendJson(res, 400, { error: out.error || 'Could not download status.' });
+          return true;
+        }
+        sendJson(res, 200, { ok: true });
+      } else if (pathname === '/admin/api/statuses/preferences') {
+        const userId = typeof body.userId === 'string' ? body.userId.trim() : '';
+        if (!userId) {
+          sendJson(res, 400, { error: 'userId is required.' });
+          return true;
+        }
+        const saved = await saveStatusPreferences(pool, userId, body);
+        if (!saved.ok) {
+          sendJson(res, 400, { error: saved.error });
+          return true;
+        }
+        sendJson(res, 200, { ok: true, preferences: saved.preferences });
+      } else if (pathname === '/admin/api/queues/retry') {
+        const kind = typeof body.kind === 'string' ? body.kind.trim() : '';
+        const id = typeof body.id === 'string' ? body.id.trim() : '';
+        if (!id || (kind !== 'job' && kind !== 'failed_message')) {
+          sendJson(res, 400, { error: 'Valid kind and id are required.' });
+          return true;
+        }
+        if (kind === 'job') {
+          await pool.query(
+            `UPDATE worker_jobs SET status = 'pending', run_after = NOW(), locked_at = NULL, attempts = 0 WHERE id = $1`,
+            [id]
+          );
+        } else {
+          await pool.query(
+            `UPDATE bot_failed_messages SET status = 'pending', next_retry_at = NOW(), locked_at = NULL, updated_at = NOW() WHERE id = $1`,
+            [id]
+          );
+        }
+        sendJson(res, 200, { ok: true });
+      } else if (pathname === '/admin/api/queues/cancel') {
+        const kind = typeof body.kind === 'string' ? body.kind.trim() : '';
+        const id = typeof body.id === 'string' ? body.id.trim() : '';
+        if (!id || (kind !== 'failed_message' && kind !== 'scheduled')) {
+          sendJson(res, 400, { error: 'Valid kind and id are required.' });
+          return true;
+        }
+        if (kind === 'scheduled') {
+          await cancelScheduledMessage(pool, undefined, id);
+        } else {
+          await pool.query(
+            `UPDATE bot_failed_messages SET status = 'cancelled', locked_at = NULL, updated_at = NOW() WHERE id = $1`,
+            [id]
+          );
+        }
+        sendJson(res, 200, { ok: true });
+      } else if (pathname === '/admin/api/settings/save') {
+        const userId = typeof body.userId === 'string' ? body.userId.trim() : '';
+        if (!userId) {
+          sendJson(res, 400, { error: 'userId is required.' });
+          return true;
+        }
+        const saved = await updateUserBotSettings(pool, userId, body);
+        if (!saved.ok) {
+          sendJson(res, 400, { error: saved.error });
+          return true;
+        }
+        sendJson(res, 200, { ok: true, settings: saved.settings });
       } else if (pathname === '/admin/api/whatsapp/status') {
         await getWhatsAppStatus(pool, manager, body, res);
       } else if (pathname === '/admin/api/whatsapp/connect') {

@@ -17,6 +17,34 @@ import { handleAdminApiRequest } from './admin-api.js';
 import { adminPage, appIconSvg, loginPage, pwaManifest, securityHeaders, serviceWorkerScript } from './admin-page.js';
 import { getPwaIcons } from './pwa-icons.js';
 import { WORKER_CAPABILITIES, WORKER_VERSION } from './worker-meta.js';
+import { ensureBehaviorTables } from './behavior-store.js';
+import { ensurePlatformTables } from './platform-schema.js';
+import {
+  listUserContacts,
+  resolveOutboundTarget,
+  updateContactPreferences,
+  type IdentityResolutionStatus,
+  type StatusWatchMode,
+} from './identity-resolver.js';
+import {
+  getStatusPreferences,
+  listStatuses,
+  saveStatusPreferences,
+  type StatusMediaType,
+} from './status-service.js';
+import {
+  cancelScheduledMessage,
+  createScheduledMessage,
+  getUserBotSettings,
+  listScheduledMessages,
+  updateUserBotSettings,
+} from './user-settings.js';
+import { getWsStats, handleWorkerWebSocketUpgrade, publishWorkerEvent } from './ws-hub.js';
+import {
+  acquireOrRenewWorkerLease,
+  getWorkerInstanceId,
+  releaseWorkerLease,
+} from './worker-lease.js';
 
 const { Pool } = pg;
 const dbUrl = getWorkerDatabaseUrl();
@@ -61,11 +89,32 @@ const manager = new WhatsAppSessionManager(pool);
 const MAX_INTERNAL_BODY_BYTES = 64 * 1024;
 const MAX_MEDIA_INTERNAL_BODY_BYTES = 24 * 1024 * 1024;
 const seenSignatures = new Map<string, number>();
+const internalRateWindows = new Map<string, { count: number; resetAt: number }>();
+
+function checkInternalRateLimit(req: http.IncomingMessage): boolean {
+  const fwd = typeof req.headers['x-forwarded-for'] === 'string' ? req.headers['x-forwarded-for'].split(',')[0].trim() : '';
+  const ip = fwd || req.socket.remoteAddress || 'unknown';
+  const now = Date.now();
+  if (internalRateWindows.size > 2000) {
+    for (const [k, v] of internalRateWindows) {
+      if (v.resetAt <= now) internalRateWindows.delete(k);
+    }
+  }
+  const existing = internalRateWindows.get(ip);
+  if (!existing || existing.resetAt <= now) {
+    internalRateWindows.set(ip, { count: 1, resetAt: now + 60_000 });
+    return true;
+  }
+  if (existing.count >= 360) return false;
+  existing.count += 1;
+  return true;
+}
 
 let heartbeatTimer: NodeJS.Timeout | null = null;
 let selfPingTimer: NodeJS.Timeout | null = null;
 let jobPoller: { stop: () => void } | null = null;
 let lastExternalKeepAliveTriggerAt = 0;
+let workerLeaseHeld = false;
 
 function resolvePublicWorkerUrl(): string | null {
   const explicit = cleanEnv('WORKER_PUBLIC_URL');
@@ -109,6 +158,24 @@ function parseSettingObj(raw: unknown): Record<string, unknown> | null {
 }
 
 async function writeHeartbeat(publicUrl: string | null): Promise<void> {
+  const instanceId = getWorkerInstanceId();
+  if (!shuttingDown) {
+    const leaseRes = await acquireOrRenewWorkerLease(pool, instanceId, 30_000).catch(() => ({
+      acquired: workerLeaseHeld,
+      currentOwner: null,
+    }));
+    if (workerLeaseHeld && !leaseRes.acquired && leaseRes.currentOwner && leaseRes.currentOwner !== instanceId) {
+      workerLeaseHeld = false;
+      logger.warn(
+        { instanceId, currentOwner: leaseRes.currentOwner },
+        'Another worker instance took leader lease; pausing local WhatsApp sockets gracefully'
+      );
+      void manager.shutdownAll();
+      return;
+    }
+    workerLeaseHeld = leaseRes.acquired;
+  }
+
   const keepAlive = manager.getKeepAliveStatus();
   await pool
     .query(
@@ -117,6 +184,9 @@ async function writeHeartbeat(publicUrl: string | null): Promise<void> {
        ON CONFLICT (key) DO UPDATE SET value = EXCLUDED.value, updated_at = NOW()`,
       [
         JSON.stringify({
+          instanceId,
+          leaderLeaseActive: workerLeaseHeld,
+          alwaysOnline: true,
           lastSeenAt: new Date().toISOString(),
           activeSessions: manager.activeSocketCount(),
           connectedSessions: manager.openSocketCount(),
@@ -162,18 +232,18 @@ async function syncWorkerRegistrationAndHeartbeat(): Promise<void> {
   if (!heartbeatTimer) {
     heartbeatTimer = setInterval(() => {
       void writeHeartbeat(publicUrl);
-    }, 15_000);
+    }, 12_000);
     heartbeatTimer.unref();
   }
 
   if (registeredUrl && !selfPingTimer) {
-    const pingUrl = `${registeredUrl.replace(/\/+$/, '')}/health`;
+    const pingUrl = `${registeredUrl.replace(/\/+$/, '')}/health?keepalive=1`;
     selfPingTimer = setInterval(() => {
       void fetch(pingUrl, {
         headers: { 'X-Worker-Self-Ping': '1' },
         signal: AbortSignal.timeout(10_000),
       }).catch(() => {});
-    }, 240_000);
+    }, 180_000);
     selfPingTimer.unref();
   }
 }
@@ -393,6 +463,8 @@ const server = http.createServer(async (req, res) => {
         ok: true,
         service: 'ultimate-bot-worker',
         version: WORKER_VERSION,
+        instanceId: getWorkerInstanceId(),
+        leaderLeaseActive: workerLeaseHeld,
         alwaysOnline: true,
         database: 'connected',
         activeSessions: manager.activeSocketCount(),
@@ -422,6 +494,8 @@ const server = http.createServer(async (req, res) => {
         ok: false,
         service: 'ultimate-bot-worker',
         version: WORKER_VERSION,
+        instanceId: getWorkerInstanceId(),
+        leaderLeaseActive: workerLeaseHeld,
         alwaysOnline: true,
         database: 'offline',
         activeSessions: manager.activeSocketCount(),
@@ -456,6 +530,17 @@ const server = http.createServer(async (req, res) => {
   const isSendContact = pathname === '/internal/whatsapp/send-contact';
   const isStatus = pathname === '/internal/whatsapp/status';
   const isGroupMeta = pathname === '/internal/whatsapp/group/metadata';
+  const isContactsList = pathname === '/internal/whatsapp/contacts/list';
+  const isContactsSync = pathname === '/internal/whatsapp/contacts/sync';
+  const isContactsUpdate = pathname === '/internal/whatsapp/contacts/update';
+  const isStatusesList = pathname === '/internal/whatsapp/statuses/list';
+  const isStatusesDownload = pathname === '/internal/whatsapp/statuses/download';
+  const isStatusesPrefs = pathname === '/internal/whatsapp/statuses/preferences';
+  const isUserSettings = pathname === '/internal/whatsapp/settings';
+  const isSchedules = pathname === '/internal/whatsapp/schedules';
+  const isRetries = pathname === '/internal/whatsapp/retries';
+  const isDiagnostics = pathname === '/internal/whatsapp/diagnostics';
+  const isChannelEnsure = pathname === '/internal/whatsapp/channel/ensure';
 
   const isKnownInternal =
     isConnect ||
@@ -477,10 +562,31 @@ const server = http.createServer(async (req, res) => {
     isSendLocation ||
     isSendContact ||
     isStatus ||
-    isGroupMeta;
+    isGroupMeta ||
+    isContactsList ||
+    isContactsSync ||
+    isContactsUpdate ||
+    isStatusesList ||
+    isStatusesDownload ||
+    isStatusesPrefs ||
+    isUserSettings ||
+    isSchedules ||
+    isRetries ||
+    isDiagnostics ||
+    isChannelEnsure;
 
   if (req.method !== 'POST' || !isKnownInternal) {
     sendJson(res, 404, { error: 'Not found' });
+    return;
+  }
+
+  if (!checkInternalRateLimit(req)) {
+    res.writeHead(429, {
+      ...securityHeaders,
+      'Retry-After': '60',
+      'Content-Type': 'application/json; charset=utf-8',
+    });
+    res.end(JSON.stringify({ error: 'Rate limit exceeded. Slow down requests.' }));
     return;
   }
 
@@ -601,23 +707,37 @@ const server = http.createServer(async (req, res) => {
       return;
     }
 
-    if (!userId || !sessionId) {
-      sendJson(res, 400, { error: 'userId and sessionId are required' });
+    const requiresSessionId =
+      !(
+        isContactsList ||
+        isContactsUpdate ||
+        isStatusesList ||
+        isStatusesPrefs ||
+        isUserSettings ||
+        isSchedules ||
+        isRetries ||
+        isChannelEnsure
+      );
+
+    if (!userId || (requiresSessionId && !sessionId)) {
+      sendJson(res, 400, { error: requiresSessionId ? 'userId and sessionId are required' : 'userId is required' });
       return;
     }
 
-    const owns = await manager.verifyOwnership(userId, sessionId);
-    if (!owns) {
-      recordWorkerActivity({
-        category: 'vercel',
-        summary: `POST ${pathname} (403)`,
-        detail: 'Session ownership mismatch',
-        status: 403,
-        ok: false,
-        durationMs: Date.now() - reqStartedAt,
-      });
-      sendJson(res, 403, { error: 'Session ownership mismatch' });
-      return;
+    if (sessionId) {
+      const owns = await manager.verifyOwnership(userId, sessionId);
+      if (!owns) {
+        recordWorkerActivity({
+          category: 'vercel',
+          summary: `POST ${pathname} (403)`,
+          detail: 'Session ownership mismatch',
+          status: 403,
+          ok: false,
+          durationMs: Date.now() - reqStartedAt,
+        });
+        sendJson(res, 403, { error: 'Session ownership mismatch' });
+        return;
+      }
     }
 
     const active = await manager.isUserActive(userId);
@@ -631,6 +751,380 @@ const server = http.createServer(async (req, res) => {
         durationMs: Date.now() - reqStartedAt,
       });
       sendJson(res, 403, { error: 'User account is suspended or inactive' });
+      return;
+    }
+
+    if (isContactsList) {
+      const watchRaw = typeof body.statusWatchMode === 'string' ? body.statusWatchMode.trim() : '';
+      const resRaw = typeof body.resolutionStatus === 'string' ? body.resolutionStatus.trim() : '';
+      const out = await listUserContacts(pool, {
+        userId,
+        search: typeof body.search === 'string' ? body.search : undefined,
+        statusWatchMode:
+          watchRaw === 'default' || watchRaw === 'watch' || watchRaw === 'exclude'
+            ? (watchRaw as StatusWatchMode)
+            : undefined,
+        resolutionStatus:
+          resRaw === 'resolved' || resRaw === 'unresolved_lid' || resRaw === 'group'
+            ? (resRaw as IdentityResolutionStatus)
+            : undefined,
+        includeGroups: Boolean(body.includeGroups),
+        limit: typeof body.limit === 'number' ? body.limit : undefined,
+        offset: typeof body.offset === 'number' ? body.offset : undefined,
+      });
+      sendJson(res, 200, { ok: true, ...out });
+      return;
+    }
+
+    if (isContactsSync) {
+      const out = await manager.syncContactsForSession({ userId, sessionId });
+      sendJson(res, 200, out);
+      return;
+    }
+
+    if (isContactsUpdate) {
+      const idOrJid = typeof body.idOrJid === 'string' ? body.idOrJid.trim() : '';
+      if (!idOrJid) {
+        sendJson(res, 400, { error: 'idOrJid is required' });
+        return;
+      }
+      const watchModeRaw =
+        body.statusWatchMode !== undefined ? String(body.statusWatchMode).trim() : undefined;
+      if (watchModeRaw && !['default', 'watch', 'exclude'].includes(watchModeRaw)) {
+        sendJson(res, 400, { error: 'statusWatchMode must be default, watch, or exclude' });
+        return;
+      }
+      const updated = await updateContactPreferences(pool, {
+        userId,
+        idOrJid,
+        statusWatchMode: watchModeRaw as StatusWatchMode | undefined,
+        customNotes: body.customNotes !== undefined ? (body.customNotes ? String(body.customNotes) : null) : undefined,
+        displayName: body.displayName !== undefined ? (body.displayName ? String(body.displayName) : null) : undefined,
+      });
+      if (!updated) {
+        sendJson(res, 404, { error: 'Contact not found for this user' });
+        return;
+      }
+      if (watchModeRaw) {
+        const prefs = await getStatusPreferences(pool, userId);
+        const key = updated.primaryJid;
+        const nextWatched = prefs.watchedJids.filter((j) => j !== key && j !== updated.lidJid && j !== updated.phoneJid);
+        const nextExcluded = prefs.excludedJids.filter((j) => j !== key && j !== updated.lidJid && j !== updated.phoneJid);
+        if (watchModeRaw === 'watch') nextWatched.push(key);
+        if (watchModeRaw === 'exclude') nextExcluded.push(key);
+        await saveStatusPreferences(pool, userId, {
+          watchedJids: nextWatched,
+          excludedJids: nextExcluded,
+        });
+      }
+      publishWorkerEvent({
+        type: 'contact.updated',
+        userId,
+        sessionId: sessionId || undefined,
+        payload: { contactId: updated.id, primaryJid: updated.primaryJid, statusWatchMode: updated.statusWatchMode },
+      });
+      sendJson(res, 200, { ok: true, contact: updated });
+      return;
+    }
+
+    if (isStatusesList) {
+      const mediaRaw = typeof body.mediaType === 'string' ? body.mediaType.trim() : '';
+      const out = await listStatuses(pool, {
+        userId,
+        mediaType:
+          mediaRaw === 'text' || mediaRaw === 'image' || mediaRaw === 'video' || mediaRaw === 'audio'
+            ? (mediaRaw as StatusMediaType)
+            : undefined,
+        contactQuery: typeof body.contactQuery === 'string' ? body.contactQuery : undefined,
+        includeExpired: Boolean(body.includeExpired),
+        limit: typeof body.limit === 'number' ? body.limit : undefined,
+        offset: typeof body.offset === 'number' ? body.offset : undefined,
+      });
+      sendJson(res, 200, { ok: true, ...out });
+      return;
+    }
+
+    if (isStatusesDownload) {
+      const statusId = typeof body.statusId === 'string' ? body.statusId.trim() : '';
+      if (!statusId) {
+        sendJson(res, 400, { error: 'statusId is required' });
+        return;
+      }
+      const out = await manager.downloadStatusForUser({ userId, sessionId, statusId });
+      if (!out.ok) {
+        sendJson(res, 400, { error: out.error || 'Could not download status' });
+        return;
+      }
+      sendJson(res, 200, { ok: true });
+      return;
+    }
+
+    if (isStatusesPrefs) {
+      const action = typeof body.action === 'string' ? body.action.trim().toLowerCase() : 'get';
+      if (action === 'update') {
+        const resSave = await saveStatusPreferences(pool, userId, body);
+        if (!resSave.ok) {
+          sendJson(res, 400, { error: resSave.error });
+          return;
+        }
+        sendJson(res, 200, { ok: true, preferences: resSave.preferences });
+        return;
+      }
+      const preferences = await getStatusPreferences(pool, userId);
+      sendJson(res, 200, { ok: true, preferences });
+      return;
+    }
+
+    if (isUserSettings) {
+      const action = typeof body.action === 'string' ? body.action.trim().toLowerCase() : 'get';
+      if (action === 'update') {
+        const resSave = await updateUserBotSettings(pool, userId, body);
+        if (!resSave.ok) {
+          sendJson(res, 400, { error: resSave.error });
+          return;
+        }
+        sendJson(res, 200, { ok: true, settings: resSave.settings });
+        return;
+      }
+      const settings = await getUserBotSettings(pool, userId);
+      sendJson(res, 200, { ok: true, settings });
+      return;
+    }
+
+    if (isSchedules) {
+      const action = typeof body.action === 'string' ? body.action.trim().toLowerCase() : 'list';
+      if (action === 'create') {
+        if (!sessionId) {
+          sendJson(res, 400, { error: 'sessionId is required to create a scheduled message' });
+          return;
+        }
+        const to = typeof body.to === 'string' ? body.to.trim() : '';
+        const content = typeof body.content === 'string' ? body.content.trim() : '';
+        const sendAt = typeof body.sendAt === 'string' ? new Date(body.sendAt) : new Date(NaN);
+        const recurrence =
+          body.recurrence === 'daily' || body.recurrence === 'weekly' ? body.recurrence : 'none';
+        if (!to || !content || Number.isNaN(sendAt.getTime())) {
+          sendJson(res, 400, { error: 'to, content, and valid ISO sendAt are required' });
+          return;
+        }
+        const resolved = await resolveOutboundTarget(pool, userId, to);
+        const schedule = await createScheduledMessage(pool, {
+          userId,
+          sessionId,
+          remoteJid: resolved.targetJid,
+          content,
+          sendAt,
+          recurrence,
+        });
+        sendJson(res, 200, { ok: true, schedule });
+        return;
+      }
+      if (action === 'cancel') {
+        const id = typeof body.id === 'string' ? body.id.trim() : '';
+        if (!id) {
+          sendJson(res, 400, { error: 'id is required to cancel a scheduled message' });
+          return;
+        }
+        const cancelled = await cancelScheduledMessage(pool, userId, id);
+        sendJson(res, 200, { ok: true, cancelled });
+        return;
+      }
+      const schedules = await listScheduledMessages(pool, {
+        userId,
+        status: typeof body.status === 'string' ? body.status : undefined,
+        limit: typeof body.limit === 'number' ? body.limit : undefined,
+      });
+      sendJson(res, 200, { ok: true, schedules });
+      return;
+    }
+
+    if (isRetries) {
+      const action = typeof body.action === 'string' ? body.action.trim().toLowerCase() : 'list';
+      if (action === 'retry') {
+        const id = typeof body.id === 'string' ? body.id.trim() : '';
+        if (!id) {
+          sendJson(res, 400, { error: 'id is required' });
+          return;
+        }
+        const upd = await pool.query(
+          `UPDATE bot_failed_messages
+           SET status = 'pending', next_retry_at = NOW(), locked_at = NULL, updated_at = NOW()
+           WHERE id = $1 AND user_id = $2`,
+          [id, userId]
+        );
+        publishWorkerEvent({
+          type: 'queue.updated',
+          userId,
+          payload: { kind: 'retry_requeued', id },
+        });
+        sendJson(res, 200, { ok: true, updated: (upd.rowCount ?? 0) > 0 });
+        return;
+      }
+      if (action === 'cancel') {
+        const id = typeof body.id === 'string' ? body.id.trim() : '';
+        if (!id) {
+          sendJson(res, 400, { error: 'id is required' });
+          return;
+        }
+        const upd = await pool.query(
+          `UPDATE bot_failed_messages
+           SET status = 'cancelled', locked_at = NULL, updated_at = NOW()
+           WHERE id = $1 AND user_id = $2`,
+          [id, userId]
+        );
+        sendJson(res, 200, { ok: true, cancelled: (upd.rowCount ?? 0) > 0 });
+        return;
+      }
+      const listRes = await pool
+        .query<{
+          id: string;
+          session_id: string;
+          remote_jid: string;
+          attempts: number;
+          status: string;
+          last_error: string | null;
+          next_retry_at: Date;
+          created_at: Date;
+        }>(
+          `SELECT id::text AS id, session_id, remote_jid, attempts, status, last_error, next_retry_at, created_at
+           FROM bot_failed_messages
+           WHERE user_id = $1
+           ORDER BY created_at DESC
+           LIMIT 50`,
+          [userId]
+        )
+        .catch(() => ({
+          rows: [] as Array<{
+            id: string;
+            session_id: string;
+            remote_jid: string;
+            attempts: number;
+            status: string;
+            last_error: string | null;
+            next_retry_at: Date;
+            created_at: Date;
+          }>,
+        }));
+      sendJson(res, 200, { ok: true, retries: listRes.rows });
+      return;
+    }
+
+    if (isDiagnostics) {
+      const [connRes, jobsRes, retriesRes, schedRes, lidRes, statusRes] = await Promise.all([
+        pool
+          .query<{
+            status: string;
+            connection_method: string | null;
+            phone_number: string | null;
+            last_error: string | null;
+            last_connected_at: Date | null;
+            last_activity_at: Date | null;
+          }>(
+            `SELECT status, connection_method, phone_number, last_error, last_connected_at, last_activity_at
+             FROM bot_connections WHERE session_id = $1 AND user_id = $2 LIMIT 1`,
+            [sessionId, userId]
+          )
+          .catch(() => ({
+            rows: [] as Array<{
+              status: string;
+              connection_method: string | null;
+              phone_number: string | null;
+              last_error: string | null;
+              last_connected_at: Date | null;
+              last_activity_at: Date | null;
+            }>,
+          })),
+        pool
+          .query<{ pending: string; failed: string }>(
+            `SELECT
+               COUNT(*) FILTER (WHERE status IN ('pending', 'processing'))::text AS pending,
+               COUNT(*) FILTER (WHERE status = 'failed')::text AS failed
+             FROM worker_jobs
+             WHERE payload->>'userId' = $1`,
+            [userId]
+          )
+          .catch(() => ({ rows: [{ pending: '0', failed: '0' }] })),
+        pool
+          .query<{ pending: string; failed: string }>(
+            `SELECT
+               COUNT(*) FILTER (WHERE status IN ('pending', 'processing'))::text AS pending,
+               COUNT(*) FILTER (WHERE status = 'failed')::text AS failed
+             FROM bot_failed_messages WHERE user_id = $1`,
+            [userId]
+          )
+          .catch(() => ({ rows: [{ pending: '0', failed: '0' }] })),
+        pool
+          .query<{ cnt: string }>(
+            `SELECT COUNT(*)::text AS cnt FROM bot_scheduled_messages WHERE user_id = $1 AND status = 'pending'`,
+            [userId]
+          )
+          .catch(() => ({ rows: [{ cnt: '0' }] })),
+        pool
+          .query<{ cnt: string }>(
+            `SELECT COUNT(*)::text AS cnt FROM whatsapp_contacts WHERE user_id = $1 AND resolution_status = 'unresolved_lid'`,
+            [userId]
+          )
+          .catch(() => ({ rows: [{ cnt: '0' }] })),
+        pool
+          .query<{ cnt: string }>(
+            `SELECT COUNT(*)::text AS cnt FROM whatsapp_status_items WHERE user_id = $1 AND expires_at > NOW()`,
+            [userId]
+          )
+          .catch(() => ({ rows: [{ cnt: '0' }] })),
+      ]);
+      const conn = connRes.rows[0] ?? null;
+      sendJson(res, 200, {
+        ok: true,
+        workerVersion: WORKER_VERSION,
+        uptimeSec: Math.floor(process.uptime()),
+        session: {
+          sessionId,
+          dbStatus: conn?.status ?? 'unknown',
+          connectionMethod: conn?.connection_method ?? null,
+          phoneNumber: conn?.phone_number ?? null,
+          lastError: conn?.last_error ?? null,
+          lastConnectedAt: conn?.last_connected_at ?? null,
+          lastActivityAt: conn?.last_activity_at ?? null,
+          liveSocketConnected: manager.isSocketOpen(sessionId),
+        },
+        queues: {
+          pendingJobs: Number(jobsRes.rows[0]?.pending || 0),
+          failedJobs: Number(jobsRes.rows[0]?.failed || 0),
+          pendingRetries: Number(retriesRes.rows[0]?.pending || 0),
+          deadLetterRetries: Number(retriesRes.rows[0]?.failed || 0),
+          pendingScheduled: Number(schedRes.rows[0]?.cnt || 0),
+        },
+        identity: {
+          unresolvedLidCount: Number(lidRes.rows[0]?.cnt || 0),
+        },
+        statuses: {
+          activeLast24h: Number(statusRes.rows[0]?.cnt || 0),
+        },
+        keepAlive: manager.getKeepAliveStatus(),
+        wsStats: getWsStats(),
+        instanceId: getWorkerInstanceId(),
+        leaderLeaseActive: workerLeaseHeld,
+      });
+      return;
+    }
+
+    if (isChannelEnsure) {
+      const waitMs = typeof body.waitMs === 'number' ? Math.max(0, Math.min(8_000, body.waitMs)) : 4_500;
+      const outcome = await manager.ensureSessionOnline(userId, sessionId || undefined, waitMs);
+      recordWorkerActivity({
+        category: 'vercel',
+        summary: `Channel ensure (${outcome.status})`,
+        detail: `${outcome.sessionId ? outcome.sessionId.slice(0, 14) : userId.slice(0, 12)} · recovered=${outcome.recovered}`,
+        status: outcome.ok ? 200 : 400,
+        ok: outcome.ok,
+        durationMs: Date.now() - reqStartedAt,
+      });
+      sendJson(res, 200, {
+        ...outcome,
+        workerVersion: WORKER_VERSION,
+        uptimeSec: Math.floor(process.uptime()),
+        wsStats: getWsStats(),
+      });
       return;
     }
 
@@ -923,17 +1417,26 @@ const server = http.createServer(async (req, res) => {
     let method = body.method;
     let resolvedPhone = normalizeWhatsAppPhone(typeof body.phoneNumber === 'string' ? body.phoneNumber : null);
 
-    if (isReconnect && (!method || !resolvedPhone)) {
-      const savedRes = await pool.query<{ connection_method: string | null; phone_number: string | null }>(
-        `SELECT connection_method, phone_number FROM bot_connections WHERE session_id = $1 LIMIT 1`,
+    if (isReconnect) {
+      const savedRes = await pool.query<{
+        connection_method: string | null;
+        phone_number: string | null;
+        has_creds: boolean;
+      }>(
+        `SELECT connection_method, phone_number, (encrypted_creds IS NOT NULL) AS has_creds
+         FROM bot_connections WHERE session_id = $1 LIMIT 1`,
         [sessionId]
       );
       const saved = savedRes.rows[0];
+      if (!saved?.has_creds) {
+        sendJson(res, 400, { error: 'No saved WhatsApp credentials found. Pair via QR code or pairing code first.' });
+        return;
+      }
       if (!method) {
-        method = saved?.connection_method === 'pairing_code' ? 'pairing_code' : 'qr';
+        method = saved.connection_method === 'pairing_code' ? 'pairing_code' : 'qr';
       }
       if (!resolvedPhone) {
-        resolvedPhone = normalizeWhatsAppPhone(saved?.phone_number);
+        resolvedPhone = normalizeWhatsAppPhone(saved.phone_number);
       }
     }
 
@@ -996,6 +1499,10 @@ server.on('clientError', (err, socket) => {
   socket.end('HTTP/1.1 400 Bad Request\r\n\r\n');
 });
 
+server.on('upgrade', (req, socket, head) => {
+  handleWorkerWebSocketUpgrade(req, socket as import('node:net').Socket, head);
+});
+
 function resolveListenPort(): number {
   const raw = cleanEnv('PORT') || cleanEnv('WORKER_PORT');
   const parsed = Number(raw);
@@ -1030,7 +1537,27 @@ async function verifyNeonAndRestore(): Promise<void> {
       logger.info('Connected to shared Neon database');
 
       await loadOrGenerateWorkerSecrets(pool);
+      await ensureBehaviorTables(pool);
+      await ensurePlatformTables(pool);
       await syncEnvAiProviders(pool);
+      // Coordinate rolling-deploy handoff via Neon lease so only one replica opens WhatsApp sockets at a time
+      const leaseDeadline = Date.now() + 24_000;
+      let leaseRes = await acquireOrRenewWorkerLease(pool, getWorkerInstanceId(), 30_000);
+      while (!leaseRes.acquired && !shuttingDown && Date.now() < leaseDeadline) {
+        logger.info(
+          { currentOwner: leaseRes.currentOwner },
+          'Waiting briefly for previous worker replica to yield leader lease'
+        );
+        await new Promise((r) => setTimeout(r, 1500));
+        leaseRes = await acquireOrRenewWorkerLease(pool, getWorkerInstanceId(), 30_000);
+      }
+      if (!leaseRes.acquired && !shuttingDown) {
+        // Force-take lease if previous replica stalled beyond handoff grace
+        workerLeaseHeld = true;
+      } else {
+        workerLeaseHeld = leaseRes.acquired;
+      }
+
       await syncWorkerRegistrationAndHeartbeat();
       manager.startWatchdog();
       if (!jobPoller) {
@@ -1039,9 +1566,12 @@ async function verifyNeonAndRestore(): Promise<void> {
       recordWorkerActivity({
         category: 'system',
         summary: 'Worker connected to Neon DB & ready',
+        detail: `Instance ${getWorkerInstanceId()} (lease=${workerLeaseHeld})`,
         ok: true,
       });
-      void manager.restoreActiveSessions();
+      if (workerLeaseHeld && !shuttingDown) {
+        void manager.restoreActiveSessions();
+      }
     } catch (err) {
       neonRestoreAttempts += 1;
       const retryDelayMs = Math.min(60_000, 5000 * 2 ** Math.min(neonRestoreAttempts - 1, 3));
@@ -1124,6 +1654,8 @@ async function shutdown() {
     server.closeIdleConnections();
   }
   await manager.shutdownAll();
+  await releaseWorkerLease(pool, getWorkerInstanceId()).catch(() => {});
+  workerLeaseHeld = false;
   await serverClosed;
   await pool.end().catch(() => {});
   process.exit(0);
