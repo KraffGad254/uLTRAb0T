@@ -2460,26 +2460,55 @@ ${sharedStyles}
             <div class="panel-head">
               <div>
                 <h2>Reply Guarantee, Emotion &amp; Adult Persona</h2>
-                <p class="panel-copy">Saved in Neon PostgreSQL across restarts. Direct 1:1 chats default to Always Reply with 0m takeover pause so replies never drop unexpectedly.</p>
+                <p class="panel-copy">Saved in Neon PostgreSQL across restarts. Direct 1:1 chats stay Always / Almost-Always responsive with realistic owner texting simulation and an ON/OFF switch for pausing when you text manually.</p>
               </div>
               <span id="behavior-meta" class="meta-inline">Loading…</span>
             </div>
 
             <form id="behavior-form">
+              <div class="switch-grid" style="margin-bottom:16px">
+                <div class="switch-card">
+                  <div class="switch-copy">
+                    <div class="switch-title">
+                      <span>Pause AI Replies When You Text Someone</span>
+                      <span id="beh-pause-badge" class="switch-state">OFF</span>
+                    </div>
+                    <div class="switch-desc">Turn ON to step the bot back in a chat while you text manually; turn OFF so AI stays responsive everywhere.</div>
+                  </div>
+                  <label class="switch-control" aria-label="Pause AI replies when you text someone">
+                    <input id="beh-pause-takeover" type="checkbox">
+                    <span class="switch-track"></span>
+                  </label>
+                </div>
+                <div class="switch-card">
+                  <div class="switch-copy">
+                    <div class="switch-title">
+                      <span>Human Texting Simulation &amp; Gradual Pauses</span>
+                      <span id="beh-typing-badge" class="switch-state on">ON</span>
+                    </div>
+                    <div class="switch-desc">Shows live WhatsApp typing indicator while thinking, paces delivery like you are typing, and sends gradual natural bubbles.</div>
+                  </div>
+                  <label class="switch-control" aria-label="Human texting simulation and gradual pauses">
+                    <input id="beh-human-typing" type="checkbox" checked>
+                    <span class="switch-track"></span>
+                  </label>
+                </div>
+              </div>
+
               <div class="form-grid">
                 <div class="field">
                   <label for="beh-reply-mode">Reply Policy</label>
                   <select id="beh-reply-mode">
-                    <option value="always_reply">Always Reply in 1:1 DMs (Recommended)</option>
-                    <option value="balanced">Balanced (Skip only clear closures like "bye")</option>
+                    <option value="always_reply">Always Respond in 1:1 DMs (Recommended)</option>
+                    <option value="almost_always">Almost Always Respond (Natural &amp; Responsive)</option>
                     <option value="smart_silence">Smart Silence (Selective)</option>
                   </select>
-                  <p class="field-doc">Controls whether brief messages like "ok" or emojis get a natural warm reply.</p>
+                  <p class="field-doc">Never refuses normal messages. Always / Almost-Always reads prior chat context or learns straight from message #1.</p>
                 </div>
-                <div class="field">
-                  <label for="beh-takeover-mins">Owner Takeover Pause (Minutes)</label>
-                  <input id="beh-takeover-mins" type="number" inputmode="numeric" min="0" max="120" step="1" value="0">
-                  <p class="field-doc">0 = Bot stays ready even when you text from your phone. Set 5–30m to step back.</p>
+                <div class="field" id="beh-takeover-mins-wrap">
+                  <label for="beh-takeover-mins">Pause Duration When You Text (Minutes)</label>
+                  <input id="beh-takeover-mins" type="number" inputmode="numeric" min="0" max="120" step="1" value="10">
+                  <p class="field-doc">Used when "Pause AI Replies When You Text Someone" is ON (e.g. 5–15 min before AI resumes when you go offline).</p>
                 </div>
                 <div class="field">
                   <label for="beh-empathy">Empathy &amp; Subtext Depth</label>
@@ -5528,11 +5557,38 @@ ${sharedPwaScript}
       $("refresh-platform-btn").addEventListener("click", () => runFullRefresh($("refresh-platform-btn")));
     }
 
+    function syncBehaviorSwitchBadges() {
+      const pauseOn = Boolean($("beh-pause-takeover") && $("beh-pause-takeover").checked);
+      const typingOn = Boolean(!$("beh-human-typing") || $("beh-human-typing").checked);
+      if ($("beh-pause-badge")) {
+        $("beh-pause-badge").textContent = pauseOn ? "ON" : "OFF";
+        $("beh-pause-badge").className = "switch-state" + (pauseOn ? " on" : "");
+      }
+      if ($("beh-typing-badge")) {
+        $("beh-typing-badge").textContent = typingOn ? "ON" : "OFF";
+        $("beh-typing-badge").className = "switch-state" + (typingOn ? " on" : "");
+      }
+      if ($("beh-takeover-mins")) {
+        $("beh-takeover-mins").disabled = !pauseOn;
+      }
+    }
+
     function applyBehaviorToForm(cfg) {
       if (!cfg) return;
       behaviorConfig = cfg;
-      $("beh-reply-mode").value = cfg.replyMode || "always_reply";
-      $("beh-takeover-mins").value = String(Number.isFinite(cfg.manualTakeoverPauseMinutes) ? cfg.manualTakeoverPauseMinutes : 0);
+      const modeVal = cfg.replyMode === "balanced" ? "almost_always" : (cfg.replyMode || "always_reply");
+      $("beh-reply-mode").value = modeVal;
+      if ($("beh-pause-takeover")) {
+        $("beh-pause-takeover").checked = Boolean(cfg.pauseOnOwnerTakeover);
+      }
+      if ($("beh-human-typing")) {
+        $("beh-human-typing").checked = cfg.humanTypingSimulation !== false;
+      }
+      $("beh-takeover-mins").value = String(
+        Number.isFinite(cfg.manualTakeoverPauseMinutes) && cfg.manualTakeoverPauseMinutes > 0
+          ? cfg.manualTakeoverPauseMinutes
+          : 10
+      );
       $("beh-empathy").value = cfg.empathyLevel || "high";
       $("beh-gender").value = cfg.personaGender || "neutral";
       $("beh-custom-gender").value = cfg.personaCustomGender || "";
@@ -5548,9 +5604,11 @@ ${sharedPwaScript}
       $("beh-checkin-on").checked = cfg.emotionalCheckInEnabled !== false;
       $("beh-flirt-on").checked = Boolean(cfg.flirtEnabled);
       $("beh-reminders-on").checked = cfg.remindersEnabled !== false;
+      syncBehaviorSwitchBadges();
       if ($("behavior-meta")) {
         const flirtTxt = cfg.flirtEnabled && cfg.flirtLevel !== "off" ? ("Flirt: " + cfg.flirtLevel) : "Flirt off";
-        $("behavior-meta").textContent = String(cfg.replyMode || "always_reply").replaceAll("_", " ") + " · " + flirtTxt;
+        const pauseTxt = cfg.pauseOnOwnerTakeover ? ("Pause on text: " + (cfg.manualTakeoverPauseMinutes || 10) + "m") : "Never pauses";
+        $("behavior-meta").textContent = String(modeVal).replaceAll("_", " ") + " · " + pauseTxt + " · " + flirtTxt;
       }
     }
 
@@ -5741,6 +5799,12 @@ ${sharedPwaScript}
       } catch {}
     }
 
+    if ($("beh-pause-takeover")) {
+      $("beh-pause-takeover").addEventListener("change", syncBehaviorSwitchBadges);
+    }
+    if ($("beh-human-typing")) {
+      $("beh-human-typing").addEventListener("change", syncBehaviorSwitchBadges);
+    }
     if ($("beh-gender")) {
       $("beh-gender").addEventListener("change", () => {
         $("beh-custom-gender-wrap").classList.toggle("hidden", $("beh-gender").value !== "custom");
@@ -5767,13 +5831,17 @@ ${sharedPwaScript}
           notice("behavior-notice", "Adult persona age must be blank or between 18 and 99.", true);
           return;
         }
+        const pauseOn = Boolean($("beh-pause-takeover") && $("beh-pause-takeover").checked);
+        const minsVal = Math.max(1, Math.min(120, Number($("beh-takeover-mins").value) || 10));
         setButtonLoading("save-behavior-btn", true, "Saving…");
         try {
           const res = await api("/admin/api/behavior/save", {
             method: "POST",
             body: {
               replyMode: $("beh-reply-mode").value,
-              manualTakeoverPauseMinutes: Number($("beh-takeover-mins").value) || 0,
+              pauseOnOwnerTakeover: pauseOn,
+              manualTakeoverPauseMinutes: minsVal,
+              humanTypingSimulation: Boolean(!$("beh-human-typing") || $("beh-human-typing").checked),
               smartSilenceInGroupsOnly: $("beh-groups-silence").checked,
               memoryLearningEnabled: $("beh-memory-on").checked,
               emotionTrackingEnabled: $("beh-emotion-on").checked,
@@ -5791,8 +5859,8 @@ ${sharedPwaScript}
             }
           });
           if (res.config) applyBehaviorToForm(res.config);
-          notice("behavior-notice", "Persona, emotion intelligence, and reply settings saved to Neon.", false);
-          showToast("Updated bot persona & emotion settings", false);
+          notice("behavior-notice", "Persona, reply responsiveness, texting simulation, and emotion settings saved to Neon.", false);
+          showToast("Updated bot persona & reply settings", false);
         } catch (err) {
           notice("behavior-notice", err.message || "Could not save behavior settings.", true);
         } finally {

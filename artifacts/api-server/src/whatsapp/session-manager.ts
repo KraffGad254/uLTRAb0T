@@ -18,6 +18,7 @@ import { resolveLogLevel } from '../lib/logger.js';
 import { getGlobalFeatureFlags } from './feature-flags.js';
 import { inspectEncryptedCredsStatus, useNeonAuthState } from './neon-auth-state.js';
 import {
+  checkAiReplyEligibility,
   detectImageIntent,
   generateClientAiReply,
   generateOrEditImageBuffer,
@@ -25,6 +26,7 @@ import {
   synthesizeSpeechBuffer,
   transcribeAudioBuffer,
   type MultimodalImagePart,
+  type OwnerPresenceContext,
 } from './ai-router.js';
 import { buildVCard, extractDocumentText, parseVCardSummary, resolveMediaPayload } from './media-utils.js';
 import { recordWorkerActivity } from './worker-activity.js';
@@ -417,6 +419,9 @@ export class WhatsAppSessionManager {
   private recentMessages = new Map<string, Map<string, WAMessage>>();
   private recentBotSentIds = new Map<string, Set<string>>();
   private manualTakeoverUntil = new Map<string, number>();
+  private lastOwnerSessionActivityAt = new Map<string, number>();
+  private lastOwnerChatActivityAt = new Map<string, number>();
+  private ownerPresenceState = new Map<string, { state: 'online' | 'away'; at: number }>();
   private pendingTextBatches = new Map<string, PendingTextBatch>();
   private callReplyCooldowns = new Map<string, number>();
   private cachedVersion: WAVersion | null = null;
@@ -469,7 +474,7 @@ export class WhatsAppSessionManager {
     return Boolean(this.recentBotSentIds.get(sessionId)?.has(messageId));
   }
 
-  private markManualTakeover(sessionId: string, remoteJid: string, durationMs = 15 * 60 * 1000) {
+  private markManualTakeover(sessionId: string, remoteJid: string, durationMs = 10 * 60 * 1000) {
     const key = `${sessionId}::${remoteJid}`;
     const now = Date.now();
     this.manualTakeoverUntil.set(key, now + durationMs);
@@ -483,6 +488,10 @@ export class WhatsAppSessionManager {
     }
   }
 
+  private clearManualTakeover(sessionId: string, remoteJid: string) {
+    this.manualTakeoverUntil.delete(`${sessionId}::${remoteJid}`);
+  }
+
   private isUnderManualTakeover(sessionId: string, remoteJid: string): boolean {
     const key = `${sessionId}::${remoteJid}`;
     const exp = this.manualTakeoverUntil.get(key);
@@ -492,6 +501,42 @@ export class WhatsAppSessionManager {
       return false;
     }
     return true;
+  }
+
+  private getOwnerPresenceContext(sessionId: string, remoteJid: string): OwnerPresenceContext {
+    const now = Date.now();
+    const lastAny = this.lastOwnerSessionActivityAt.get(sessionId) ?? null;
+    const lastChat = this.lastOwnerChatActivityAt.get(`${sessionId}::${remoteJid}`) ?? null;
+    const pres = this.ownerPresenceState.get(sessionId);
+    const idleMinutes = lastAny !== null ? Math.max(0, Math.floor((now - lastAny) / 60_000)) : null;
+
+    let state: OwnerPresenceContext['state'] = 'unknown';
+    if (pres && now - pres.at < 10 * 60_000) {
+      state = pres.state;
+    } else if (idleMinutes !== null) {
+      state = idleMinutes < 3 ? 'online' : 'away';
+    } else {
+      state = 'away';
+    }
+
+    return {
+      state,
+      idleMinutes,
+      ownerTextedRecentlyInChat: Boolean(lastChat !== null && now - lastChat < 10 * 60_000),
+    };
+  }
+
+  private splitNaturalReplyBubbles(text: string): string[] {
+    const trimmed = text.trim();
+    if (!trimmed || trimmed.length > 600 || !trimmed.includes('\n\n')) return [trimmed];
+    if (/https?:\/\//i.test(trimmed) || /^[-*•]\s|^\d+\.\s/m.test(trimmed)) return [trimmed];
+    const parts = trimmed
+      .split(/\n{2,}/)
+      .map((p) => p.trim())
+      .filter(Boolean);
+    if (parts.length < 2 || parts.length > 3) return [trimmed];
+    if (parts.some((p) => p.length < 4 || p.length > 280)) return [trimmed];
+    return parts;
   }
 
   private pruneCallCooldowns() {
@@ -2410,16 +2455,22 @@ export class WhatsAppSessionManager {
 
               if (isSelfChat) return;
 
+              const now = Date.now();
+              this.lastOwnerSessionActivityAt.set(params.sessionId, now);
+              this.lastOwnerChatActivityAt.set(`${params.sessionId}::${canonicalJid}`, now);
+
               const behaviorCfg = await getBehaviorConfig(this.pool).catch(() => null);
-              const pauseMins = behaviorCfg?.manualTakeoverPauseMinutes ?? 0;
-              if (pauseMins > 0) {
+              if (behaviorCfg?.pauseOnOwnerTakeover) {
+                const pauseMins = Math.max(1, behaviorCfg.manualTakeoverPauseMinutes || 10);
                 this.markManualTakeover(params.sessionId, canonicalJid, pauseMins * 60 * 1000);
                 recordWorkerActivity({
                   category: 'whatsapp',
                   summary: `Owner active in chat (${normalizeBareJid(canonicalJid) || canonicalJid})`,
-                  detail: `Bot paused for ${pauseMins}m so owner has full control`,
+                  detail: `Bot paused for ${pauseMins}m because "Pause AI when you text" is ON`,
                   ok: true,
                 });
+              } else {
+                this.clearManualTakeover(params.sessionId, canonicalJid);
               }
               await this.pool
                 .query(
@@ -2626,6 +2677,25 @@ export class WhatsAppSessionManager {
               call,
             });
           });
+        }
+      });
+
+      sock.ev.on('presence.update', (ev) => {
+        if (this.sockets.get(params.sessionId) !== sock || this.manualDisconnects.has(params.sessionId)) return;
+        const ownBare = normalizeBareJid(sock.user?.id);
+        const ownLid = normalizeBareJid(sock.user?.lid);
+        const evBare = normalizeBareJid(ev?.id);
+        if (!evBare || (evBare !== ownBare && evBare !== ownLid)) return;
+        const presValues = ev.presences ? Object.values(ev.presences) : [];
+        const active = presValues.some(
+          (p) => p?.lastKnownPresence === 'available' || p?.lastKnownPresence === 'composing' || p?.lastKnownPresence === 'recording'
+        );
+        const away = presValues.some((p) => p?.lastKnownPresence === 'unavailable');
+        if (active) {
+          this.ownerPresenceState.set(params.sessionId, { state: 'online', at: Date.now() });
+          this.lastOwnerSessionActivityAt.set(params.sessionId, Date.now());
+        } else if (away) {
+          this.ownerPresenceState.set(params.sessionId, { state: 'away', at: Date.now() });
         }
       });
 
@@ -3178,8 +3248,15 @@ export class WhatsAppSessionManager {
     const userPrefix = userSettings?.commandPrefix || '.';
     const cmdTokens = extractCommandTokens(aiPromptText, userPrefix);
     const isExplicitCmd = cmdTokens.isCommand || /^[0-9]$/.test(aiPromptText.trim());
+    const currentBehavior = await getBehaviorConfig(this.pool).catch(() => null);
 
-    if (!isExplicitCmd && this.isUnderManualTakeover(params.sessionId, canonicalRemoteJid)) {
+    if (!isExplicitCmd && currentBehavior?.pauseOnOwnerTakeover && this.isUnderManualTakeover(params.sessionId, canonicalRemoteJid)) {
+      recordWorkerActivity({
+        category: 'whatsapp',
+        summary: `AI paused for owner chat (${normalizeBareJid(canonicalRemoteJid) || canonicalRemoteJid})`,
+        detail: 'Skipping auto-reply while owner takeover pause is active',
+        ok: true,
+      });
       return;
     }
 
@@ -3411,10 +3488,48 @@ export class WhatsAppSessionManager {
       }
     }
 
-    if (!isGroup) {
+    const alternateJids = Array.from(
+      new Set([params.remoteJid, chatIdentity.lidJid, chatIdentity.phoneJid, params.rawMessage.key.remoteJid].filter((v): v is string => Boolean(v)))
+    );
+
+    const eligibility = await checkAiReplyEligibility(this.pool, {
+      userId: params.userId,
+      sessionId: params.sessionId,
+      remoteJid: canonicalRemoteJid,
+      text: aiPromptText,
+      isBotMentioned: params.isBotMentioned,
+      quotedParticipant: params.extracted.quotedContext?.participant,
+      hasMedia: Boolean(mediaParts?.length || documentContext),
+      alternateJids,
+    });
+    if (!eligibility.eligible) {
+      recordWorkerActivity({
+        category: 'whatsapp',
+        summary: `Reply skipped (${params.sessionId.slice(0, 12)})`,
+        detail: eligibility.reason || 'Ineligible for AI reply',
+        ok: true,
+      });
+      return;
+    }
+
+    const simulateHuman = !isGroup && eligibility.behaviorCfg.humanTypingSimulation;
+    if (simulateHuman) {
+      const readPauseMs = Math.min(600, 220 + aiPromptText.length * 4);
+      await new Promise((r) => setTimeout(r, readPauseMs));
       await params.sock.sendPresenceUpdate('composing', canonicalRemoteJid).catch(() => {});
     }
 
+    let typingHeartbeat: NodeJS.Timeout | null = null;
+    if (simulateHuman) {
+      typingHeartbeat = setInterval(() => {
+        if (this.sockets.get(params.sessionId) === params.sock && !this.manualDisconnects.has(params.sessionId)) {
+          void params.sock.sendPresenceUpdate('composing', canonicalRemoteJid).catch(() => {});
+        }
+      }, 4500);
+      typingHeartbeat.unref();
+    }
+
+    const genStartedAt = Date.now();
     let reply: string | null = null;
     try {
       reply = await generateClientAiReply(this.pool, {
@@ -3428,53 +3543,113 @@ export class WhatsAppSessionManager {
         quotedContext: params.extracted.quotedContext,
         mediaParts,
         documentContext,
+        alternateJids,
+        ownerStatus: this.getOwnerPresenceContext(params.sessionId, canonicalRemoteJid),
       });
-    } finally {
-      if (!isGroup) {
+    } catch (err) {
+      if (typingHeartbeat) {
+        clearInterval(typingHeartbeat);
+        typingHeartbeat = null;
+      }
+      if (simulateHuman) {
         await params.sock.sendPresenceUpdate('paused', canonicalRemoteJid).catch(() => {});
       }
+      throw err;
     }
 
     const trimmed = reply?.trim();
-    if (!trimmed) return;
+    if (!trimmed) {
+      if (typingHeartbeat) {
+        clearInterval(typingHeartbeat);
+        typingHeartbeat = null;
+      }
+      if (simulateHuman) {
+        await params.sock.sendPresenceUpdate('paused', canonicalRemoteJid).catch(() => {});
+      }
+      return;
+    }
 
     const sendOpts = isGroup ? { quoted: params.rawMessage } : undefined;
+    const sendWithJidFallback = async (payload: { text: string } | { audio: Buffer; mimetype: string; ptt: boolean }) => {
+      try {
+        return await params.sock.sendMessage(canonicalRemoteJid, payload, sendOpts);
+      } catch (primaryErr) {
+        if (params.remoteJid && params.remoteJid !== canonicalRemoteJid) {
+          return await params.sock.sendMessage(params.remoteJid, payload, sendOpts);
+        }
+        throw primaryErr;
+      }
+    };
+
     try {
       const wantsVoiceReply =
         params.extracted.kind === 'media' && params.extracted.mediaKind === 'audio' && /\b(voice|audio reply|speak)\b/i.test(aiPromptText);
+
+      if (simulateHuman) {
+        const elapsedMs = Date.now() - genStartedAt;
+        const targetTypingMs = Math.min(2200, Math.max(600, 350 + trimmed.length * 16));
+        const extraDelayMs = Math.max(0, targetTypingMs - elapsedMs);
+        if (extraDelayMs > 0) {
+          await new Promise((r) => setTimeout(r, extraDelayMs));
+        }
+      }
+
       if (wantsVoiceReply) {
         const ttsBuf = await synthesizeSpeechBuffer(this.pool, trimmed);
         if (ttsBuf) {
-          const ttsSent = await params.sock
-            .sendMessage(canonicalRemoteJid, { audio: ttsBuf, mimetype: 'audio/ogg; codecs=opus', ptt: true }, sendOpts)
-            .catch(() => undefined);
+          const ttsSent = await sendWithJidFallback({ audio: ttsBuf, mimetype: 'audio/ogg; codecs=opus', ptt: true }).catch(() => undefined);
           this.rememberBotSentId(params.sessionId, ttsSent?.key?.id);
         }
       }
-      const sent = await params.sock.sendMessage(canonicalRemoteJid, { text: trimmed }, sendOpts);
-      if (sent) this.rememberRecentMessage(params.sessionId, sent);
-      const outId = sent?.key?.id || `out_${Date.now()}`;
-      this.rememberBotSentId(params.sessionId, outId);
-      await this.pool.query(
-        `INSERT INTO bot_messages (user_id, session_id, remote_jid, wa_message_id, direction, content)
-         VALUES ($1, $2, $3, $4, 'outbound', $5)
-         ON CONFLICT (session_id, wa_message_id, direction) DO NOTHING`,
-        [params.userId, params.sessionId, canonicalRemoteJid, outId, trimmed]
-      );
-      publishWorkerEvent({
-        type: 'message.outbound',
-        userId: params.userId,
-        sessionId: params.sessionId,
-        payload: { remoteJid: canonicalRemoteJid, waMessageId: outId, preview: trimmed.slice(0, 140) },
-      });
+
+      const bubbles = simulateHuman && !wantsVoiceReply ? this.splitNaturalReplyBubbles(trimmed) : [trimmed];
+      for (let i = 0; i < bubbles.length; i++) {
+        const bubbleText = bubbles[i];
+        if (i > 0 && simulateHuman) {
+          await params.sock.sendPresenceUpdate('composing', canonicalRemoteJid).catch(() => {});
+          const betweenMs = Math.min(1300, 620 + bubbleText.length * 12);
+          await new Promise((r) => setTimeout(r, betweenMs));
+        }
+        const sent = await sendWithJidFallback({ text: bubbleText });
+        if (sent) this.rememberRecentMessage(params.sessionId, sent);
+        const outId = sent?.key?.id || `out_${Date.now()}_${i}`;
+        this.rememberBotSentId(params.sessionId, outId);
+        await this.pool.query(
+          `INSERT INTO bot_messages (user_id, session_id, remote_jid, wa_message_id, direction, content)
+           VALUES ($1, $2, $3, $4, 'outbound', $5)
+           ON CONFLICT (session_id, wa_message_id, direction) DO NOTHING`,
+          [params.userId, params.sessionId, canonicalRemoteJid, outId, bubbleText]
+        );
+        publishWorkerEvent({
+          type: 'message.outbound',
+          userId: params.userId,
+          sessionId: params.sessionId,
+          payload: { remoteJid: canonicalRemoteJid, waMessageId: outId, preview: bubbleText.slice(0, 140) },
+        });
+      }
     } catch (err) {
+      const errMsg = err instanceof Error ? err.message : 'Send failed';
+      recordWorkerActivity({
+        category: 'whatsapp',
+        summary: `WhatsApp send failed (${params.sessionId.slice(0, 12)})`,
+        detail: errMsg.slice(0, 180),
+        ok: false,
+      });
       await this.queueFailedOutboundMessage({
         userId: params.userId,
         sessionId: params.sessionId,
         remoteJid: canonicalRemoteJid,
         content: trimmed,
-        errorMessage: err instanceof Error ? err.message : 'Send failed',
+        errorMessage: errMsg,
       });
+    } finally {
+      if (typingHeartbeat) {
+        clearInterval(typingHeartbeat);
+        typingHeartbeat = null;
+      }
+      if (simulateHuman) {
+        await params.sock.sendPresenceUpdate('paused', canonicalRemoteJid).catch(() => {});
+      }
     }
   }
 

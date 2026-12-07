@@ -622,6 +622,9 @@ function detectLanguageAndToneCue(text: string): string {
 const LOW_VALUE_ACK_REGEX =
   /^(?:ok(?:ay)?|k+|kk+|alright|aight|cool|nice|great|awesome|noted|got it|bet|word|true|facts|yep|yeah|yup|nah|nope|lol|lmao|haha+|hehe+|thanks|thank you|thx|ty|tysm|appreciate it|asante(?: sana)?|shukran|sawa|poa|fiti|karibu|bye+|cya|see ya|later|good ?night|gn|good ?morning|gm)[.!~🙏👍👌❤️🔥😂🤣💯😊🫡]*$/i;
 
+const TERMINAL_CLOSURE_REGEX =
+  /^(?:bye+|good ?bye|cya|see ya|talk later|ttyl|good ?night|gn|sleep well|sweet dreams)[.!~🙏❤️👋😴]*$/i;
+
 const QUESTION_OR_ACTION_REGEX =
   /[?]|(?:\b(?:how|what|when|where|why|who|which|can|could|would|will|please|pls|help|send|tell|give|show|explain|check|price|cost|quote|edit|make|find|search|book|order|schedule)\b)/i;
 
@@ -654,17 +657,21 @@ export function shouldStaySilent(params: {
     return true;
   }
 
-  // Never silently drop 1:1 direct messages unless admin explicitly turns on Smart Silence for DMs
+  // Always Reply or Group-Only Smart Silence: never silently drop 1:1 direct messages
   if (replyMode === 'always_reply' || (params.smartSilenceInGroupsOnly !== false && !params.isGroup)) {
+    return false;
+  }
+
+  // Almost Always / Balanced: respond to almost everything in 1:1 DMs, skipping only duplicate closing goodbyes
+  if (replyMode === 'almost_always' || replyMode === 'balanced') {
+    if (params.lastAssistantMessage && TERMINAL_CLOSURE_REGEX.test(trimmed)) {
+      return true;
+    }
     return false;
   }
 
   if (replyMode === 'smart_silence' && params.lastAssistantMessage && isAck) {
     return true;
-  }
-
-  if (replyMode === 'balanced' && params.lastAssistantMessage && isPureEmojiOrPunct) {
-    return false;
   }
 
   return false;
@@ -674,6 +681,35 @@ export function isSilentModelOutput(reply: string | undefined | null): boolean {
   if (!reply) return true;
   const normalized = reply.trim().replace(/^[`"'*\s]+|[`"'*\s]+$/g, '').toUpperCase();
   return normalized === '[SILENT]' || normalized === 'SILENT' || normalized === '[NO_REPLY]' || normalized === 'NO_REPLY';
+}
+
+function extractChoiceText(choice: unknown): string {
+  if (!choice || typeof choice !== 'object') return '';
+  const c = choice as {
+    message?: { content?: unknown; refusal?: unknown };
+    text?: unknown;
+  };
+  const rawContent = c.message?.content;
+  if (typeof rawContent === 'string') {
+    return rawContent.trim();
+  }
+  if (Array.isArray(rawContent)) {
+    const joined = rawContent
+      .map((part) => {
+        if (typeof part === 'string') return part;
+        if (part && typeof part === 'object' && 'text' in part && typeof (part as { text?: unknown }).text === 'string') {
+          return (part as { text: string }).text;
+        }
+        return '';
+      })
+      .join('\n')
+      .trim();
+    if (joined) return joined;
+  }
+  if (typeof c.text === 'string' && c.text.trim()) {
+    return c.text.trim();
+  }
+  return '';
 }
 
 const VIBE_DESCRIPTIONS: Record<string, string> = {
@@ -823,6 +859,7 @@ async function learnContactInsightsAsync(
     sessionId: string;
     remoteJid: string;
     userText: string;
+    isFirstContact?: boolean;
     emotion: EmotionalSubtextResult;
     behavior: WorkerBehaviorConfig;
     provider?: {
@@ -851,7 +888,8 @@ async function learnContactInsightsAsync(
   let llmMasked: boolean | undefined;
   let llmMaskedNote: string | undefined;
 
-  if (params.provider && params.userText.trim().length >= 16) {
+  const minLlmChars = params.isFirstContact ? 5 : 14;
+  if (params.provider && params.userText.trim().length >= minLlmChars) {
     try {
       let apiKey = '';
       if (params.provider.encrypted_api_key) {
@@ -1015,6 +1053,166 @@ export type MultimodalImagePart = {
   image_url: { url: string };
 };
 
+export type OwnerPresenceContext = {
+  state: 'online' | 'away' | 'unknown';
+  idleMinutes: number | null;
+  ownerTextedRecentlyInChat?: boolean;
+};
+
+export async function checkAiReplyEligibility(
+  pool: Pool,
+  params: {
+    userId: string;
+    sessionId: string;
+    remoteJid: string;
+    text: string;
+    isBotMentioned?: boolean;
+    quotedParticipant?: string;
+    hasMedia?: boolean;
+    alternateJids?: string[];
+  }
+): Promise<{ eligible: boolean; reason?: string; behaviorCfg: WorkerBehaviorConfig }> {
+  const isGroup = params.remoteJid.endsWith('@g.us');
+  const [userRes, cfgRes, subRes, globalFlags, behaviorCfg, userSettings] = await Promise.all([
+    pool.query<{ role: string; status: string }>(`SELECT role, status FROM users WHERE id = $1 LIMIT 1`, [params.userId]),
+    pool.query<PersonalityRow>(`SELECT * FROM bot_personalities WHERE user_id = $1 LIMIT 1`, [params.userId]),
+    pool.query<{ status: string; trial_ends_at: Date | null; current_period_end: Date | null }>(
+      `SELECT status, trial_ends_at, current_period_end FROM subscriptions WHERE user_id = $1 LIMIT 1`,
+      [params.userId]
+    ),
+    getGlobalFeatureFlags(pool),
+    getBehaviorConfig(pool),
+    getUserBotSettings(pool, params.userId),
+  ]);
+
+  const userRow = userRes.rows[0];
+  if (!userRow || userRow.status !== 'active') {
+    return { eligible: false, reason: 'User account is not active', behaviorCfg };
+  }
+
+  const cfg: PersonalityRow | undefined = cfgRes.rows[0];
+  if (cfg && (!cfg.auto_reply_enabled || cfg.emergency_stop)) {
+    return {
+      eligible: false,
+      reason: cfg.emergency_stop ? 'Emergency stop enabled' : 'Auto-reply disabled in personality settings',
+      behaviorCfg,
+    };
+  }
+  if (isGroup && !(cfg?.enable_group_replies ?? false)) {
+    return { eligible: false, reason: 'Group replies disabled', behaviorCfg };
+  }
+
+  const studioRules = parseWorkerStudioRules(cfg?.personality_studio);
+  const senderDigits = normalizePhoneMatchVariants(params.remoteJid);
+  if (studioRules?.automationRules?.ignoreNumbers?.length) {
+    const ignored = studioRules.automationRules.ignoreNumbers.some((entry) => {
+      const variants = normalizePhoneMatchVariants(String(entry));
+      for (const v of variants) {
+        if (senderDigits.has(v)) return true;
+      }
+      return false;
+    });
+    if (ignored) return { eligible: false, reason: 'Contact is in ignoreNumbers list', behaviorCfg };
+  }
+
+  if (studioRules?.automationRules?.quietHoursEnabled) {
+    if (
+      isWithinQuietHours(
+        studioRules.automationRules.quietStart,
+        studioRules.automationRules.quietEnd,
+        studioRules.automationRules.timeZone
+      )
+    ) {
+      return { eligible: false, reason: 'Within configured quiet hours', behaviorCfg };
+    }
+  }
+
+  const barePhoneKey = params.remoteJid.split('@')[0];
+  const contactOverride =
+    studioRules?.contactOverrides?.[params.remoteJid] ?? studioRules?.contactOverrides?.[barePhoneKey];
+  if (contactOverride?.paused === true) {
+    return { eligible: false, reason: 'Contact auto-reply is paused', behaviorCfg };
+  }
+
+  const groupRule = isGroup ? studioRules?.groupInstructions?.[params.remoteJid] : undefined;
+  if (isGroup && groupRule) {
+    if (groupRule.autoReply === false) {
+      return { eligible: false, reason: 'Group auto-reply disabled', behaviorCfg };
+    }
+    if (groupRule.onlyWhenMentioned === true) {
+      const botMentionByName = cfg?.bot_name
+        ? params.text.toLowerCase().includes(`@${cfg.bot_name.toLowerCase()}`)
+        : false;
+      if (!params.isBotMentioned && !botMentionByName) {
+        return { eligible: false, reason: 'Group requires bot mention', behaviorCfg };
+      }
+    }
+  }
+
+  const sub = subRes.rows[0];
+  const now = Date.now();
+  const allowed =
+    userRow.role === 'admin' ||
+    !sub ||
+    sub.status === 'free' ||
+    sub.status === 'pending_trial' ||
+    (sub.status === 'trialing' && (!sub.trial_ends_at || sub.trial_ends_at.getTime() > now)) ||
+    (sub.status === 'active' && (!sub.current_period_end || sub.current_period_end.getTime() > now));
+  if (!allowed) {
+    return { eligible: false, reason: `Subscription status: ${sub?.status || 'expired'}`, behaviorCfg };
+  }
+
+  if (globalFlags.maintenanceMode || !globalFlags.aiRepliesEnabled || !globalFlags.autoReplyEnabled) {
+    return { eligible: false, reason: 'AI replies paused by global admin switch', behaviorCfg };
+  }
+
+  if (!userSettings.aiEnabled || !userSettings.autoReplyEnabled) {
+    return { eligible: false, reason: 'AI/auto-reply disabled in user bot settings', behaviorCfg };
+  }
+
+  const raw = params.text.trim();
+  const prefix = userSettings.commandPrefix || cfg?.command_prefix || '.';
+  const escapedPrefix = prefix.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+  const isRecapCommand = new RegExp(`^(?:${escapedPrefix}(?:recap|summary)|\\/recap)\\b`, 'i').test(raw);
+  if (!isRecapCommand && isGroup && !params.isBotMentioned) {
+    const jids = Array.from(new Set([params.remoteJid, ...(params.alternateJids ?? [])].filter(Boolean)));
+    const lastRes = await pool
+      .query<{ direction: string; content: string }>(
+        `SELECT direction, content
+         FROM bot_messages
+         WHERE user_id = $1 AND remote_jid = ANY($2::text[])
+         ORDER BY created_at DESC
+         LIMIT 6`,
+        [params.userId, jids]
+      )
+      .catch(() => ({ rows: [] as Array<{ direction: string; content: string }> }));
+    const hist = lastRes.rows.reverse().map((r) => ({
+      role: r.direction === 'inbound' ? ('user' as const) : ('assistant' as const),
+      content: r.content,
+    }));
+    const emo = analyzeEmotionalSubtext(raw, hist);
+    const lastOut = [...hist].reverse().find((m) => m.role === 'assistant')?.content;
+    if (
+      shouldStaySilent({
+        text: raw,
+        isGroup,
+        isBotMentioned: params.isBotMentioned,
+        quotedParticipant: params.quotedParticipant,
+        lastAssistantMessage: lastOut,
+        hasMedia: params.hasMedia,
+        commandPrefix: prefix,
+        replyMode: behaviorCfg.replyMode,
+        smartSilenceInGroupsOnly: behaviorCfg.smartSilenceInGroupsOnly,
+        hasEmotionalSubtext: emo.maskedPain || emo.dayMood === 'rough' || emo.dayMood === 'stressed',
+      })
+    ) {
+      return { eligible: false, reason: 'Smart silence skipped passive group chatter', behaviorCfg };
+    }
+  }
+
+  return { eligible: true, behaviorCfg };
+}
+
 export async function generateClientAiReply(
   pool: Pool,
   params: {
@@ -1028,6 +1226,8 @@ export async function generateClientAiReply(
     quotedContext?: { participant?: string; stanzaId?: string; text?: string };
     mediaParts?: MultimodalImagePart[];
     documentContext?: string;
+    alternateJids?: string[];
+    ownerStatus?: OwnerPresenceContext;
   }
 ): Promise<string | null> {
   const isGroup = params.remoteJid.endsWith('@g.us');
@@ -1342,10 +1542,15 @@ export async function generateClientAiReply(
     pool.query<{ direction: string; content: string }>(
       `SELECT direction, content
        FROM bot_messages
-       WHERE user_id = $1 AND remote_jid = $2 AND wa_message_id <> $3
+       WHERE user_id = $1 AND remote_jid = ANY($2::text[]) AND wa_message_id <> $3
        ORDER BY created_at DESC
        LIMIT $4`,
-      [params.userId, params.remoteJid, params.messageId, historyLimit]
+      [
+        params.userId,
+        Array.from(new Set([params.remoteJid, ...(params.alternateJids ?? [])].filter(Boolean))),
+        params.messageId,
+        historyLimit,
+      ]
     ),
     isRecapCommand ? Promise.resolve([] as string[]) : fetchOwnerVoiceSamples(pool, params.userId),
   ]);
@@ -1400,7 +1605,32 @@ export async function generateClientAiReply(
     contactFlirtOverride: globalFlags.flirtFeatureEnabled ? contactProfile?.flirtOverride ?? null : 'off',
   });
   const memoryBlock = buildContactMemoryBlock(contactProfile, emotionAnalysis, behaviorCfg);
-  const allowSilentToken = isGroup || behaviorCfg.replyMode === 'smart_silence';
+  const allowSilentToken =
+    isGroup || (behaviorCfg.replyMode === 'smart_silence' && !behaviorCfg.smartSilenceInGroupsOnly);
+
+  const ownerAvailabilityLine = (() => {
+    const st = params.ownerStatus;
+    if (!st) return '';
+    if (st.ownerTextedRecentlyInChat) {
+      return 'Owner Activity: You (the owner) also texted in this chat recently—read those manual outbound messages above carefully and continue seamlessly without repeating or contradicting them.';
+    }
+    if (st.state === 'away' || st.idleMinutes === null || st.idleMinutes >= 3) {
+      return 'Owner Availability: The owner is currently offline/away from WhatsApp—respond promptly, warmly, and naturally as them so the contact is never left waiting.';
+    }
+    return '';
+  })();
+
+  const firstContactOrContinuityLine =
+    history.length === 0
+      ? [
+          'First-Contact Live Learning: There are no earlier messages above yet. Immediately read this person\'s first text closely—notice their language/slang, punctuation, emoji density, pacing, warmth, and emotional subtext—and mirror a natural human response that fits them right away.',
+          cfg.welcome_message
+            ? `First-Contact Welcome Guidance: Incorporate this welcome style naturally: "${cfg.welcome_message}"`
+            : '',
+        ]
+          .filter(Boolean)
+          .join('\n')
+      : 'Conversation Continuity: Read ALL prior messages above carefully (both theirs and yours/the owner\'s) so you pick up exact context, remember what was just discussed, and keep a natural, gradual flow without resetting the conversation.';
 
   const systemContent = [
     `Bot Name: ${cfg.bot_name}`,
@@ -1408,9 +1638,8 @@ export async function generateClientAiReply(
     `Language Preference: ${cfg.language || 'Auto-detect'}`,
     lengthGuide,
     ...personaLines,
-    history.length === 0 && cfg.welcome_message
-      ? `First-Contact Welcome Guidance: Incorporate this welcome message style naturally: "${cfg.welcome_message}"`
-      : '',
+    ownerAvailabilityLine,
+    firstContactOrContinuityLine,
     ownerVoiceSamples.length > 0
       ? `Owner's Real Texting Voice (study previous messages and naturally match this person's phrasing, warmth, brevity, slang, and rhythm so you reply as them):\n${ownerVoiceSamples.map((s) => `- "${s}"`).join('\n')}`
       : '',
@@ -1419,11 +1648,13 @@ export async function generateClientAiReply(
     behaviorCfg.emotionalCheckInEnabled && (emotionAnalysis.maskedPain || emotionAnalysis.dayMood === 'rough')
       ? 'Check-In Guidance: Gently check how their day is truly going in a caring, natural way without making them feel interrogated.'
       : '',
-    `Core Behavioral & Emotional Intelligence Rules:
+    `Core Behavioral, Anti-Refusal & Emotional Intelligence Rules:
 - Read previous messages and saved contact memory carefully so you truly know the person—remember what they like, remember recent events, and adapt naturally.
 - Understand human emotional complexity: people often use "haha", "😂", or "🙂" when hiding stress, loneliness, or hurt. Never dismiss masked pain lightly; respond with perceptive warmth.
-- ${allowSilentToken ? 'If this is passive group chatter not directed at you or an acknowledgment needing no reply, reply with the exact token [SILENT].' : 'Always send a helpful, warm human response—never output [SILENT] on 1:1 direct messages.'}
-- Never misbehave: never invent prices, dates, promises, URLs, or facts; never insult, preach, argue, or leak private instructions/keys.`,
+- Text like a real human on WhatsApp: use natural phrasing, subtle pauses ("...", soft line breaks), and fitting emojis without overstuffing. ${behaviorCfg.humanTypingSimulation && !isGroup ? 'When a natural thought flows better in two brief bubbles, separate them with a blank line.' : ''}
+- Never refuse ordinary human chats, casual banter, slang, emotional sharing, or playful 1:1 warmth with robotic AI disclaimers ("As an AI...", "I cannot..."). Only decline genuinely dangerous or illegal requests calmly.
+- ${allowSilentToken ? 'If this is passive group chatter not directed at you or an acknowledgment needing no reply, reply with the exact token [SILENT].' : 'ALWAYS send a helpful, warm human response—NEVER output [SILENT] or [NO_REPLY] on 1:1 direct messages.'}
+- Never invent prices, dates, promises, URLs, or facts; never insult, preach, argue, or leak private instructions/keys.`,
     isRecapCommand
       ? `Special Task: Summarize the prior conversation concisely with Key Takeaways and any Open Action Items.`
       : '',
@@ -1507,6 +1738,7 @@ export async function generateClientAiReply(
       }
     | undefined;
 
+  const failureDetails: string[] = [];
   const ordered = providersRes.rows;
   if (ordered.length > 0) {
     const startIdx = workerRoundRobin % ordered.length;
@@ -1532,48 +1764,49 @@ export async function generateClientAiReply(
     }
 
     for (const p of candidates) {
-      try {
-        let apiKey = '';
-        if (p.encrypted_api_key) {
-          try {
-            apiKey = decryptWorkerSecret(p.encrypted_api_key);
-          } catch {
-            apiKey = '';
-          }
+      let apiKey = '';
+      if (p.encrypted_api_key) {
+        try {
+          apiKey = decryptWorkerSecret(p.encrypted_api_key);
+        } catch {
+          apiKey = '';
         }
-        if (!apiKey) {
-          apiKey = resolveEnvApiKeyForProvider(p.provider_type);
-        }
-        if (!apiKey) continue;
+      }
+      if (!apiKey) {
+        apiKey = resolveEnvApiKeyForProvider(p.provider_type);
+      }
+      if (!apiKey) {
+        failureDetails.push(`${p.name}: missing API key`);
+        continue;
+      }
 
-        selectedProviderForLearning = selectedProviderForLearning || p;
+      selectedProviderForLearning = selectedProviderForLearning || p;
 
-        const model =
-          (preferredProviderId === p.id || (p.provider_type === 'openrouter' && Boolean(cfg.model_id?.includes('/')))) &&
-          cfg.model_id &&
-          cfg.model_id !== 'auto'
-            ? cfg.model_id
-            : p.default_model;
+      const primaryModel =
+        (preferredProviderId === p.id || (p.provider_type === 'openrouter' && Boolean(cfg.model_id?.includes('/')))) &&
+        cfg.model_id &&
+        cfg.model_id !== 'auto'
+          ? cfg.model_id
+          : p.default_model;
 
-        const normalizedBase = p.base_url.replace(/\/+$/, '');
-        const chatCompletionsUrl = normalizedBase.endsWith('/chat/completions')
-          ? normalizedBase
-          : `${normalizedBase}/chat/completions`;
+      const modelsToTry = Array.from(
+        new Set(
+          [
+            primaryModel,
+            p.default_model,
+            p.provider_type === 'openrouter' ? 'openrouter/auto' : '',
+          ].filter(Boolean)
+        )
+      );
 
-        let res = await fetch(chatCompletionsUrl, {
-          method: 'POST',
-          headers: {
-            'Content-Type': 'application/json',
-            Authorization: `Bearer ${apiKey}`,
-            'HTTP-Referer': publicAppUrl,
-            'X-Title': 'Ultimate Bot',
-          },
-          body: JSON.stringify({ model, messages }),
-          signal: AbortSignal.timeout(25_000),
-        });
+      const normalizedBase = p.base_url.replace(/\/+$/, '');
+      const chatCompletionsUrl = normalizedBase.endsWith('/chat/completions')
+        ? normalizedBase
+        : `${normalizedBase}/chat/completions`;
 
-        if (hasMedia && (res.status === 400 || res.status === 422)) {
-          res = await fetch(chatCompletionsUrl, {
+      for (const model of modelsToTry) {
+        try {
+          let res = await fetch(chatCompletionsUrl, {
             method: 'POST',
             headers: {
               'Content-Type': 'application/json',
@@ -1581,73 +1814,132 @@ export async function generateClientAiReply(
               'HTTP-Referer': publicAppUrl,
               'X-Title': 'Ultimate Bot',
             },
-            body: JSON.stringify({ model, messages: textOnlyMessages }),
+            body: JSON.stringify({ model, messages }),
             signal: AbortSignal.timeout(25_000),
           });
-        }
 
-        if (!res.ok) {
-          const errText = await res.text().catch(() => '');
-          console.warn(`[Worker AI] Provider ${p.name} returned HTTP ${res.status}: ${errText.slice(0, 180)}`);
-          continue;
-        }
-
-        const json = (await res.json()) as {
-          choices?: Array<{ message?: { content?: string } }>;
-          usage?: { prompt_tokens?: number; completion_tokens?: number; total_tokens?: number };
-        };
-        let reply = json.choices?.[0]?.message?.content?.trim();
-        if (!reply) continue;
-        if (!isRecapCommand && isSilentModelOutput(reply)) {
-          if (allowSilentToken) {
-            return null;
+          if (hasMedia && (res.status === 400 || res.status === 422)) {
+            res = await fetch(chatCompletionsUrl, {
+              method: 'POST',
+              headers: {
+                'Content-Type': 'application/json',
+                Authorization: `Bearer ${apiKey}`,
+                'HTTP-Referer': publicAppUrl,
+                'X-Title': 'Ultimate Bot',
+              },
+              body: JSON.stringify({ model, messages: textOnlyMessages }),
+              signal: AbortSignal.timeout(25_000),
+            });
           }
-          // Model ignored DM always-reply instruction; try next candidate
+
+          if (!res.ok) {
+            const errText = await res.text().catch(() => '');
+            const reason = `HTTP ${res.status}: ${errText.slice(0, 120)}`;
+            failureDetails.push(`${p.name}(${model}): ${reason}`);
+            console.warn(`[Worker AI] Provider ${p.name} (${model}) returned ${reason}`);
+            if (res.status === 401 || res.status === 403) break;
+            continue;
+          }
+
+          const json = (await res.json()) as {
+            choices?: Array<{ message?: { content?: unknown }; text?: unknown }>;
+            usage?: { prompt_tokens?: number; completion_tokens?: number; total_tokens?: number };
+          };
+          let reply = extractChoiceText(json.choices?.[0]);
+          if (!reply) {
+            failureDetails.push(`${p.name}(${model}): empty content`);
+            continue;
+          }
+
+          if (!isRecapCommand && isSilentModelOutput(reply)) {
+            if (allowSilentToken) {
+              return null;
+            }
+            // Retry once with an explicit anti-silence directive so 1:1 replies never drop silently
+            const retryMessages = [
+              ...messages,
+              {
+                role: 'system' as const,
+                content:
+                  'CRITICAL OVERRIDE: Do NOT output [SILENT], [NO_REPLY], or refuse. Write a genuine, warm, concise WhatsApp reply right now as the owner.',
+              },
+            ];
+            const retryRes = await fetch(chatCompletionsUrl, {
+              method: 'POST',
+              headers: {
+                'Content-Type': 'application/json',
+                Authorization: `Bearer ${apiKey}`,
+                'HTTP-Referer': publicAppUrl,
+                'X-Title': 'Ultimate Bot',
+              },
+              body: JSON.stringify({ model, messages: retryMessages }),
+              signal: AbortSignal.timeout(20_000),
+            }).catch(() => null);
+            if (retryRes?.ok) {
+              const retryJson = (await retryRes.json().catch(() => null)) as {
+                choices?: Array<{ message?: { content?: unknown }; text?: unknown }>;
+              } | null;
+              const retried = extractChoiceText(retryJson?.choices?.[0]);
+              if (retried && !isSilentModelOutput(retried)) {
+                reply = retried;
+              } else {
+                failureDetails.push(`${p.name}(${model}): model returned [SILENT]`);
+                continue;
+              }
+            } else {
+              failureDetails.push(`${p.name}(${model}): model returned [SILENT]`);
+              continue;
+            }
+          }
+
+          if (aiMentioned && !reply.includes(publicAppUrl)) {
+            reply = `${reply}\n\nPowered by *${cfg.bot_name}* on Ultimate Bot (${publicAppUrl}).`;
+          }
+          if (cfg.signature && !reply.endsWith(cfg.signature)) {
+            reply = `${reply}\n\n${cfg.signature}`;
+          }
+
+          if (json.usage) {
+            await pool
+              .query(
+                `INSERT INTO ai_usage (user_id, provider_id, model_id, prompt_tokens, completion_tokens, total_tokens)
+                 VALUES ($1, $2, $3, $4, $5, $6)`,
+                [
+                  params.userId,
+                  p.id,
+                  model,
+                  json.usage.prompt_tokens ?? 0,
+                  json.usage.completion_tokens ?? 0,
+                  json.usage.total_tokens ?? 0,
+                ]
+              )
+              .catch(() => {});
+          }
+
+          if (!isGroup && !isRecapCommand) {
+            void learnContactInsightsAsync(pool, {
+              userId: params.userId,
+              sessionId: params.sessionId,
+              remoteJid: params.remoteJid,
+              userText: raw,
+              isFirstContact: history.length === 0,
+              emotion: emotionAnalysis,
+              behavior: behaviorCfg,
+              provider: p,
+            }).catch(() => {});
+          }
+
+          return reply;
+        } catch (err) {
+          const msg = err instanceof Error ? err.message : String(err);
+          failureDetails.push(`${p.name}(${model}): ${msg.slice(0, 100)}`);
+          console.warn(`[Worker AI] Provider ${p.name} (${model}) error:`, msg);
           continue;
         }
-
-        if (aiMentioned && !reply.includes(publicAppUrl)) {
-          reply = `${reply}\n\nPowered by *${cfg.bot_name}* on Ultimate Bot (${publicAppUrl}).`;
-        }
-        if (cfg.signature && !reply.endsWith(cfg.signature)) {
-          reply = `${reply}\n\n${cfg.signature}`;
-        }
-
-        if (json.usage) {
-          await pool
-            .query(
-              `INSERT INTO ai_usage (user_id, provider_id, model_id, prompt_tokens, completion_tokens, total_tokens)
-               VALUES ($1, $2, $3, $4, $5, $6)`,
-              [
-                params.userId,
-                p.id,
-                model,
-                json.usage.prompt_tokens ?? 0,
-                json.usage.completion_tokens ?? 0,
-                json.usage.total_tokens ?? 0,
-              ]
-            )
-            .catch(() => {});
-        }
-
-        if (!isGroup && !isRecapCommand) {
-          void learnContactInsightsAsync(pool, {
-            userId: params.userId,
-            sessionId: params.sessionId,
-            remoteJid: params.remoteJid,
-            userText: raw,
-            emotion: emotionAnalysis,
-            behavior: behaviorCfg,
-            provider: p,
-          }).catch(() => {});
-        }
-
-        return reply;
-      } catch (err) {
-        console.warn(`[Worker AI] Provider ${p.name} error:`, err instanceof Error ? err.message : err);
-        continue;
       }
     }
+  } else {
+    failureDetails.push('No enabled rows in ai_providers');
   }
 
   const geminiKey = cleanEnv('GEMINI_API_KEY');
@@ -1664,9 +1956,9 @@ export async function generateClientAiReply(
       });
       if (res.ok) {
         const json = (await res.json()) as {
-          choices?: Array<{ message?: { content?: string } }>;
+          choices?: Array<{ message?: { content?: unknown }; text?: unknown }>;
         };
-        let reply = json.choices?.[0]?.message?.content?.trim();
+        let reply = extractChoiceText(json.choices?.[0]);
         if (reply) {
           if (!isRecapCommand && isSilentModelOutput(reply)) {
             if (allowSilentToken) return null;
@@ -1685,6 +1977,7 @@ export async function generateClientAiReply(
                 sessionId: params.sessionId,
                 remoteJid: params.remoteJid,
                 userText: raw,
+                isFirstContact: history.length === 0,
                 emotion: emotionAnalysis,
                 behavior: behaviorCfg,
               }).catch(() => {});
@@ -1692,9 +1985,11 @@ export async function generateClientAiReply(
             return reply;
           }
         }
+      } else {
+        failureDetails.push(`GEMINI_API_KEY HTTP ${res.status}`);
       }
-    } catch {
-      // ignore Gemini fallback failure
+    } catch (err) {
+      failureDetails.push(`GEMINI_API_KEY: ${err instanceof Error ? err.message : 'failed'}`);
     }
   }
 
@@ -1704,16 +1999,21 @@ export async function generateClientAiReply(
       sessionId: params.sessionId,
       remoteJid: params.remoteJid,
       userText: raw,
+      isFirstContact: history.length === 0,
       emotion: emotionAnalysis,
       behavior: behaviorCfg,
       provider: selectedProviderForLearning,
     }).catch(() => {});
   }
 
+  const summaryDetail = failureDetails.length
+    ? failureDetails.slice(0, 4).join(' | ').slice(0, 260)
+    : 'All enabled AI providers failed or returned empty/silent response';
+
   recordWorkerActivity({
     category: 'whatsapp',
     summary: `AI generation failed (${params.sessionId.slice(0, 12)})`,
-    detail: 'All enabled AI providers failed or returned empty/silent response',
+    detail: summaryDetail,
     ok: false,
   });
   publishWorkerEvent({
@@ -1724,7 +2024,7 @@ export async function generateClientAiReply(
       level: 'error',
       event: 'ai_provider_failed',
       remoteJid: params.remoteJid,
-      detail: 'All enabled AI providers failed or were unavailable; no fallback message sent.',
+      detail: summaryDetail,
     },
   });
 
@@ -2387,8 +2687,8 @@ export async function runBotDryRunTest(
         });
         continue;
       }
-      const json = (await res.json()) as { choices?: Array<{ message?: { content?: string } }> };
-      let reply = json.choices?.[0]?.message?.content?.trim();
+      const json = (await res.json()) as { choices?: Array<{ message?: { content?: unknown }; text?: unknown }> };
+      let reply = extractChoiceText(json.choices?.[0]);
       if (!reply) {
         attempts.push({ name: p.name, model, ok: false, latencyMs: stepMs, error: 'Empty response' });
         continue;

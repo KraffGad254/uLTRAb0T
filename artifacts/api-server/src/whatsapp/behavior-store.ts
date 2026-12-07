@@ -1,7 +1,7 @@
 import crypto from 'node:crypto';
 import type { Pool } from 'pg';
 
-export type ReplyMode = 'always_reply' | 'balanced' | 'smart_silence';
+export type ReplyMode = 'always_reply' | 'almost_always' | 'balanced' | 'smart_silence';
 export type EmpathyLevel = 'high' | 'balanced' | 'direct';
 export type FlirtLevel = 'off' | 'subtle' | 'playful' | 'romantic';
 export type PersonaGender = 'neutral' | 'female' | 'male' | 'custom';
@@ -9,7 +9,9 @@ export type DayMood = 'great' | 'good' | 'neutral' | 'stressed' | 'rough' | 'mas
 
 export interface WorkerBehaviorConfig {
   replyMode: ReplyMode;
+  pauseOnOwnerTakeover: boolean;
   manualTakeoverPauseMinutes: number;
+  humanTypingSimulation: boolean;
   smartSilenceInGroupsOnly: boolean;
   memoryLearningEnabled: boolean;
   emotionTrackingEnabled: boolean;
@@ -69,7 +71,9 @@ export interface DueReminderRow {
 
 export const DEFAULT_BEHAVIOR_CONFIG: WorkerBehaviorConfig = {
   replyMode: 'always_reply',
-  manualTakeoverPauseMinutes: 0,
+  pauseOnOwnerTakeover: false,
+  manualTakeoverPauseMinutes: 10,
+  humanTypingSimulation: true,
   smartSilenceInGroupsOnly: true,
   memoryLearningEnabled: true,
   emotionTrackingEnabled: true,
@@ -87,7 +91,7 @@ export const DEFAULT_BEHAVIOR_CONFIG: WorkerBehaviorConfig = {
   updatedAt: new Date(0).toISOString(),
 };
 
-const VALID_REPLY_MODES = new Set<ReplyMode>(['always_reply', 'balanced', 'smart_silence']);
+const VALID_REPLY_MODES = new Set<ReplyMode>(['always_reply', 'almost_always', 'balanced', 'smart_silence']);
 const VALID_EMPATHY_LEVELS = new Set<EmpathyLevel>(['high', 'balanced', 'direct']);
 const VALID_FLIRT_LEVELS = new Set<FlirtLevel>(['off', 'subtle', 'playful', 'romantic']);
 const VALID_GENDERS = new Set<PersonaGender>(['neutral', 'female', 'male', 'custom']);
@@ -156,6 +160,18 @@ export function normalizeBehaviorConfig(raw: unknown): WorkerBehaviorConfig {
       ? Math.round(takeoverRaw)
       : DEFAULT_BEHAVIOR_CONFIG.manualTakeoverPauseMinutes;
 
+  const pauseOnOwnerTakeover =
+    typeof obj.pauseOnOwnerTakeover === 'boolean'
+      ? obj.pauseOnOwnerTakeover
+      : typeof obj.manualTakeoverPauseMinutes === 'number'
+        ? manualTakeoverPauseMinutes > 0
+        : DEFAULT_BEHAVIOR_CONFIG.pauseOnOwnerTakeover;
+
+  const humanTypingSimulation =
+    typeof obj.humanTypingSimulation === 'boolean'
+      ? obj.humanTypingSimulation
+      : DEFAULT_BEHAVIOR_CONFIG.humanTypingSimulation;
+
   const empathyLevel = VALID_EMPATHY_LEVELS.has(obj.empathyLevel as EmpathyLevel)
     ? (obj.empathyLevel as EmpathyLevel)
     : DEFAULT_BEHAVIOR_CONFIG.empathyLevel;
@@ -185,7 +201,9 @@ export function normalizeBehaviorConfig(raw: unknown): WorkerBehaviorConfig {
 
   return {
     replyMode,
+    pauseOnOwnerTakeover,
     manualTakeoverPauseMinutes,
+    humanTypingSimulation,
     smartSilenceInGroupsOnly:
       typeof obj.smartSilenceInGroupsOnly === 'boolean'
         ? obj.smartSilenceInGroupsOnly
@@ -228,9 +246,13 @@ export function validateBehaviorPatch(
 
   if (raw.replyMode !== undefined) {
     if (!VALID_REPLY_MODES.has(raw.replyMode as ReplyMode)) {
-      return { ok: false, error: 'Choose a valid reply policy (always_reply, balanced, or smart_silence).' };
+      return { ok: false, error: 'Choose a valid reply policy (always_reply, almost_always, balanced, or smart_silence).' };
     }
     next.replyMode = raw.replyMode;
+  }
+
+  if (raw.pauseOnOwnerTakeover !== undefined) {
+    next.pauseOnOwnerTakeover = Boolean(raw.pauseOnOwnerTakeover);
   }
 
   if (raw.manualTakeoverPauseMinutes !== undefined) {
@@ -239,6 +261,17 @@ export function validateBehaviorPatch(
       return { ok: false, error: 'Human takeover pause must be between 0 and 120 minutes.' };
     }
     next.manualTakeoverPauseMinutes = mins;
+    if (raw.pauseOnOwnerTakeover === undefined) {
+      next.pauseOnOwnerTakeover = mins > 0;
+    }
+  }
+
+  if (next.pauseOnOwnerTakeover === true && (!Number.isInteger(Number(next.manualTakeoverPauseMinutes)) || Number(next.manualTakeoverPauseMinutes) === 0)) {
+    next.manualTakeoverPauseMinutes = 10;
+  }
+
+  if (raw.humanTypingSimulation !== undefined) {
+    next.humanTypingSimulation = Boolean(raw.humanTypingSimulation);
   }
 
   if (raw.smartSilenceInGroupsOnly !== undefined) {

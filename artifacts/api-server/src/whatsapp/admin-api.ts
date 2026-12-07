@@ -1533,7 +1533,7 @@ export async function handleAdminApiRequest(
         recordWorkerActivity({
           category: 'system',
           summary: 'Updated global bot persona & emotion settings',
-          detail: `Reply mode: ${saved.replyMode} · Flirt: ${saved.flirtEnabled ? saved.flirtLevel : 'off'}`,
+          detail: `Reply: ${saved.replyMode} · Pause on owner text: ${saved.pauseOnOwnerTakeover ? `ON (${saved.manualTakeoverPauseMinutes}m)` : 'OFF'} · Typing sim: ${saved.humanTypingSimulation ? 'ON' : 'OFF'} · Flirt: ${saved.flirtEnabled ? saved.flirtLevel : 'off'}`,
           ok: true,
         });
         sendJson(res, 200, { ok: true, config: saved });
