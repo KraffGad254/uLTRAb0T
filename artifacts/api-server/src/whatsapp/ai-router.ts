@@ -19,6 +19,7 @@ import {
 import { recordWorkerActivity } from './worker-activity.js';
 import { getUserBotSettings } from './user-settings.js';
 import { publishWorkerEvent } from './ws-hub.js';
+import { getGlobalFeatureFlags } from './feature-flags.js';
 
 let workerRoundRobin = 0;
 
@@ -1158,11 +1159,21 @@ export async function generateClientAiReply(
     return null;
   }
 
-  const [rawBehaviorCfg, userSettings, contactProfile] = await Promise.all([
+  const [globalFlags, rawBehaviorCfg, userSettings, contactProfile] = await Promise.all([
+    getGlobalFeatureFlags(pool),
     getBehaviorConfig(pool),
     getUserBotSettings(pool, params.userId),
     getContactProfile(pool, params.userId, params.remoteJid),
   ]);
+
+  if (globalFlags.maintenanceMode || !globalFlags.aiRepliesEnabled || !globalFlags.autoReplyEnabled) {
+    recordWorkerActivity({
+      category: 'whatsapp',
+      summary: `AI reply skipped by admin switch (${params.sessionId.slice(0, 12)})`,
+      ok: true,
+    });
+    return null;
+  }
 
   if (!userSettings.aiEnabled || !userSettings.autoReplyEnabled) {
     recordWorkerActivity({
@@ -1175,9 +1186,21 @@ export async function generateClientAiReply(
 
   const behaviorCfg: WorkerBehaviorConfig = {
     ...rawBehaviorCfg,
-    memoryLearningEnabled: rawBehaviorCfg.memoryLearningEnabled && userSettings.memoryEnabled,
-    flirtEnabled: userSettings.flirtLevel !== 'off' ? true : rawBehaviorCfg.flirtEnabled,
-    flirtLevel: userSettings.flirtLevel !== 'off' ? userSettings.flirtLevel : rawBehaviorCfg.flirtLevel,
+    memoryLearningEnabled:
+      rawBehaviorCfg.memoryLearningEnabled &&
+      userSettings.memoryEnabled &&
+      globalFlags.memoryAndEmotionEnabled,
+    emotionTrackingEnabled: rawBehaviorCfg.emotionTrackingEnabled && globalFlags.memoryAndEmotionEnabled,
+    maskedEmotionDetection: rawBehaviorCfg.maskedEmotionDetection && globalFlags.memoryAndEmotionEnabled,
+    emotionalCheckInEnabled: rawBehaviorCfg.emotionalCheckInEnabled && globalFlags.memoryAndEmotionEnabled,
+    flirtEnabled:
+      globalFlags.flirtFeatureEnabled &&
+      (userSettings.flirtLevel !== 'off' ? true : rawBehaviorCfg.flirtEnabled),
+    flirtLevel: !globalFlags.flirtFeatureEnabled
+      ? 'off'
+      : userSettings.flirtLevel !== 'off'
+        ? userSettings.flirtLevel
+        : rawBehaviorCfg.flirtLevel,
     personaGender: userSettings.personaGender || rawBehaviorCfg.personaGender,
     personaAge: userSettings.personaAge ?? rawBehaviorCfg.personaAge,
     personaVibe: userSettings.personaVibe || rawBehaviorCfg.personaVibe,
@@ -1226,7 +1249,9 @@ export async function generateClientAiReply(
   if (lower === `${prefix}vibe` || lower === '/vibe') {
     const moodRead = contactProfile?.dayMood || 'neutral';
     const stateDesc = contactProfile?.emotionalState || 'steady & conversational';
-    const flirtMode = contactProfile?.flirtOverride ?? (behaviorCfg.flirtEnabled ? behaviorCfg.flirtLevel : 'off');
+    const flirtMode = globalFlags.flirtFeatureEnabled
+      ? contactProfile?.flirtOverride ?? (behaviorCfg.flirtEnabled ? behaviorCfg.flirtLevel : 'off')
+      : 'disabled by admin';
     return [
       `*${cfg.bot_name} Vibe Check*`,
       `• Vibe: ${behaviorCfg.personaVibe.replace(/_/g, ' ')}`,
@@ -1237,6 +1262,9 @@ export async function generateClientAiReply(
   }
 
   if (lower === `${prefix}memory` || lower === '/memory') {
+    if (!globalFlags.memoryAndEmotionEnabled) {
+      return 'Contact memory & emotion profiling is currently disabled by administrator.';
+    }
     if (!contactProfile) {
       return `I haven't built a saved profile for this chat yet—just keep chatting naturally and I'll remember what matters to you.`;
     }
@@ -1255,6 +1283,9 @@ export async function generateClientAiReply(
   }
 
   if (lower === `${prefix}forget` || lower === '/forget') {
+    if (!globalFlags.memoryAndEmotionEnabled) {
+      return 'Contact memory & emotion profiling is currently disabled by administrator.';
+    }
     await clearContactMemoryByJid(pool, params.userId, params.remoteJid).catch(() => false);
     return `Done — I cleared all saved preferences, facts, and mood history for this chat.`;
   }
@@ -1262,10 +1293,15 @@ export async function generateClientAiReply(
   const escapedPrefix = prefix.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
   let extraContext = '';
   const dlMatch = raw.match(new RegExp(`^(?:${escapedPrefix}(?:dl|download|fetch|link)|\\/dl)\\s+(https?:\\/\\/\\S+)`, 'i'));
+  if (dlMatch && !globalFlags.mediaToolsEnabled) {
+    return 'Media & link download tools are currently disabled by administrator.';
+  }
   const inlineUrlMatch = !dlMatch ? raw.match(/(https?:\/\/[^\s]+)/i) : null;
-  const targetUrl = dlMatch?.[1] || (cfg.enable_url_download !== false && inlineUrlMatch ? inlineUrlMatch[1] : null);
+  const targetUrl =
+    dlMatch?.[1] ||
+    (globalFlags.mediaToolsEnabled && cfg.enable_url_download !== false && inlineUrlMatch ? inlineUrlMatch[1] : null);
 
-  if (targetUrl && cfg.enable_url_download !== false) {
+  if (targetUrl && globalFlags.mediaToolsEnabled && cfg.enable_url_download !== false) {
     const info = await safeFetchPublicUrl(targetUrl);
     if (info) {
       if (dlMatch) {
@@ -1285,7 +1321,11 @@ export async function generateClientAiReply(
   }
 
   const searchMatch = raw.match(new RegExp(`^(?:${escapedPrefix}search|${escapedPrefix}find|\\/search)\\s+(.+)`, 'i'));
+  if (searchMatch && !globalFlags.utilitiesEnabled) {
+    return 'Web search & utilities are currently disabled by administrator.';
+  }
   if (
+    globalFlags.utilitiesEnabled &&
     cfg.enable_web_search !== false &&
     (searchMatch || /\b(latest|today|current|news|weather|price of|exchange rate|202[5-9])\b/i.test(raw))
   ) {
@@ -1357,7 +1397,7 @@ export async function generateClientAiReply(
   const publicAppUrl = await resolvePublicAppUrl(pool);
   const personaLines = buildPersonaAndFlirtDirectives(behaviorCfg, {
     isGroup,
-    contactFlirtOverride: contactProfile?.flirtOverride ?? null,
+    contactFlirtOverride: globalFlags.flirtFeatureEnabled ? contactProfile?.flirtOverride ?? null : 'off',
   });
   const memoryBlock = buildContactMemoryBlock(contactProfile, emotionAnalysis, behaviorCfg);
   const allowSilentToken = isGroup || behaviorCfg.replyMode === 'smart_silence';

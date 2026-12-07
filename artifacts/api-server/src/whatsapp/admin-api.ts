@@ -2,7 +2,8 @@ import crypto from 'node:crypto';
 import http from 'node:http';
 import QRCode from 'qrcode';
 import type { Pool } from 'pg';
-import { decryptWorkerSecret, encryptWorkerSecret } from './neon-auth-state.js';
+import { decryptWorkerSecret, encryptWorkerSecret, inspectEncryptedCredsStatus } from './neon-auth-state.js';
+import { getGlobalFeatureFlags, saveGlobalFeatureFlags } from './feature-flags.js';
 import { runBotDryRunTest, testSingleAiProvider, upsertAiModelSync } from './ai-router.js';
 import {
   adminPinConfigured,
@@ -700,6 +701,7 @@ async function getWhatsAppStatus(
     return;
   }
 
+  const credsInfo = inspectEncryptedCredsStatus(connection.encrypted_creds);
   const now = Date.now();
   const qrIsLive = Boolean(connection.qr_code && connection.qr_expires_at && connection.qr_expires_at.getTime() > now);
   const pairingCodeIsLive = Boolean(
@@ -720,8 +722,9 @@ async function getWhatsAppStatus(
     pairingCodeExpiresAt: pairingCodeIsLive ? connection.pairing_code_expires_at : null,
     qrDataUrl,
     qrExpiresAt: qrIsLive ? connection.qr_expires_at : null,
-    hasSavedSession: Boolean(connection.encrypted_creds),
+    hasSavedSession: credsInfo.registered,
     needsAttention: Boolean(connection.last_error),
+    lastError: connection.last_error,
     lastConnectedAt: connection.last_connected_at,
     lastActivityAt: connection.last_activity_at,
     activeSessions: manager.activeSocketCount(),
@@ -745,6 +748,16 @@ async function connectWhatsApp(
     return;
   }
 
+  const flags = await getGlobalFeatureFlags(pool);
+  if (method === 'pairing_code' && !flags.pairingCodeEnabled) {
+    sendJson(res, 403, { error: 'Pairing-code linking is currently switched OFF by administrator.' });
+    return;
+  }
+  if (method === 'qr' && !flags.qrPairingEnabled) {
+    sendJson(res, 403, { error: 'QR pairing is currently switched OFF by administrator.' });
+    return;
+  }
+
   const userId = await findAdminUserId(pool, phone.candidates);
   if (userId === 'ambiguous') {
     sendJson(res, 409, { error: 'More than one admin account matches that number. Resolve it in the main app first.' });
@@ -756,7 +769,7 @@ async function connectWhatsApp(
   }
 
   const existing = await getConnection(pool, userId);
-  if (existing?.encrypted_creds) {
+  if (inspectEncryptedCredsStatus(existing?.encrypted_creds).registered) {
     sendJson(res, 409, { error: 'A saved WhatsApp session exists. Use reconnect, or disconnect it before linking a new device.' });
     return;
   }
@@ -769,7 +782,7 @@ async function connectWhatsApp(
       method,
       phoneNumber: phone.digits,
       freshAuth: true,
-      waitForCodeMs: 8_000,
+      waitForCodeMs: 12_000,
     });
     const qrDataUrl = result.qr ? await QRCode.toDataURL(result.qr, { width: 280, margin: 2 }) : null;
     sendJson(res, 200, {
@@ -779,8 +792,9 @@ async function connectWhatsApp(
       pairingCode: result.pairingCode ?? null,
       qrDataUrl,
     });
-  } catch {
-    sendJson(res, 502, { error: 'WhatsApp linking could not start. Check the worker health and try again.' });
+  } catch (err) {
+    const msg = err instanceof Error && err.message ? err.message.slice(0, 180) : 'WhatsApp linking could not start. Check worker health and try again.';
+    sendJson(res, 502, { error: msg });
   }
 }
 
@@ -809,8 +823,8 @@ async function reconnectWhatsApp(
     sendJson(res, 404, { error: 'No saved WhatsApp session exists yet. Start a new pairing first.' });
     return;
   }
-  if (!connection.encrypted_creds) {
-    sendJson(res, 409, { error: 'No saved session credentials exist. Start a new pairing instead.' });
+  if (!inspectEncryptedCredsStatus(connection.encrypted_creds).registered) {
+    sendJson(res, 409, { error: 'No registered WhatsApp session exists yet. Start a new pairing instead.' });
     return;
   }
 
@@ -824,8 +838,9 @@ async function reconnectWhatsApp(
       waitForCodeMs: 0,
     });
     sendJson(res, 200, { ok: true, status: 'reconnecting' });
-  } catch {
-    sendJson(res, 502, { error: 'WhatsApp reconnect could not start. Check the worker health and try again.' });
+  } catch (err) {
+    const msg = err instanceof Error && err.message ? err.message.slice(0, 180) : 'WhatsApp reconnect could not start. Check worker health and try again.';
+    sendJson(res, 502, { error: msg });
   }
 }
 
@@ -869,7 +884,7 @@ async function getAdminOverview(
   res: http.ServerResponse
 ): Promise<void> {
   await ensurePlatformTables(pool).catch(() => {});
-  const [fleetRes, trafficRes, jobsRes, retriesRes, providersRes, usersRes, platformRes] = await Promise.all([
+  const [fleetRes, trafficRes, jobsRes, retriesRes, providersRes, usersRes, platformRes, featureFlags] = await Promise.all([
     pool
       .query<{
         session_id: string;
@@ -877,7 +892,7 @@ async function getAdminOverview(
         status: string;
         connection_method: string | null;
         phone_number: string | null;
-        has_creds: boolean;
+        encrypted_creds: string | null;
         last_error: string | null;
         last_connected_at: Date | null;
         last_activity_at: Date | null;
@@ -890,7 +905,7 @@ async function getAdminOverview(
                 bc.status,
                 bc.connection_method,
                 bc.phone_number,
-                (bc.encrypted_creds IS NOT NULL AND bc.encrypted_creds <> '') AS has_creds,
+                bc.encrypted_creds,
                 bc.last_error,
                 bc.last_connected_at,
                 bc.last_activity_at,
@@ -909,7 +924,7 @@ async function getAdminOverview(
           status: string;
           connection_method: string | null;
           phone_number: string | null;
-          has_creds: boolean;
+          encrypted_creds: string | null;
           last_error: string | null;
           last_connected_at: Date | null;
           last_activity_at: Date | null;
@@ -983,6 +998,7 @@ async function getAdminOverview(
            (SELECT COUNT(*)::text FROM bot_scheduled_messages WHERE status = 'pending') AS pending_scheduled`
       )
       .catch(() => ({ rows: [{ contacts_total: '0', unresolved_lids: '0', statuses_24h: '0', pending_scheduled: '0' }] })),
+    getGlobalFeatureFlags(pool),
   ]);
 
   let connected = 0;
@@ -1011,7 +1027,7 @@ async function getAdminOverview(
       status: row.status,
       method: row.connection_method,
       liveSocket,
-      hasSavedSession: Boolean(row.has_creds),
+      hasSavedSession: inspectEncryptedCredsStatus(row.encrypted_creds).registered,
       needsAttention: Boolean(row.last_error || row.status === 'error'),
       lastError: row.last_error ? row.last_error.slice(0, 140) : null,
       lastConnectedAt: row.last_connected_at,
@@ -1036,6 +1052,7 @@ async function getAdminOverview(
       keepAlive: manager.getKeepAliveStatus(),
       capabilities: WORKER_CAPABILITIES,
     },
+    featureFlags,
     fleet: {
       total: connections.length,
       connected,
@@ -1092,13 +1109,13 @@ async function handleFleetSessionAction(
     session_id: string;
     connection_method: string | null;
     phone_number: string | null;
-    has_creds: boolean;
+    encrypted_creds: string | null;
   }>(
     `SELECT user_id::text AS user_id,
             session_id,
             connection_method,
             phone_number,
-            (encrypted_creds IS NOT NULL AND encrypted_creds <> '') AS has_creds
+            encrypted_creds
      FROM bot_connections
      WHERE session_id = $1
      LIMIT 1`,
@@ -1122,8 +1139,8 @@ async function handleFleetSessionAction(
     return;
   }
 
-  if (!row.has_creds) {
-    sendJson(res, 409, { error: 'Session has no saved credentials in Neon yet. Pair this device first.' });
+  if (!inspectEncryptedCredsStatus(row.encrypted_creds).registered) {
+    sendJson(res, 409, { error: 'Session has not finished device pairing in Neon yet. Complete pairing first.' });
     return;
   }
 
@@ -1245,6 +1262,12 @@ export async function handleAdminApiRequest(
         listUpcomingReminders(pool, 30),
       ]);
       sendJson(res, 200, { config, contacts, reminders });
+      return true;
+    }
+
+    if (req.method === 'GET' && pathname === '/admin/api/features') {
+      const featureFlags = await getGlobalFeatureFlags(pool);
+      sendJson(res, 200, { featureFlags });
       return true;
     }
 
@@ -1460,6 +1483,7 @@ export async function handleAdminApiRequest(
       '/admin/api/queues/retry',
       '/admin/api/queues/cancel',
       '/admin/api/settings/save',
+      '/admin/api/features/save',
       '/admin/api/whatsapp/status',
       '/admin/api/whatsapp/connect',
       '/admin/api/whatsapp/reconnect',
@@ -1656,6 +1680,20 @@ export async function handleAdminApiRequest(
           return true;
         }
         sendJson(res, 200, { ok: true, settings: saved.settings });
+      } else if (pathname === '/admin/api/features/save') {
+        const savedFlags = await saveGlobalFeatureFlags(pool, body);
+        if (!savedFlags.ok) {
+          sendJson(res, 400, { error: savedFlags.error });
+          return true;
+        }
+        const featureFlags = savedFlags.flags;
+        recordWorkerActivity({
+          category: 'system',
+          summary: 'Updated global admin function switches',
+          detail: `AI:${featureFlags.aiRepliesEnabled ? 'on' : 'off'} Menu:${featureFlags.interactiveMenuEnabled ? 'on' : 'off'} Status:${featureFlags.statusViewerEnabled ? 'on' : 'off'} Maint:${featureFlags.maintenanceMode ? 'ON' : 'off'}`,
+          ok: true,
+        });
+        sendJson(res, 200, { ok: true, featureFlags });
       } else if (pathname === '/admin/api/whatsapp/status') {
         await getWhatsAppStatus(pool, manager, body, res);
       } else if (pathname === '/admin/api/whatsapp/connect') {

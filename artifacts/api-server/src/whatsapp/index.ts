@@ -6,8 +6,10 @@ import {
   cleanEnv,
   getWorkerDatabaseUrl,
   getWorkerSigningSecret,
+  inspectEncryptedCredsStatus,
   loadOrGenerateWorkerSecrets,
 } from './neon-auth-state.js';
+import { getGlobalFeatureFlags } from './feature-flags.js';
 import { syncEnvAiProviders } from './ai-router.js';
 import { normalizeWhatsAppPhone, WhatsAppSessionManager } from './session-manager.js';
 import { startJobPoller } from './worker-jobs.js';
@@ -459,6 +461,7 @@ const server = http.createServer(async (req, res) => {
         res.end();
         return;
       }
+      const featureFlags = await getGlobalFeatureFlags(pool).catch(() => null);
       sendJson(res, 200, {
         ok: true,
         service: 'ultimate-bot-worker',
@@ -473,6 +476,7 @@ const server = http.createServer(async (req, res) => {
         keepAliveTriggered,
         keepAlive: manager.getKeepAliveStatus(),
         capabilities: WORKER_CAPABILITIES,
+        ...(featureFlags ? { featureFlags } : {}),
       });
     } catch {
       if (!isInternalPoll) {
@@ -876,6 +880,11 @@ const server = http.createServer(async (req, res) => {
     }
 
     if (isUserSettings) {
+      if (body.scope === 'global') {
+        const featureFlags = await getGlobalFeatureFlags(pool);
+        sendJson(res, 200, { ok: true, featureFlags });
+        return;
+      }
       const action = typeof body.action === 'string' ? body.action.trim().toLowerCase() : 'get';
       if (action === 'update') {
         const resSave = await updateUserBotSettings(pool, userId, body);
@@ -886,8 +895,11 @@ const server = http.createServer(async (req, res) => {
         sendJson(res, 200, { ok: true, settings: resSave.settings });
         return;
       }
-      const settings = await getUserBotSettings(pool, userId);
-      sendJson(res, 200, { ok: true, settings });
+      const [settings, featureFlags] = await Promise.all([
+        getUserBotSettings(pool, userId),
+        getGlobalFeatureFlags(pool),
+      ]);
+      sendJson(res, 200, { ok: true, settings, featureFlags });
       return;
     }
 
@@ -1073,6 +1085,7 @@ const server = http.createServer(async (req, res) => {
           .catch(() => ({ rows: [{ cnt: '0' }] })),
       ]);
       const conn = connRes.rows[0] ?? null;
+      const featureFlags = await getGlobalFeatureFlags(pool).catch(() => null);
       sendJson(res, 200, {
         ok: true,
         workerVersion: WORKER_VERSION,
@@ -1104,6 +1117,7 @@ const server = http.createServer(async (req, res) => {
         wsStats: getWsStats(),
         instanceId: getWorkerInstanceId(),
         leaderLeaseActive: workerLeaseHeld,
+        ...(featureFlags ? { featureFlags } : {}),
       });
       return;
     }
@@ -1421,15 +1435,15 @@ const server = http.createServer(async (req, res) => {
       const savedRes = await pool.query<{
         connection_method: string | null;
         phone_number: string | null;
-        has_creds: boolean;
+        encrypted_creds: string | null;
       }>(
-        `SELECT connection_method, phone_number, (encrypted_creds IS NOT NULL) AS has_creds
+        `SELECT connection_method, phone_number, encrypted_creds
          FROM bot_connections WHERE session_id = $1 LIMIT 1`,
         [sessionId]
       );
       const saved = savedRes.rows[0];
-      if (!saved?.has_creds) {
-        sendJson(res, 400, { error: 'No saved WhatsApp credentials found. Pair via QR code or pairing code first.' });
+      if (!inspectEncryptedCredsStatus(saved?.encrypted_creds).registered) {
+        sendJson(res, 400, { error: 'No registered WhatsApp session found yet. Complete QR code or pairing code linking first.' });
         return;
       }
       if (!method) {
@@ -1446,6 +1460,18 @@ const server = http.createServer(async (req, res) => {
       return;
     }
 
+    if (isConnect) {
+      const featureFlags = await getGlobalFeatureFlags(pool);
+      if (method === 'pairing_code' && !featureFlags.pairingCodeEnabled) {
+        sendJson(res, 403, { error: 'Pairing-code linking is currently switched OFF by administrator.' });
+        return;
+      }
+      if (method === 'qr' && !featureFlags.qrPairingEnabled) {
+        sendJson(res, 403, { error: 'QR pairing is currently switched OFF by administrator.' });
+        return;
+      }
+    }
+
     if (isConnect && method === 'pairing_code' && (!resolvedPhone || !/^\d{6,15}$/.test(resolvedPhone))) {
       sendJson(res, 400, { error: 'A valid phone number is required for pairing code setup' });
       return;
@@ -1457,7 +1483,7 @@ const server = http.createServer(async (req, res) => {
       method,
       phoneNumber: resolvedPhone ?? undefined,
       freshAuth: isConnect ? Boolean(body.freshAuth ?? true) : false,
-      waitForCodeMs: isConnect ? 8_000 : 0,
+      waitForCodeMs: isConnect ? 12_000 : 0,
     });
     sendJson(res, 200, { ok: true, ...result });
     recordWorkerActivity({

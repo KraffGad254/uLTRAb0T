@@ -219,6 +219,25 @@ function decryptJson<T>(payload: string): T {
   return JSON.parse(dec, BufferJSON.reviver) as T;
 }
 
+export function inspectEncryptedCredsStatus(encryptedCreds: string | null | undefined): {
+  exists: boolean;
+  decryptable: boolean;
+  registered: boolean;
+  meId: string | null;
+} {
+  if (!encryptedCreds || !encryptedCreds.trim()) {
+    return { exists: false, decryptable: false, registered: false, meId: null };
+  }
+  try {
+    const creds = decryptJson<AuthenticationCreds>(encryptedCreds);
+    const registered = Boolean(creds?.registered === true || creds?.account);
+    const meId = typeof creds?.me?.id === 'string' && creds.me.id.trim() ? creds.me.id.trim() : null;
+    return { exists: true, decryptable: true, registered, meId };
+  } catch {
+    return { exists: true, decryptable: false, registered: false, meId: null };
+  }
+}
+
 export async function useNeonAuthState(pool: Pool, sessionId: string): Promise<{
   state: AuthenticationState;
   saveCreds: () => Promise<void>;

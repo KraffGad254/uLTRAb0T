@@ -101,7 +101,8 @@ This worker uses **one shared Neon PostgreSQL database** (`NEON_DATABASE_URL`) a
 | `POST /admin/api/logout` | Session Cookie | Clears the active admin session cookie. |
 | `GET /admin/api/providers` | Session Cookie | Lists configured AI providers (plaintext API keys are never returned). |
 | `POST /admin/api/providers/save` | Session Cookie | Creates or updates an AI provider with AES-256-GCM encrypted `apiKey`. |
-| `POST /admin/api/whatsapp/*` | Session Cookie | Checks `status`, starts `connect`, triggers `reconnect`, or executes `disconnect`. |
+| `GET` / `POST /admin/api/features*` | Session Cookie | Inspects and toggles global Admin Function Switches (`aiRepliesEnabled`, `autoReplyEnabled`, `interactiveMenuEnabled`, `statusViewerEnabled`, `mediaToolsEnabled`, `groupManagementEnabled`, `schedulingEnabled`, `utilitiesEnabled`, `memoryAndEmotionEnabled`, `flirtFeatureEnabled`, `pairingCodeEnabled`, `qrPairingEnabled`, `maintenanceMode`) persisted in Neon `system_settings`. |
+| `POST /admin/api/whatsapp/*` | Session Cookie | Checks `status` (verifying `creds.registered`), starts `connect` (12s pairing code/QR wait), triggers `reconnect`, or executes `disconnect`. |
 
 ### Main App Bridge Routes (31 HMAC-SHA256 Signed POST Routes + `/internal/ws`)
 

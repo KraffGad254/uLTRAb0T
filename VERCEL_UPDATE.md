@@ -26,7 +26,7 @@ The `v3.0.0` upgrade transforms the Ultimate Bot WhatsApp Worker into a reliable
 ### Public, Health & Admin UI Routes
 | Method & Path | Auth | Purpose |
 | :--- | :--- | :--- |
-| `GET` / `HEAD /health` | Public | Verifies Neon (`SELECT 1`), returns `{ ok, service, version: "3.0.0", instanceId, leaderLeaseActive, alwaysOnline, database, activeSessions, connectedSessions, uptimeSec, keepAliveTriggered, keepAlive, capabilities }`. Supports `?keepalive=1` (debounced 60s). |
+| `GET` / `HEAD /health` | Public | Verifies Neon (`SELECT 1`), returns `{ ok, service, version: "3.0.0", instanceId, leaderLeaseActive, alwaysOnline, database, activeSessions, connectedSessions, uptimeSec, keepAliveTriggered, keepAlive, capabilities, featureFlags }`. Supports `?keepalive=1` (debounced 60s). |
 | `GET` / `HEAD /healthz` & `/readyz` | Public | Fast readiness probe returning `{ ok: true, service, alwaysOnline, database, uptimeSec }`. |
 | `GET /login` | Public | Standalone Admin Console PIN sign-in & first-run PIN setup UI. |
 | `GET /` | Admin Cookie | Full v3.0.0 Worker Operations Console (redirects `302` to `/login` if unauthenticated). |
@@ -77,8 +77,8 @@ Every route below requires `Content-Type: application/json`, `X-Worker-Timestamp
     - Downloads eligible non-view-once status media into the owner's WhatsApp self-chat. Response: `{ ok: true }`
 28. `POST /internal/whatsapp/statuses/preferences` — `{ userId, action?: "get"|"update", enabled?, monitorMode?: "all"|"selected"|"exclude", autoDownloadToOwner?, notifyOnStatus?, filterImages?, filterVideos?, filterTexts?, watchedJids?, excludedJids? }`
     - Response: `{ ok: true, preferences: StatusPreferences }`
-29. `POST /internal/whatsapp/settings` — `{ userId, action?: "get"|"update", commandPrefix?, aiEnabled?, autoReplyEnabled?, aiModel?, language?, responseStyle?, flirtLevel?, personaGender?, personaAge?, personaVibe?, memoryEnabled?, groupManagementEnabled?, welcomeEnabled?, welcomeMessage?, goodbyeEnabled?, goodbyeMessage?, antiLinkEnabled?, antiSpamEnabled?, maxWarnings?, statusViewerEnabled?, mediaToolsEnabled?, schedulingEnabled?, utilitiesEnabled? }`
-    - Response: `{ ok: true, settings: UserBotSettings }`
+29. `POST /internal/whatsapp/settings` — `{ userId, action?: "get"|"update", scope?: "global", commandPrefix?, aiEnabled?, autoReplyEnabled?, aiModel?, language?, responseStyle?, flirtLevel?, personaGender?, personaAge?, personaVibe?, memoryEnabled?, groupManagementEnabled?, welcomeEnabled?, welcomeMessage?, goodbyeEnabled?, goodbyeMessage?, antiLinkEnabled?, antiSpamEnabled?, maxWarnings?, statusViewerEnabled?, mediaToolsEnabled?, schedulingEnabled?, utilitiesEnabled? }`
+    - Response: `{ ok: true, settings: UserBotSettings, featureFlags: GlobalFeatureFlags }` (or `{ ok: true, featureFlags }` when `scope: "global"`).
 30. `POST /internal/whatsapp/schedules` —
     - List: `{ userId, action?: "list", status?, limit? }` -> `{ ok: true, schedules: ScheduledMessageRecord[] }`
     - Create: `{ userId, sessionId, action: "create", to, content, sendAt: ISO8601, recurrence?: "none"|"daily"|"weekly" }` -> `{ ok: true, schedule: ScheduledMessageRecord }`
@@ -866,15 +866,16 @@ Vercel serverless functions are stateless and ephemeral, so **100% of live Baile
 
 ## 20. End-to-End Integration Checklist
 
-- [ ] Worker `/health` reports `"version": "3.0.0"`, `"database": "connected"`, `"leaderLeaseActive": true`, and `"alwaysOnlineChannel": true`, `"lidResolution": true`, `"statusViewer": true`, `"webSocketStream": true`.
+- [ ] Worker `/health` reports `"version": "3.0.0"`, `"database": "connected"`, `"leaderLeaseActive": true`, `featureFlags`, and `"alwaysOnlineChannel": true`, `"lidResolution": true`, `"statusViewer": true`, `"webSocketStream": true`.
 - [ ] `APP_SECRET` / `WORKER_SIGNING_SECRET` matches identically on Vercel and Worker.
-- [ ] Vercel `POST /api/whatsapp/channel/ensure` keeps/recovers active channels cleanly and Vercel UI renders `reconnecting` without prompting for a fresh QR scan.
+- [ ] Vercel `POST /api/whatsapp/channel/ensure` keeps/recovers active channels cleanly (skipping incomplete pairing sessions with `"reason": "pairing_in_progress"` until `creds.registered === true` after WhatsApp's `isNewLogin`/`515` handshake) and Vercel UI renders `reconnecting` without prompting for a fresh QR scan.
+- [ ] Admin Global Function Switches (`system_settings.key = 'global_feature_flags'`, managed via Admin Console → **Users & Modules** and returned on `GET /health` + `POST /internal/whatsapp/diagnostics`) immediately gate AI replies, auto-reply, `.menu`, Status Viewer, Media Tools, Group Moderation, Scheduling, Utilities, Memory/Mood Radar, Flirt mode, Pairing Code / QR linking, and Maintenance Mode.
 - [ ] Vercel `/api/cron/whatsapp-keepalive` (and/or external 5m `/health?keepalive=1` monitor) keeps fleet keep-alive & `last_activity_at` green 24/7.
 - [ ] Vercel `GET /api/whatsapp/ws-token` returns signed `wss://.../internal/ws?...` URL and connects cleanly without exposing secrets to browser JS.
 - [ ] Contacts tab resolves existing `@lid` mappings and displays `"Unresolved LID"` cleanly when unmapped.
 - [ ] Status Viewer lists eligible 24h status updates, respects Watch/Exclude preferences, downloads to owner chat, and ignores view-once updates.
 - [ ] Sending `.menu` in WhatsApp opens the 9-category navigator and accepts replies `1`–`9` and `0`.
-- [ ] `.calc`, `.weather`, `.schedule`, `.status`, and group moderation enforce `bot_user_settings` toggles per user.
+- [ ] `.calc`, `.weather`, `.schedule`, `.status`, and group moderation enforce both global admin switches and per-user `bot_user_settings` toggles.
 
 ---
 
@@ -885,6 +886,6 @@ Vercel serverless functions are stateless and ephemeral, so **100% of live Baile
 | Session Lifecycle & Always-On | `bot_connections`, `whatsapp_auth_keys`, `system_settings` (`worker_leader_lease`) | `/connect`, `/reconnect`, `/disconnect`, `/pause`, `/ping`, `/diagnostics`, `/channel/ensure` | `connection.update` |
 | Contacts & LIDs | `whatsapp_contacts`, `whatsapp_lid_mappings` | `/contacts/list`, `/contacts/sync`, `/contacts/update` | `contact.updated` |
 | Status Viewer | `whatsapp_status_items`, `whatsapp_status_preferences` | `/statuses/list`, `/statuses/download`, `/statuses/preferences` | `status.received` |
-| Modular Config | `bot_user_settings`, `bot_personalities` | `/settings` | `settings.updated` |
+| Modular Config & Global Switches | `bot_user_settings`, `bot_personalities`, `system_settings` (`global_feature_flags`) | `/settings` (`+ GET /health`) | `settings.updated` |
 | Schedules & Retries | `bot_scheduled_messages`, `bot_failed_messages`, `worker_jobs` | `/schedules`, `/retries` | `queue.updated` |
 | Messaging & Media | `bot_messages` | `/send`, `/send-media`, `/react`, `/edit`, `/delete`, `/pin`, `/poll`, `/status`, `/action`, `/group/metadata` | `message.inbound`, `message.outbound`, `message.status` |

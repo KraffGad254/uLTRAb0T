@@ -16,6 +16,7 @@ import {
   updateUserBotSettings,
 } from './user-settings.js';
 import { parseReminderCommand, sanitizeShortText } from './behavior-store.js';
+import { getGlobalFeatureFlags } from './feature-flags.js';
 
 const logger = pino({ level: resolveLogLevel() });
 const groupFloodWindow = new Map<string, number[]>();
@@ -380,7 +381,16 @@ export async function handleGroupCommand(
     return 'Group management commands can only be used inside a WhatsApp group.';
   }
 
-  const settings = await getUserBotSettings(pool, params.userId);
+  const [globalFlags, settings] = await Promise.all([
+    getGlobalFeatureFlags(pool),
+    getUserBotSettings(pool, params.userId),
+  ]);
+  if (globalFlags.maintenanceMode && !params.isOwner) {
+    return '';
+  }
+  if (!globalFlags.groupManagementEnabled) {
+    return 'Group management is currently disabled by administrator.';
+  }
   if (!settings.groupManagementEnabled) {
     return `Group management is currently disabled in Bot Settings (*${params.prefix}menu* → 8).`;
   }
@@ -515,8 +525,12 @@ export async function checkGroupAntiLinkAndSpam(
   }
 ): Promise<boolean> {
   if (!params.remoteJid.endsWith('@g.us')) return false;
-  const settings = await getUserBotSettings(pool, params.userId);
-  if (!settings.antiLinkEnabled && !settings.antiSpamEnabled) return false;
+  const [globalFlags, settings] = await Promise.all([
+    getGlobalFeatureFlags(pool),
+    getUserBotSettings(pool, params.userId),
+  ]);
+  if (globalFlags.maintenanceMode || !globalFlags.groupManagementEnabled) return false;
+  if (!settings.groupManagementEnabled || (!settings.antiLinkEnabled && !settings.antiSpamEnabled)) return false;
 
   const isAdmin = await isParticipantGroupAdmin(params.sock, params.remoteJid, [params.senderJid]);
   if (isAdmin) return false;
@@ -591,7 +605,11 @@ export async function handleGroupWelcomeGoodbyeEvent(
   }
 ): Promise<void> {
   if (params.action !== 'add' && params.action !== 'remove') return;
-  const settings = await getUserBotSettings(pool, params.userId);
+  const [globalFlags, settings] = await Promise.all([
+    getGlobalFeatureFlags(pool),
+    getUserBotSettings(pool, params.userId),
+  ]);
+  if (globalFlags.maintenanceMode || !globalFlags.groupManagementEnabled || !settings.groupManagementEnabled) return;
   if (params.action === 'add' && !settings.welcomeEnabled) return;
   if (params.action === 'remove' && !settings.goodbyeEnabled) return;
 
@@ -644,7 +662,16 @@ export async function handleScheduleCommand(
     prefix: string;
   }
 ): Promise<string> {
-  const settings = await getUserBotSettings(pool, params.userId);
+  const [globalFlags, settings] = await Promise.all([
+    getGlobalFeatureFlags(pool),
+    getUserBotSettings(pool, params.userId),
+  ]);
+  if (globalFlags.maintenanceMode) {
+    return 'Bot is currently in maintenance mode.';
+  }
+  if (!globalFlags.schedulingEnabled) {
+    return 'Scheduling is currently disabled by administrator.';
+  }
   if (!settings.schedulingEnabled) {
     return 'Scheduling is currently disabled in Bot Settings.';
   }

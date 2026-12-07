@@ -24,6 +24,7 @@ import {
   listScheduledMessages,
   updateUserBotSettings,
 } from './user-settings.js';
+import { getGlobalFeatureFlags } from './feature-flags.js';
 
 interface MenuSessionState {
   category: number; // 0 = main menu, 1..9 = category view
@@ -204,7 +205,13 @@ export async function routePlatformCommand(
     rawMessage: WAMessage;
   }
 ): Promise<{ handled: boolean; reply?: string }> {
-  const settings = await getUserBotSettings(pool, params.userId);
+  const [settings, globalFlags] = await Promise.all([
+    getUserBotSettings(pool, params.userId),
+    getGlobalFeatureFlags(pool),
+  ]);
+  if (globalFlags.maintenanceMode && !params.isOwner) {
+    return { handled: false };
+  }
   const p = settings.commandPrefix || '.';
   const trimmed = params.text.trim();
   const key = menuKey(params.sessionId, params.chatJid, params.senderJid);
@@ -218,6 +225,10 @@ export async function routePlatformCommand(
   // Handle stateful numeric reply after .menu
   const activeMenu = activeMenus.get(key);
   if (activeMenu && /^(?:[0-9])$/.test(trimmed)) {
+    if (!globalFlags.interactiveMenuEnabled) {
+      activeMenus.delete(key);
+      return { handled: false };
+    }
     const choice = Number(trimmed);
     activeMenu.expiresAt = Date.now() + MENU_TTL_MS;
     if (choice === 0) {
@@ -234,6 +245,9 @@ export async function routePlatformCommand(
   if (!isCommand) return { handled: false };
 
   if (command === 'menu') {
+    if (!globalFlags.interactiveMenuEnabled) {
+      return { handled: true, reply: 'Interactive menu is currently disabled by administrator.' };
+    }
     if (/^[1-9]$/.test(argsText)) {
       const cat = Number(argsText);
       activeMenus.set(key, { category: cat, expiresAt: Date.now() + MENU_TTL_MS });
@@ -244,6 +258,9 @@ export async function routePlatformCommand(
   }
 
   if (command === 'status') {
+    if (!globalFlags.statusViewerEnabled) {
+      return { handled: true, reply: 'Status Viewer is currently disabled by administrator.' };
+    }
     if (!settings.statusViewerEnabled) {
       return { handled: true, reply: `Status Viewer is disabled. Enable it with *${p}set status on* (owner).` };
     }
@@ -360,18 +377,21 @@ export async function routePlatformCommand(
   }
 
   if (command === 'calc') {
+    if (!globalFlags.utilitiesEnabled) return { handled: true, reply: 'Utilities are currently disabled by administrator.' };
     if (!settings.utilitiesEnabled) return { handled: true, reply: 'Utilities are disabled in Bot Settings.' };
     const out = evaluateMathExpression(argsText);
     return { handled: true, reply: out.ok ? `🧮 Result: *${out.value}*` : `❌ ${out.error}` };
   }
 
   if (command === 'weather') {
+    if (!globalFlags.utilitiesEnabled) return { handled: true, reply: 'Utilities are currently disabled by administrator.' };
     if (!settings.utilitiesEnabled) return { handled: true, reply: 'Utilities are disabled in Bot Settings.' };
     const report = await fetchWeatherReport(argsText);
     return { handled: true, reply: report };
   }
 
   if (command === 'tr' || command === 'translate') {
+    if (!globalFlags.utilitiesEnabled) return { handled: true, reply: 'Utilities are currently disabled by administrator.' };
     if (!settings.utilitiesEnabled) return { handled: true, reply: 'Utilities are disabled in Bot Settings.' };
     const [lang, ...txt] = argsText.split(/\s+/);
     const out = await translateText(pool, lang || '', txt.join(' '));
@@ -379,6 +399,7 @@ export async function routePlatformCommand(
   }
 
   if (command === 'sticker') {
+    if (!globalFlags.mediaToolsEnabled) return { handled: true, reply: 'Media Tools are currently disabled by administrator.' };
     if (!settings.mediaToolsEnabled) return { handled: true, reply: 'Media Tools are disabled in Bot Settings.' };
     const res = await createStickerReply({
       sock: params.sock,
@@ -422,6 +443,9 @@ export async function routePlatformCommand(
   }
 
   if (command === 'memory') {
+    if (!globalFlags.memoryAndEmotionEnabled) {
+      return { handled: true, reply: 'Contact memory & emotion profiling is currently disabled by administrator.' };
+    }
     const prof = await getContactProfile(pool, params.userId, params.chatJid);
     if (!prof) return { handled: true, reply: 'No memory notes stored for this chat yet.' };
     return {
@@ -439,6 +463,9 @@ export async function routePlatformCommand(
   }
 
   if (command === 'forget') {
+    if (!globalFlags.memoryAndEmotionEnabled) {
+      return { handled: true, reply: 'Contact memory & emotion profiling is currently disabled by administrator.' };
+    }
     await clearContactMemoryByJid(pool, params.userId, params.chatJid);
     return { handled: true, reply: '🧹 Cleared remembered personality notes for this chat.' };
   }
@@ -446,9 +473,10 @@ export async function routePlatformCommand(
   if (command === 'vibe' || command === 'persona') {
     const bCfg = await getBehaviorConfig(pool);
     const pending = (await listScheduledMessages(pool, { userId: params.userId, status: 'pending', limit: 20 })).length;
+    const flirtDisplay = globalFlags.flirtFeatureEnabled ? settings.flirtLevel : 'disabled by admin';
     return {
       handled: true,
-      reply: `*Persona & Vibe*\n• Vibe: ${settings.personaVibe || bCfg.personaVibe}\n• Gender: ${settings.personaGender}${settings.personaAge ? ` · Age: ${settings.personaAge}` : ''}\n• Flirt: ${settings.flirtLevel}\n• Scheduled queue: ${pending}`,
+      reply: `*Persona & Vibe*\n• Vibe: ${settings.personaVibe || bCfg.personaVibe}\n• Gender: ${settings.personaGender}${settings.personaAge ? ` · Age: ${settings.personaAge}` : ''}\n• Flirt: ${flirtDisplay}\n• Scheduled queue: ${pending}`,
     };
   }
 

@@ -15,7 +15,8 @@ import { Boom } from '@hapi/boom';
 import pino from 'pino';
 import type { Pool } from 'pg';
 import { resolveLogLevel } from '../lib/logger.js';
-import { useNeonAuthState } from './neon-auth-state.js';
+import { getGlobalFeatureFlags } from './feature-flags.js';
+import { inspectEncryptedCredsStatus, useNeonAuthState } from './neon-auth-state.js';
 import {
   detectImageIntent,
   generateClientAiReply,
@@ -96,8 +97,11 @@ function normalizeBareJid(jid: string | undefined | null): string {
 
 export function normalizeWhatsAppPhone(raw: string | undefined | null): string | null {
   if (!raw) return null;
-  const digits = raw.replace(/\D/g, '');
+  let digits = raw.replace(/\D/g, '');
   if (!digits) return null;
+  if (digits.startsWith('00') && digits.length > 10) {
+    digits = digits.slice(2);
+  }
   if (digits.startsWith('0') && digits.length >= 9 && digits.length <= 10) {
     return `254${digits.slice(1)}`;
   }
@@ -108,8 +112,11 @@ export function normalizeRecipientJid(rawTo: string): string {
   const trimmed = rawTo.trim();
   if (!trimmed) throw new Error('Recipient JID or phone number is required');
   if (trimmed.includes('@')) return trimmed;
-  const digits = trimmed.replace(/\D/g, '');
+  let digits = trimmed.replace(/\D/g, '');
   if (!digits) throw new Error('Invalid recipient phone number');
+  if (digits.startsWith('00') && digits.length > 10) {
+    digits = digits.slice(2);
+  }
   const normalized = digits.startsWith('0') && digits.length >= 9 && digits.length <= 10 ? `254${digits.slice(1)}` : digits;
   return `${normalized}@s.whatsapp.net`;
 }
@@ -343,7 +350,7 @@ type SessionStartParams = {
 };
 
 const ACTIVE_SESSIONS_QUERY = `
-  SELECT bc.user_id::text AS user_id, bc.session_id, bc.phone_number, bc.connection_method
+  SELECT bc.user_id::text AS user_id, bc.session_id, bc.phone_number, bc.connection_method, bc.encrypted_creds
   FROM bot_connections bc
   INNER JOIN users u ON u.id = bc.user_id
   LEFT JOIN LATERAL (
@@ -403,6 +410,7 @@ export class WhatsAppSessionManager {
   private sessionStartedAt = new Map<string, number>();
   private badSessionStrikes = new Map<string, number>();
   private startingSessions = new Set<string>();
+  private authenticatedSessions = new Set<string>();
   private desiredSessions = new Map<string, Omit<SessionStartParams, 'freshAuth' | 'waitForCodeMs'>>();
   private sessionStarts = new Map<string, Promise<{ pairingCode?: string; qr?: string }>>();
   private chatQueues = new Map<string, Promise<void>>();
@@ -494,20 +502,28 @@ export class WhatsAppSessionManager {
     }
   }
 
+  private isAuthenticatedSocket(sessionId: string): boolean {
+    const sock = this.sockets.get(sessionId);
+    if (!sock || !this.authenticatedSessions.has(sessionId)) return false;
+    const ws = (sock as unknown as { ws?: { isClosed?: boolean } }).ws;
+    if (ws?.isClosed) return false;
+    return Boolean(sock.user && sock.authState?.creds?.registered);
+  }
+
   activeSocketCount(): number {
     return this.sockets.size;
   }
 
   openSocketCount(): number {
     let count = 0;
-    for (const sock of this.sockets.values()) {
-      if (sock.user) count += 1;
+    for (const sessionId of this.sockets.keys()) {
+      if (this.isAuthenticatedSocket(sessionId)) count += 1;
     }
     return count;
   }
 
   isSocketOpen(sessionId: string): boolean {
-    return Boolean(this.sockets.get(sessionId)?.user);
+    return this.isAuthenticatedSocket(sessionId);
   }
 
   getKeepAliveStatus(): {
@@ -614,14 +630,15 @@ export class WhatsAppSessionManager {
           (row.sub_status === 'trialing' && (!row.trial_ends_at || row.trial_ends_at.getTime() > nowMs)) ||
           (row.sub_status === 'active' && (!row.current_period_end || row.current_period_end.getTime() > nowMs)))
     );
-    if (!row || row.user_status !== 'active' || !row.encrypted_creds || !hasActivePlan) {
+    const credsInfo = inspectEncryptedCredsStatus(row?.encrypted_creds);
+    if (!row || row.user_status !== 'active' || !credsInfo.registered || !hasActivePlan) {
       return {
         ok: false,
         sessionId,
         alive: false,
         recovered: false,
         latencyMs: Date.now() - startedAt,
-        reason: !row || row.user_status !== 'active' || !row.encrypted_creds ? 'not_active_or_unlinked' : 'plan_inactive',
+        reason: !row || row.user_status !== 'active' || !credsInfo.registered ? 'not_active_or_unlinked' : 'plan_inactive',
       };
     }
 
@@ -634,11 +651,8 @@ export class WhatsAppSessionManager {
     this.desiredSessions.set(sessionId, baseParams);
 
     const sock = this.sockets.get(sessionId);
-    const ws = sock
-      ? (sock as unknown as { ws?: { isOpen?: boolean; isClosed?: boolean; isConnecting?: boolean } }).ws
-      : undefined;
 
-    if (sock?.user && !ws?.isClosed) {
+    if (sock && this.isAuthenticatedSocket(sessionId)) {
       try {
         await Promise.race([
           sock.sendPresenceUpdate('available'),
@@ -791,7 +805,27 @@ export class WhatsAppSessionManager {
       throw new Error('Forbidden: WhatsApp session ownership check failed');
     }
 
-    if (!row.encrypted_creds) {
+    if (
+      (row.status === 'waiting_pairing_code' || row.status === 'waiting_qr' || row.status === 'initializing') &&
+      (this.sockets.has(row.session_id) || this.startingSessions.has(row.session_id) || this.sessionStarts.has(row.session_id))
+    ) {
+      return {
+        ok: true,
+        userId: cleanUserId,
+        sessionId: row.session_id,
+        paired: false,
+        status: row.status,
+        alive: false,
+        recovered: false,
+        alwaysOnline: true,
+        lastActivityAt: row.last_activity_at ? row.last_activity_at.toISOString() : null,
+        lastError: row.last_error,
+        reason: 'pairing_in_progress',
+      };
+    }
+
+    const credsInfo = inspectEncryptedCredsStatus(row.encrypted_creds);
+    if (!credsInfo.registered) {
       return {
         ok: true,
         userId: cleanUserId,
@@ -850,11 +884,8 @@ export class WhatsAppSessionManager {
 
     this.desiredSessions.set(row.session_id, baseParams);
     const sock = this.sockets.get(row.session_id);
-    const ws = sock
-      ? (sock as unknown as { ws?: { isOpen?: boolean; isClosed?: boolean } }).ws
-      : undefined;
 
-    if (sock?.user && !ws?.isClosed) {
+    if (sock && this.isAuthenticatedSocket(row.session_id)) {
       const now = Date.now();
       const sinceLastPing = now - (this.lastPresencePing.get(row.session_id) ?? 0);
       if (sinceLastPing > 30_000) {
@@ -948,6 +979,7 @@ export class WhatsAppSessionManager {
           session_id: string;
           phone_number: string | null;
           connection_method: 'pairing_code' | 'qr' | null;
+          encrypted_creds: string | null;
         }>(ACTIVE_SESSIONS_QUERY)
         .then((r) => {
           dbQueryOk = true;
@@ -959,11 +991,13 @@ export class WhatsAppSessionManager {
             session_id: string;
             phone_number: string | null;
             connection_method: 'pairing_code' | 'qr' | null;
+            encrypted_creds: string | null;
           }>,
         }));
 
       const activeSessionIds = new Set<string>();
       for (const row of dbRes.rows) {
+        if (!inspectEncryptedCredsStatus(row.encrypted_creds).registered) continue;
         activeSessionIds.add(row.session_id);
         if (this.manualDisconnects.has(row.session_id)) continue;
         if (!this.desiredSessions.has(row.session_id)) {
@@ -1014,7 +1048,8 @@ export class WhatsAppSessionManager {
               ? (sock as unknown as { ws?: { isOpen?: boolean; isClosed?: boolean; isConnecting?: boolean } }).ws
               : undefined;
             const startedSessionAt = this.sessionStartedAt.get(sessionId) ?? now;
-            const stuckHandshake = Boolean(sock && !sock.user && now - startedSessionAt > 195_000);
+            const isAuthed = this.isAuthenticatedSocket(sessionId);
+            const stuckHandshake = Boolean(sock && !isAuthed && now - startedSessionAt > 195_000);
             const staleNotOpen = Boolean(sock && ws && !ws.isOpen && !ws.isConnecting && now - startedSessionAt > 195_000);
 
             if (!sock || ws?.isClosed || stuckHandshake || staleNotOpen) {
@@ -1026,7 +1061,7 @@ export class WhatsAppSessionManager {
               continue;
             }
 
-            if (!sock.user) continue;
+            if (!isAuthed) continue;
 
             pinged += 1;
             try {
@@ -1113,15 +1148,25 @@ export class WhatsAppSessionManager {
           session_id: string;
           phone_number: string | null;
           connection_method: 'pairing_code' | 'qr' | null;
+          encrypted_creds: string | null;
         }>(ACTIVE_SESSIONS_QUERY)
         .then((r) => {
           dbQueryOk = true;
           return r;
         })
-        .catch(() => ({ rows: [] as Array<{ user_id: string; session_id: string; phone_number: string | null; connection_method: 'pairing_code' | 'qr' | null }> }));
+        .catch(() => ({
+          rows: [] as Array<{
+            user_id: string;
+            session_id: string;
+            phone_number: string | null;
+            connection_method: 'pairing_code' | 'qr' | null;
+            encrypted_creds: string | null;
+          }>,
+        }));
 
       const activeIds = new Set<string>();
       for (const row of dbRes.rows) {
+        if (!inspectEncryptedCredsStatus(row.encrypted_creds).registered) continue;
         activeIds.add(row.session_id);
         if (this.manualDisconnects.has(row.session_id)) continue;
         if (!this.desiredSessions.has(row.session_id)) {
@@ -1138,9 +1183,8 @@ export class WhatsAppSessionManager {
         for (const [sessionId] of this.desiredSessions.entries()) {
           if (activeIds.has(sessionId)) continue;
           if (this.startingSessions.has(sessionId) || this.sessionStarts.has(sessionId)) continue;
-          const sock = this.sockets.get(sessionId);
           const startedAt = this.sessionStartedAt.get(sessionId) ?? 0;
-          if (!sock?.user && now - startedAt <= 195_000) continue;
+          if (!this.isAuthenticatedSocket(sessionId) && now - startedAt <= 195_000) continue;
           logger.info({ sessionId }, 'Stopping socket whose connection or plan is no longer active');
           this.desiredSessions.delete(sessionId);
           this.stopLocal(sessionId);
@@ -1166,7 +1210,8 @@ export class WhatsAppSessionManager {
         if (sock) {
           const ws = (sock as unknown as { ws?: { isOpen?: boolean; isClosed?: boolean; isConnecting?: boolean } }).ws;
           const startedAt = this.sessionStartedAt.get(sessionId) ?? now;
-          const stuckHandshake = !sock.user && now - startedAt > 195_000;
+          const isAuthed = this.isAuthenticatedSocket(sessionId);
+          const stuckHandshake = !isAuthed && now - startedAt > 195_000;
           const staleNotOpen = Boolean(ws && !ws.isOpen && !ws.isConnecting && now - startedAt > 195_000);
 
           if (ws?.isClosed || stuckHandshake || staleNotOpen) {
@@ -1180,7 +1225,7 @@ export class WhatsAppSessionManager {
           }
 
           if (
-            sock.user &&
+            isAuthed &&
             pingTasks.length < WATCHDOG_PING_BATCH &&
             now - (this.lastPresencePing.get(sessionId) ?? 0) >= PRESENCE_PING_INTERVAL_MS
           ) {
@@ -1242,7 +1287,7 @@ export class WhatsAppSessionManager {
     await Promise.allSettled(
       due.map(async (rem) => {
         const sock = this.sockets.get(rem.sessionId);
-        if (!sock?.user || this.manualDisconnects.has(rem.sessionId)) {
+        if (!sock || !this.isAuthenticatedSocket(rem.sessionId) || this.manualDisconnects.has(rem.sessionId)) {
           await markReminderRetryOrFailed(this.pool, rem.id, 'WhatsApp session is temporarily offline', 60);
           return;
         }
@@ -1283,7 +1328,7 @@ export class WhatsAppSessionManager {
     await Promise.allSettled(
       due.map(async (sched) => {
         const sock = this.sockets.get(sched.sessionId);
-        if (!sock?.user || this.manualDisconnects.has(sched.sessionId)) {
+        if (!sock || !this.isAuthenticatedSocket(sched.sessionId) || this.manualDisconnects.has(sched.sessionId)) {
           await markScheduledRetryOrFailed(this.pool, sched, 'WhatsApp session is temporarily offline');
           return;
         }
@@ -1379,7 +1424,7 @@ export class WhatsAppSessionManager {
     await Promise.allSettled(
       claimed.map(async (row) => {
         const sock = this.sockets.get(row.session_id);
-        if (!sock?.user || this.manualDisconnects.has(row.session_id)) {
+        if (!sock || !this.isAuthenticatedSocket(row.session_id) || this.manualDisconnects.has(row.session_id)) {
           await this.pool
             .query(
               `UPDATE bot_failed_messages SET status = 'pending_retry', next_retry_at = NOW() + INTERVAL '45 seconds', updated_at = NOW() WHERE id = $1`,
@@ -1561,33 +1606,39 @@ export class WhatsAppSessionManager {
       throw new Error('Forbidden: User account is not active');
     }
 
+    if (params.freshAuth) {
+      const globalFlags = await getGlobalFeatureFlags(this.pool).catch(() => null);
+      if (globalFlags) {
+        if (params.method === 'pairing_code' && !globalFlags.pairingCodeEnabled) {
+          throw new Error('Pairing-code linking is disabled by the system administrator.');
+        }
+        if (params.method === 'qr' && !globalFlags.qrPairingEnabled) {
+          throw new Error('QR code linking is disabled by the system administrator.');
+        }
+      }
+    }
+
     this.startingSessions.add(params.sessionId);
     try {
       this.manualDisconnects.delete(params.sessionId);
 
-      if (!params.freshAuth) {
-        const existingSock = this.sockets.get(params.sessionId);
-        const existingWs = existingSock
-          ? (existingSock as unknown as { ws?: { isOpen?: boolean; isClosed?: boolean } }).ws
-          : undefined;
-        if (existingSock?.user && !existingWs?.isClosed && existingWs?.isOpen !== false) {
-          const baseKeep: Omit<SessionStartParams, 'freshAuth' | 'waitForCodeMs'> = {
-            userId: params.userId,
-            sessionId: params.sessionId,
-            method: params.method,
-            phoneNumber: normalizeWhatsAppPhone(params.phoneNumber) ?? params.phoneNumber,
-          };
-          this.desiredSessions.set(params.sessionId, baseKeep);
-          await this.pool
-            .query(
-              `UPDATE bot_connections
-               SET status = 'connected', last_error = NULL, last_activity_at = NOW(), updated_at = NOW()
-               WHERE session_id = $1`,
-              [params.sessionId]
-            )
-            .catch(() => {});
-          return {};
-        }
+      if (!params.freshAuth && this.isAuthenticatedSocket(params.sessionId)) {
+        const baseKeep: Omit<SessionStartParams, 'freshAuth' | 'waitForCodeMs'> = {
+          userId: params.userId,
+          sessionId: params.sessionId,
+          method: params.method,
+          phoneNumber: normalizeWhatsAppPhone(params.phoneNumber) ?? params.phoneNumber,
+        };
+        this.desiredSessions.set(params.sessionId, baseKeep);
+        await this.pool
+          .query(
+            `UPDATE bot_connections
+             SET status = 'connected', last_error = NULL, last_activity_at = NOW(), updated_at = NOW()
+             WHERE session_id = $1`,
+            [params.sessionId]
+          )
+          .catch(() => {});
+        return {};
       }
 
       this.stopLocal(params.sessionId);
@@ -1612,21 +1663,35 @@ export class WhatsAppSessionManager {
 
       await this.pool.query(
         `UPDATE bot_connections
-         SET status = 'initializing',
-             connection_method = $1,
-             phone_number = COALESCE($2, phone_number),
+         SET status = $1,
+             connection_method = $2,
+             phone_number = COALESCE($3, phone_number),
              pairing_code = NULL,
              pairing_code_expires_at = NULL,
              qr_code = NULL,
              qr_expires_at = NULL,
              last_error = NULL,
              updated_at = NOW()
-         WHERE session_id = $3`,
-        [params.method, normalizedPhone, params.sessionId]
+         WHERE session_id = $4`,
+        [params.freshAuth ? 'initializing' : 'reconnecting', params.method, normalizedPhone, params.sessionId]
       );
 
       const { state, saveCreds, flushSaves, clearAll } = await useNeonAuthState(this.pool, params.sessionId);
-      if (state.creds.registered) {
+      const isAlreadyRegistered = Boolean(state.creds.registered || state.creds.account);
+      if (!params.freshAuth && !isAlreadyRegistered) {
+        await this.pool
+          .query(
+            `UPDATE bot_connections
+             SET status = 'disconnected',
+                 last_error = 'No completed WhatsApp device pairing found. Start a new pairing to link.',
+                 updated_at = NOW()
+             WHERE session_id = $1`,
+            [params.sessionId]
+          )
+          .catch(() => {});
+        return {};
+      }
+      if (isAlreadyRegistered) {
         this.desiredSessions.set(params.sessionId, baseParams);
       }
 
@@ -1649,6 +1714,7 @@ export class WhatsAppSessionManager {
         syncFullHistory: false,
       });
 
+      this.authenticatedSessions.delete(params.sessionId);
       this.sockets.set(params.sessionId, sock);
       this.sessionStartedAt.set(params.sessionId, Date.now());
       try {
@@ -1694,7 +1760,7 @@ export class WhatsAppSessionManager {
 
       sock.ev.on('creds.update', () => {
         if (this.sockets.get(params.sessionId) !== sock || this.manualDisconnects.has(params.sessionId)) return;
-        if (state.creds.registered) {
+        if (state.creds.registered || state.creds.account) {
           this.desiredSessions.set(params.sessionId, baseParams);
         }
         void saveCreds().catch((err) => {
@@ -1706,7 +1772,33 @@ export class WhatsAppSessionManager {
         try {
           if (this.sockets.get(params.sessionId) !== sock || this.manualDisconnects.has(params.sessionId)) return;
 
-          const { connection, lastDisconnect, qr } = update;
+          const { connection, lastDisconnect, qr, isNewLogin } = update;
+
+          if (isNewLogin) {
+            this.desiredSessions.set(params.sessionId, baseParams);
+            await saveCreds().catch(() => {});
+            await flushSaves().catch(() => {});
+            await this.pool
+              .query(
+                `UPDATE bot_connections
+                 SET status = 'reconnecting',
+                     pairing_code = NULL,
+                     pairing_code_expires_at = NULL,
+                     qr_code = NULL,
+                     qr_expires_at = NULL,
+                     last_error = NULL,
+                     updated_at = NOW()
+                 WHERE session_id = $1`,
+                [params.sessionId]
+              )
+              .catch(() => {});
+            recordWorkerActivity({
+              category: 'whatsapp',
+              summary: `Device paired, finishing handshake (${params.sessionId.slice(0, 14)})`,
+              detail: 'Credentials saved to Neon; awaiting 515 restart',
+              ok: true,
+            });
+          }
 
           if (
             params.method === 'pairing_code' &&
@@ -1717,6 +1809,11 @@ export class WhatsAppSessionManager {
           ) {
             pairingRequested = true;
             try {
+              await new Promise((r) => setTimeout(r, 350));
+              if (this.sockets.get(params.sessionId) !== sock || this.manualDisconnects.has(params.sessionId)) {
+                finishWait({});
+                return;
+              }
               const digits = normalizedPhone;
               const code = await sock.requestPairingCode(digits);
               await this.pool.query(
@@ -1733,29 +1830,42 @@ export class WhatsAppSessionManager {
                  WHERE session_id = $4`,
                 [code, new Date(Date.now() + 180_000), digits, params.sessionId]
               );
+              recordWorkerActivity({
+                category: 'whatsapp',
+                summary: `Pairing code issued (${params.sessionId.slice(0, 14)})`,
+                detail: `Phone ${digits}`,
+                ok: true,
+              });
               publishWorkerEvent({
                 type: 'connection.update',
                 userId: params.userId,
                 sessionId: params.sessionId,
-                payload: { status: 'waiting_pairing_code', method: 'pairing_code' },
+                payload: { status: 'waiting_pairing_code', method: 'pairing_code', pairingCode: code },
               });
               finishWait({ pairingCode: code });
             } catch (err) {
+              const errMsg = err instanceof Error ? err.message : 'Failed to request pairing code';
               await this.pool
                 .query(
                   `UPDATE bot_connections SET status = 'error', last_error = $1, updated_at = NOW() WHERE session_id = $2`,
-                  [err instanceof Error ? err.message : 'Failed to request pairing code', params.sessionId]
+                  [errMsg.slice(0, 240), params.sessionId]
                 )
                 .catch(() => {});
+              recordWorkerActivity({
+                category: 'whatsapp',
+                summary: `Pairing code request failed (${params.sessionId.slice(0, 14)})`,
+                detail: errMsg.slice(0, 120),
+                ok: false,
+              });
               publishWorkerEvent({
                 type: 'connection.update',
                 userId: params.userId,
                 sessionId: params.sessionId,
-                payload: { status: 'error', error: err instanceof Error ? err.message : 'Pairing failed' },
+                payload: { status: 'error', error: errMsg },
               });
               finishWait({});
             }
-          } else if (params.method === 'qr' && qr) {
+          } else if (params.method === 'qr' && qr && !state.creds.registered) {
             await this.pool
               .query(
                 `UPDATE bot_connections
@@ -1781,6 +1891,7 @@ export class WhatsAppSessionManager {
           }
 
           if (connection === 'open') {
+            this.authenticatedSessions.add(params.sessionId);
             await saveCreds().catch((err) => {
               logger.warn({ err, sessionId: params.sessionId }, 'saveCreds on open failed');
             });
@@ -1862,9 +1973,16 @@ export class WhatsAppSessionManager {
           }
 
           if (connection === 'close') {
+            this.authenticatedSessions.delete(params.sessionId);
             const boom = lastDisconnect?.error as Boom | undefined;
             const statusCode = boom?.output?.statusCode ?? null;
             const errMsg = boom?.message || '';
+            const isRegistered = Boolean(state.creds.registered || state.creds.account);
+
+            if (isRegistered) {
+              await saveCreds().catch(() => {});
+              await flushSaves().catch(() => {});
+            }
 
             if (statusCode === DisconnectReason.loggedOut) {
               this.desiredSessions.delete(params.sessionId);
@@ -1892,7 +2010,7 @@ export class WhatsAppSessionManager {
               return;
             }
 
-            if (statusCode === DisconnectReason.badSession && state.creds.registered) {
+            if (statusCode === DisconnectReason.badSession && isRegistered) {
               const strikes = (this.badSessionStrikes.get(params.sessionId) ?? 0) + 1;
               this.badSessionStrikes.set(params.sessionId, strikes);
               if (strikes <= 3) {
@@ -1983,7 +2101,7 @@ export class WhatsAppSessionManager {
                   .query(
                     `UPDATE bot_connections
                      SET status = 'error',
-                         last_error = 'Session replaced by another WhatsApp connection. Click Reconnect or Refresh QR code.',
+                         last_error = 'Session replaced by another WhatsApp connection. Click Reconnect or Start New Pairing.',
                          metadata = COALESCE(metadata, '{}'::jsonb) || jsonb_build_object('authAlert', 'connection_replaced', 'lastDisconnectCode', 440),
                          updated_at = NOW()
                      WHERE session_id = $1`,
@@ -2001,29 +2119,38 @@ export class WhatsAppSessionManager {
               return;
             }
 
-            if (!state.creds.registered && (statusCode === DisconnectReason.timedOut || /qr refs/i.test(errMsg))) {
+            if (!isRegistered && (statusCode === DisconnectReason.timedOut || /qr refs/i.test(errMsg))) {
               this.desiredSessions.delete(params.sessionId);
               this.stopLocal(params.sessionId);
+              const expiredMsg =
+                params.method === 'pairing_code'
+                  ? 'Pairing code expired before device confirmation. Start a new pairing and enter the code in WhatsApp → Linked devices.'
+                  : 'QR code expired before scanning. Start a new pairing to generate a fresh QR code.';
               await this.pool
                 .query(
                   `UPDATE bot_connections
                    SET status = 'error',
+                       encrypted_creds = NULL,
                        qr_code = NULL,
                        qr_expires_at = NULL,
                        pairing_code = NULL,
                        pairing_code_expires_at = NULL,
-                       last_error = 'QR code expired before scanning. Click Refresh QR code to generate a new one.',
-                       metadata = COALESCE(metadata, '{}'::jsonb) || jsonb_build_object('lastDisconnectCode', $1::int),
+                       last_error = $1,
+                       metadata = COALESCE(metadata, '{}'::jsonb) || jsonb_build_object('lastDisconnectCode', $2::int),
                        updated_at = NOW()
-                   WHERE session_id = $2`,
-                  [statusCode, params.sessionId]
+                   WHERE session_id = $3`,
+                  [expiredMsg, statusCode, params.sessionId]
                 )
                 .catch(() => {});
               publishWorkerEvent({
                 type: 'connection.update',
                 userId: params.userId,
                 sessionId: params.sessionId,
-                payload: { status: 'error', statusCode, reason: 'qr_expired' },
+                payload: {
+                  status: 'error',
+                  statusCode,
+                  reason: params.method === 'pairing_code' ? 'pairing_expired' : 'qr_expired',
+                },
               });
               finishWait({});
               return;
@@ -2039,18 +2166,19 @@ export class WhatsAppSessionManager {
               this.cachedVersionAt = 0;
             }
 
-            if (!state.creds.registered && statusCode !== DisconnectReason.restartRequired && attempt >= 3) {
+            if (!isRegistered && statusCode !== DisconnectReason.restartRequired && attempt >= 3) {
               this.desiredSessions.delete(params.sessionId);
               this.stopLocal(params.sessionId);
               await this.pool
                 .query(
                   `UPDATE bot_connections
                    SET status = 'error',
+                       encrypted_creds = NULL,
                        qr_code = NULL,
                        qr_expires_at = NULL,
                        pairing_code = NULL,
                        pairing_code_expires_at = NULL,
-                       last_error = 'Could not reach WhatsApp servers to finish pairing. Start a new pairing and try again.',
+                       last_error = 'Could not complete WhatsApp device linking. Start a new pairing and confirm on your phone.',
                        updated_at = NOW()
                    WHERE session_id = $1`,
                   [params.sessionId]
@@ -2060,7 +2188,7 @@ export class WhatsAppSessionManager {
               return;
             }
 
-            if (state.creds.registered) {
+            if (isRegistered) {
               this.desiredSessions.set(params.sessionId, baseParams);
             }
 
@@ -2084,10 +2212,11 @@ export class WhatsAppSessionManager {
 
             const delayMs =
               statusCode === DisconnectReason.restartRequired
-                ? 500 + Math.floor(Math.random() * 500)
+                ? 350
                 : (TRANSIENT_BACKOFFS_MS[attempt] ?? 60_000) + Math.floor(Math.random() * 1500);
 
             this.scheduleReconnect(baseParams, delayMs);
+            finishWait({});
           }
         } catch (err) {
           logger.error({ err, sessionId: params.sessionId }, 'Unhandled error in WhatsApp connection.update handler');
@@ -2543,6 +2672,8 @@ export class WhatsAppSessionManager {
   }) {
     const active = await this.isUserActive(params.userId);
     if (!active) return;
+    const globalFlags = await getGlobalFeatureFlags(this.pool).catch(() => null);
+    if (globalFlags?.maintenanceMode || globalFlags?.statusViewerEnabled === false) return;
     if (isStatusViewOnceProtected(params.message)) return;
 
     const mediaType =
@@ -2651,6 +2782,11 @@ export class WhatsAppSessionManager {
 
     if (rules?.autoDeclineCalls) {
       await params.sock.rejectCall(params.call.id, params.call.from).catch(() => {});
+    }
+
+    const globalFlags = await getGlobalFeatureFlags(this.pool).catch(() => null);
+    if (globalFlags?.maintenanceMode || globalFlags?.autoReplyEnabled === false) {
+      return;
     }
 
     if (!cfg || !cfg.auto_reply_enabled || cfg.emergency_stop || rules?.autoReplyToCalls === false) {
@@ -3019,8 +3155,13 @@ export class WhatsAppSessionManager {
       ])
       .catch(() => {});
 
+    const globalFlags = await getGlobalFeatureFlags(this.pool).catch(() => null);
+    if (globalFlags?.maintenanceMode && !isOwner) {
+      return;
+    }
+
     // Enforce anti-link / anti-spam moderation inside groups before AI replies
-    if (isGroup && !isOwner && aiPromptText) {
+    if (isGroup && !isOwner && aiPromptText && globalFlags?.groupManagementEnabled !== false) {
       const moderated = await checkGroupAntiLinkAndSpam(this.pool, {
         sock: params.sock,
         userId: params.userId,
@@ -3076,6 +3217,9 @@ export class WhatsAppSessionManager {
 
     if (!aiPromptText) {
       if (isGroup) return;
+      if (globalFlags?.autoReplyEnabled === false || globalFlags?.aiRepliesEnabled === false) {
+        return;
+      }
       const cfgRes = await this.pool.query<{ auto_reply_enabled: boolean; emergency_stop: boolean }>(
         `SELECT auto_reply_enabled, emergency_stop FROM bot_personalities WHERE user_id = $1 LIMIT 1`,
         [params.userId]
@@ -3148,7 +3292,13 @@ export class WhatsAppSessionManager {
     };
     const cmdPrefix = cmdTokens.usedPrefix || userSettings?.commandPrefix || cfgQuick?.command_prefix || '.';
 
-    if (behaviorQuick.remindersEnabled && cfgQuick.auto_reply_enabled && !cfgQuick.emergency_stop && (!isGroup || cfgQuick.enable_group_replies)) {
+    if (
+      globalFlags?.schedulingEnabled !== false &&
+      behaviorQuick.remindersEnabled &&
+      cfgQuick.auto_reply_enabled &&
+      !cfgQuick.emergency_stop &&
+      (!isGroup || cfgQuick.enable_group_replies)
+    ) {
       const remCmd = parseReminderCommand(aiPromptText, cmdPrefix);
       if (remCmd.matched) {
         const sendOpts = isGroup ? { quoted: params.rawMessage } : undefined;
@@ -3183,7 +3333,14 @@ export class WhatsAppSessionManager {
 
     const imgIntent = detectImageIntent(aiPromptText, cmdPrefix, Boolean(editSourceBuffer));
 
-    if (imgIntent && cfgQuick && cfgQuick.auto_reply_enabled && !cfgQuick.emergency_stop && (!isGroup || cfgQuick.enable_group_replies)) {
+    if (
+      imgIntent &&
+      globalFlags?.mediaToolsEnabled !== false &&
+      cfgQuick &&
+      cfgQuick.auto_reply_enabled &&
+      !cfgQuick.emergency_stop &&
+      (!isGroup || cfgQuick.enable_group_replies)
+    ) {
       const sendOpts = isGroup ? { quoted: params.rawMessage } : undefined;
       if (imgIntent.mode === 'edit' && !editSourceBuffer) {
         const hint = `Please attach an image or reply to an image with *${cmdPrefix}edit <what you want changed>*.`;
@@ -3332,7 +3489,7 @@ export class WhatsAppSessionManager {
     }
 
     let sock = this.sockets.get(sessionId);
-    if (!sock?.user) {
+    if (!sock || !this.isAuthenticatedSocket(sessionId)) {
       const connRes = await this.pool.query<{
         encrypted_creds: string | null;
         status: string;
@@ -3344,8 +3501,8 @@ export class WhatsAppSessionManager {
         [sessionId]
       );
       const conn = connRes.rows[0];
-      if (!conn?.encrypted_creds || conn.status === 'disconnected') {
-        throw new Error('WhatsApp session is disconnected. Connect WhatsApp first.');
+      if (!conn || !inspectEncryptedCredsStatus(conn.encrypted_creds).registered || conn.status === 'disconnected') {
+        throw new Error('WhatsApp session is not paired or is disconnected. Pair WhatsApp first.');
       }
 
       await this.startSession({
@@ -3359,13 +3516,15 @@ export class WhatsAppSessionManager {
 
       const deadline = Date.now() + 10_000;
       while (Date.now() < deadline) {
-        sock = this.sockets.get(sessionId);
-        if (sock?.user) break;
+        if (this.isAuthenticatedSocket(sessionId)) {
+          sock = this.sockets.get(sessionId);
+          break;
+        }
         await new Promise((r) => setTimeout(r, 250));
       }
     }
 
-    if (!sock?.user) {
+    if (!sock || !this.isAuthenticatedSocket(sessionId)) {
       throw new Error('WhatsApp session is still reconnecting. Please try again in a few seconds.');
     }
     return sock;
@@ -4058,9 +4217,10 @@ export class WhatsAppSessionManager {
       session_id: string;
       phone_number: string | null;
       connection_method: 'pairing_code' | 'qr' | null;
+      encrypted_creds: string | null;
     }>(ACTIVE_SESSIONS_QUERY);
 
-    const rows = res.rows;
+    const rows = res.rows.filter((r) => inspectEncryptedCredsStatus(r.encrypted_creds).registered);
     recordWorkerActivity({
       category: 'whatsapp',
       summary: `Restoring ${rows.length} persistent WhatsApp session(s)`,
@@ -4132,6 +4292,7 @@ export class WhatsAppSessionManager {
         this.pendingTextBatches.delete(k);
       }
     }
+    this.authenticatedSessions.delete(sessionId);
     this.sessionStartedAt.delete(sessionId);
     this.lastPresencePing.delete(sessionId);
     this.lastPreKeyCheck.delete(sessionId);

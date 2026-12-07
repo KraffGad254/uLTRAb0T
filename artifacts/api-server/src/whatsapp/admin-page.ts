@@ -1252,6 +1252,109 @@ const sharedStyles = `  <style>
     }
     .cmd-item code { display: inline-block; margin-bottom: 4px; font-weight: 700; color: #34d399; }
 
+    /* Global Function Switches */
+    .switch-grid {
+      display: grid;
+      grid-template-columns: repeat(2, minmax(0, 1fr));
+      gap: 10px;
+    }
+    .switch-card {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 14px;
+      padding: 13px 14px;
+      border: 1px solid var(--border);
+      border-radius: 12px;
+      background: var(--surface-inset);
+      transition: border-color 160ms var(--ease-out);
+    }
+    .switch-card:hover { border-color: var(--border-strong); }
+    .switch-card.warning { border-color: rgba(245, 158, 11, 0.35); background: rgba(245, 158, 11, 0.05); }
+    .switch-card.warning.active { border-color: rgba(239, 68, 68, 0.55); background: rgba(239, 68, 68, 0.09); }
+    .switch-copy { min-width: 0; flex: 1 1 auto; }
+    .switch-title {
+      display: flex;
+      align-items: center;
+      gap: 8px;
+      font-size: 13.5px;
+      font-weight: 700;
+      color: var(--text);
+    }
+    .switch-desc {
+      margin-top: 3px;
+      font-size: 12px;
+      line-height: 1.4;
+      color: var(--text-muted);
+    }
+    .switch-state {
+      font-size: 11px;
+      font-weight: 700;
+      letter-spacing: 0.04em;
+      padding: 2px 7px;
+      border-radius: 6px;
+      background: rgba(148, 163, 184, 0.14);
+      color: var(--text-muted);
+    }
+    .switch-state.on {
+      background: rgba(16, 185, 129, 0.16);
+      color: #34d399;
+    }
+    .switch-state.warn-on {
+      background: rgba(239, 68, 68, 0.18);
+      color: #fca5a5;
+    }
+    .switch-control {
+      position: relative;
+      display: inline-flex;
+      align-items: center;
+      flex: none;
+      cursor: pointer;
+    }
+    .switch-control input {
+      position: absolute;
+      opacity: 0;
+      width: 44px;
+      height: 24px;
+      margin: 0;
+      cursor: pointer;
+    }
+    .switch-track {
+      width: 44px;
+      height: 24px;
+      border-radius: 999px;
+      background: rgba(148, 163, 184, 0.28);
+      border: 1px solid var(--border-strong);
+      position: relative;
+      transition: background 160ms var(--ease-out), border-color 160ms var(--ease-out);
+    }
+    .switch-track::after {
+      content: "";
+      position: absolute;
+      top: 2px;
+      left: 2px;
+      width: 18px;
+      height: 18px;
+      border-radius: 50%;
+      background: #f8fafc;
+      transition: transform 160ms var(--ease-out);
+    }
+    .switch-control input:checked + .switch-track {
+      background: var(--accent);
+      border-color: var(--accent);
+    }
+    .switch-card.warning .switch-control input:checked + .switch-track {
+      background: #ef4444;
+      border-color: #ef4444;
+    }
+    .switch-control input:checked + .switch-track::after {
+      transform: translateX(20px);
+    }
+    .switch-control input:focus-visible + .switch-track {
+      outline: 2px solid #34d399;
+      outline-offset: 2px;
+    }
+
     /* Command Palette */
     .cmdk-card {
       width: min(100%, 540px);
@@ -1399,7 +1502,7 @@ const sharedStyles = `  <style>
       .split-grid { grid-template-columns: 1fr; }
       .cap-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); }
       .guide-grid { grid-template-columns: 1fr; }
-      .provider-cards, .bulk-grid, .cmd-list, .form-grid { grid-template-columns: 1fr; }
+      .provider-cards, .bulk-grid, .cmd-list, .form-grid, .switch-grid { grid-template-columns: 1fr; }
       .field.full { grid-column: auto; }
       .kbd-hint { display: none; }
     }
@@ -2729,11 +2832,26 @@ ${sharedStyles}
           <div class="view-header">
             <div>
               <h1>Users, Queues &amp; Module Controls</h1>
-              <p class="view-sub">Inspect registered accounts &amp; subscriptions, manage per-user WhatsApp automation modules (<code>bot_user_settings</code>), and retry or cancel background jobs &amp; scheduled messages.</p>
+              <p class="view-sub">Switch global worker functions ON/OFF in real time, inspect registered accounts &amp; subscriptions, manage per-user modules, and control background queues.</p>
             </div>
             <div class="view-actions">
               <button id="refresh-platform-btn" class="btn-sm" type="button">Sync Platform</button>
             </div>
+          </div>
+
+          <div class="panel" aria-label="Global admin function switches">
+            <div class="panel-head">
+              <div>
+                <h2>Global Function Switches</h2>
+                <p class="panel-copy">Master switches enforced immediately across all connected WhatsApp bots, <code>.menu</code> commands, AI replies, pairing flows, and Vercel <code>/health</code> sync.</p>
+              </div>
+              <div class="btn-row" style="margin-top:0">
+                <span id="global-flags-meta" class="meta-inline">Loading switches…</span>
+                <button id="reset-global-flags-btn" class="btn-sm btn-ghost" type="button">Restore Defaults</button>
+              </div>
+            </div>
+            <div id="global-flags-grid" class="switch-grid"></div>
+            <div id="global-flags-notice" class="notice" role="status" aria-live="polite"></div>
           </div>
 
           <div class="panel" aria-label="Users and plans directory">
@@ -3100,6 +3218,7 @@ ${sharedPwaScript}
     let statusTypeFilter = "all";
     let statusPreferences = null;
     let queuesData = { workerJobs: [], failedMessages: [], scheduledMessages: [] };
+    let globalFeatureFlags = null;
     let adminWs = null;
     let adminWsReconnectTimer = null;
     let adminWsAttempts = 0;
@@ -4303,6 +4422,9 @@ ${sharedPwaScript}
           if ($("ov-contacts-lids")) $("ov-contacts-lids").textContent = pl.contactsTotal + " contacts · " + pl.unresolvedLids + " unresolved LIDs";
           if ($("ov-statuses-scheduled")) $("ov-statuses-scheduled").textContent = pl.activeStatuses24h + " statuses · " + pl.pendingScheduled + " scheduled";
         }
+        if (data.featureFlags) {
+          renderGlobalFeatureFlags(data.featureFlags);
+        }
       } catch {}
     }
 
@@ -4488,9 +4610,13 @@ ${sharedPwaScript}
       } else if (data.status === "reconnecting" || data.status === "initializing") {
         $("pairing-hint").textContent = "WhatsApp session is auto-reconnecting in the background using saved Neon keys.";
       } else if (data.status === "waiting_pairing_code" || data.status === "waiting_qr") {
-        $("pairing-hint").textContent = "Open WhatsApp → Linked devices → Link a device, then enter the code or scan the QR before expiry.";
+        $("pairing-hint").textContent = (!fromCache && !data.pairingCode && !data.qrDataUrl)
+          ? "Pairing code expired. Tap Start New Pairing to generate a fresh code."
+          : "Open WhatsApp → Linked devices → Link a device, then enter the code or scan the QR before expiry.";
       } else if (data.needsAttention) {
-        $("pairing-hint").textContent = "Connection needs attention. Tap Reconnect Saved Session or Disconnect to pair freshly.";
+        $("pairing-hint").textContent = (!fromCache && data.lastError)
+          ? "Connection needs attention: " + data.lastError + " — Tap Start New Pairing to link cleanly."
+          : "Connection needs attention. Tap Reconnect Saved Session or Start New Pairing to link cleanly.";
       } else {
         $("pairing-hint").textContent = "Open WhatsApp on your phone → Linked devices → Link a device, then enter the code or scan the QR.";
       }
@@ -4546,7 +4672,8 @@ ${sharedPwaScript}
           refreshLogs(),
           loadBehaviorAndContacts(),
           loadPlatformUsers(),
-          loadQueuesDirectory()
+          loadQueuesDirectory(),
+          loadGlobalFeatureFlags()
         ]);
       } finally {
         if (btnEl) {
@@ -5072,6 +5199,123 @@ ${sharedPwaScript}
       } catch {}
     }
 
+    const GLOBAL_SWITCH_DEFS = [
+      { key: "aiRepliesEnabled", label: "AI Replies Engine", desc: "Master switch for OpenRouter/LLM responses across chats." },
+      { key: "autoReplyEnabled", label: "Auto-Reply Pipeline", desc: "Automatic incoming message handling and smart-silence replies." },
+      { key: "interactiveMenuEnabled", label: "Interactive .menu", desc: "Allow users to open .menu categories and numeric replies." },
+      { key: "statusViewerEnabled", label: "Status Viewer & Sync", desc: "Monitor eligible status@broadcast updates and .status commands." },
+      { key: "mediaToolsEnabled", label: "Media & Image Tools", desc: "Sticker creation, .img generation, .edit photo tools, and .dl links." },
+      { key: "groupManagementEnabled", label: "Group Moderation", desc: "Anti-link, anti-spam, warnings, welcome/goodbye, and admin commands." },
+      { key: "schedulingEnabled", label: "Scheduling & Reminders", desc: "Allow !remind and .schedule delayed message queues." },
+      { key: "utilitiesEnabled", label: "Utilities & Web Search", desc: "Allow .calc, .weather, .tr translation, and .search queries." },
+      { key: "memoryAndEmotionEnabled", label: "Memory & Mood Radar", desc: "Save contact facts/likes and analyze day mood & masked emotions." },
+      { key: "flirtFeatureEnabled", label: "Flirt & Warm Vibe Mode", desc: "Allow persona flirtation levels (subtle/playful/romantic)." },
+      { key: "pairingCodeEnabled", label: "8-Digit Pairing Code", desc: "Allow linking WhatsApp devices with phone pairing codes." },
+      { key: "qrPairingEnabled", label: "QR Code Linking", desc: "Allow linking WhatsApp devices by scanning QR codes." },
+      { key: "maintenanceMode", label: "Maintenance Mode (Pause All)", desc: "Silence all automated WhatsApp bot replies & triggers immediately while keeping connections alive.", isWarning: true }
+    ];
+
+    function renderGlobalFeatureFlags(flags) {
+      if (!flags || typeof flags !== "object") return;
+      globalFeatureFlags = flags;
+      const grid = $("global-flags-grid");
+      const meta = $("global-flags-meta");
+      if (!grid) return;
+
+      const enabledCount = GLOBAL_SWITCH_DEFS.filter((d) => !d.isWarning && flags[d.key] !== false).length;
+      const totalModules = GLOBAL_SWITCH_DEFS.filter((d) => !d.isWarning).length;
+      if (meta) {
+        meta.textContent = flags.maintenanceMode
+          ? "MAINTENANCE MODE ON"
+          : enabledCount + " / " + totalModules + " active";
+      }
+
+      grid.replaceChildren();
+      for (const def of GLOBAL_SWITCH_DEFS) {
+        const checked = def.isWarning ? Boolean(flags[def.key]) : flags[def.key] !== false;
+        const card = document.createElement("div");
+        card.className = "switch-card" + (def.isWarning ? " warning" : "") + (def.isWarning && checked ? " active" : "");
+
+        const copy = document.createElement("div");
+        copy.className = "switch-copy";
+        const title = document.createElement("div");
+        title.className = "switch-title";
+        const nameSpan = document.createElement("span");
+        nameSpan.textContent = def.label;
+        const badge = document.createElement("span");
+        badge.className = "switch-state " + (def.isWarning ? (checked ? "warn-on" : "") : (checked ? "on" : ""));
+        badge.textContent = def.isWarning ? (checked ? "ACTIVE" : "OFF") : (checked ? "ON" : "OFF");
+        title.append(nameSpan, badge);
+        const desc = document.createElement("div");
+        desc.className = "switch-desc";
+        desc.textContent = def.desc;
+        copy.append(title, desc);
+
+        const ctl = document.createElement("label");
+        ctl.className = "switch-control";
+        ctl.setAttribute("aria-label", def.label);
+        const input = document.createElement("input");
+        input.type = "checkbox";
+        input.checked = checked;
+        const track = document.createElement("span");
+        track.className = "switch-track";
+        ctl.append(input, track);
+
+        input.addEventListener("change", async () => {
+          const nextVal = input.checked;
+          input.disabled = true;
+          clearNotice("global-flags-notice");
+          try {
+            const res = await api("/admin/api/features/save", {
+              method: "POST",
+              body: { [def.key]: nextVal }
+            });
+            if (res.featureFlags) renderGlobalFeatureFlags(res.featureFlags);
+            showToast(def.label + " turned " + (nextVal ? "ON" : "OFF"), false);
+          } catch (err) {
+            input.checked = !nextVal;
+            notice("global-flags-notice", err.message || "Could not update feature switch.", true);
+            showToast(err.message || "Switch update failed.", true);
+          } finally {
+            input.disabled = false;
+          }
+        });
+
+        card.append(copy, ctl);
+        grid.append(card);
+      }
+    }
+
+    async function loadGlobalFeatureFlags() {
+      if (navigator.onLine === false) return;
+      try {
+        const data = await api("/admin/api/features");
+        if (data.featureFlags) renderGlobalFeatureFlags(data.featureFlags);
+      } catch {}
+    }
+
+    if ($("reset-global-flags-btn")) {
+      $("reset-global-flags-btn").addEventListener("click", async function () {
+        if (navigator.onLine === false) return;
+        setButtonLoading(this, true, "Resetting…");
+        clearNotice("global-flags-notice");
+        try {
+          const resetPatch = {};
+          for (const def of GLOBAL_SWITCH_DEFS) {
+            resetPatch[def.key] = !def.isWarning;
+          }
+          const res = await api("/admin/api/features/save", { method: "POST", body: resetPatch });
+          if (res.featureFlags) renderGlobalFeatureFlags(res.featureFlags);
+          showToast("Restored all global switches to default", false);
+          notice("global-flags-notice", "All global worker switches restored to defaults.", false);
+        } catch (err) {
+          notice("global-flags-notice", err.message || "Could not restore defaults.", true);
+        } finally {
+          setButtonLoading(this, false, null, "Restore Defaults");
+        }
+      });
+    }
+
     async function loadQueuesDirectory() {
       if (navigator.onLine === false) return;
       try {
@@ -5112,7 +5356,11 @@ ${sharedPwaScript}
             } else if (msg.type === "schedule.updated" || msg.type === "queue.updated") {
               void Promise.allSettled([loadQueuesDirectory(), refreshOverview()]);
             } else if (msg.type === "settings.updated") {
-              if (selectedSettingsUserId) void loadUserSettings(selectedSettingsUserId);
+              if (msg.payload && msg.payload.scope === "global_features") {
+                void loadGlobalFeatureFlags();
+              } else if (selectedSettingsUserId) {
+                void loadUserSettings(selectedSettingsUserId);
+              }
             }
           } catch {}
         });
@@ -6214,6 +6462,7 @@ ${sharedPwaScript}
       loadBehaviorAndContacts(),
       loadPlatformUsers(),
       loadQueuesDirectory(),
+      loadGlobalFeatureFlags(),
     ]);
     setInterval(autosaveTick, 2000);
     setInterval(() => {

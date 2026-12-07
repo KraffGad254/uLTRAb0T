@@ -1,7 +1,7 @@
 import type { Pool } from 'pg';
 import { logger } from '../lib/logger.js';
 import { resolveOutboundTarget } from './identity-resolver.js';
-import { cleanEnv, decryptWorkerSecret } from './neon-auth-state.js';
+import { cleanEnv, decryptWorkerSecret, inspectEncryptedCredsStatus } from './neon-auth-state.js';
 import { normalizeWhatsAppPhone, type WhatsAppSessionManager } from './session-manager.js';
 import { createScheduledMessage } from './user-settings.js';
 import { recordWorkerActivity } from './worker-activity.js';
@@ -233,7 +233,7 @@ async function runLipwaPollJob(
             }>,
           }));
         const conn = connRes.rows[0];
-        if (conn?.encrypted_creds && conn.status !== 'connected') {
+        if (conn && inspectEncryptedCredsStatus(conn.encrypted_creds).registered && conn.status !== 'connected') {
           await manager
             .startSession({
               userId,
