@@ -6,10 +6,11 @@ import { decryptWorkerSecret, encryptWorkerSecret, inspectEncryptedCredsStatus }
 import { getGlobalFeatureFlags, saveGlobalFeatureFlags } from './feature-flags.js';
 import { runBotDryRunTest, testSingleAiProvider, upsertAiModelSync } from './ai-router.js';
 import {
+  ADMIN_SESSION_DAYS,
   adminPinConfigured,
   claimInitialAdminPin,
   clearAdminSession,
-  hasAdminSession,
+  hasAdminSessionAsync,
   isAdminMutationRequest,
   issueAdminSession,
   needsInitialPinSetup,
@@ -1165,10 +1166,12 @@ export async function handleAdminApiRequest(
   if (!pathname.startsWith('/admin/api/')) return false;
 
   if (req.method === 'GET' && pathname === '/admin/api/session') {
+    const authenticated = await hasAdminSessionAsync(req, pool);
     sendJson(res, 200, {
-      authenticated: hasAdminSession(req),
+      authenticated,
       pinConfigured: adminPinConfigured(),
       needsSetup: needsInitialPinSetup(),
+      autoLoginDays: ADMIN_SESSION_DAYS,
     });
     return true;
   }
@@ -1189,7 +1192,7 @@ export async function handleAdminApiRequest(
       sendJson(res, 400, { error: 'Enter an admin PIN between 8 and 256 characters.' });
       return true;
     }
-    issueAdminSession(req, res);
+    await issueAdminSession(req, res, pool);
     sendJson(res, 200, { ok: true });
     return true;
   }
@@ -1214,7 +1217,7 @@ export async function handleAdminApiRequest(
       sendJson(res, 401, { error: 'The admin PIN is incorrect.' });
       return true;
     }
-    issueAdminSession(req, res);
+    await issueAdminSession(req, res, pool);
     sendJson(res, 200, { ok: true });
     return true;
   }
@@ -1224,12 +1227,12 @@ export async function handleAdminApiRequest(
       sendJson(res, 403, { error: 'This request was blocked. Reload the page and try again.' });
       return true;
     }
-    clearAdminSession(req, res);
+    await clearAdminSession(req, res, pool);
     sendJson(res, 200, { ok: true });
     return true;
   }
 
-  if (!hasAdminSession(req)) {
+  if (!(await hasAdminSessionAsync(req, pool))) {
     sendJson(res, 401, { error: 'Admin access is required.' });
     return true;
   }
@@ -1532,8 +1535,8 @@ export async function handleAdminApiRequest(
         const saved = await saveBehaviorConfig(pool, checked.next);
         recordWorkerActivity({
           category: 'system',
-          summary: 'Updated global bot persona & emotion settings',
-          detail: `Reply: ${saved.replyMode} · Pause on owner text: ${saved.pauseOnOwnerTakeover ? `ON (${saved.manualTakeoverPauseMinutes}m)` : 'OFF'} · Typing sim: ${saved.humanTypingSimulation ? 'ON' : 'OFF'} · Flirt: ${saved.flirtEnabled ? saved.flirtLevel : 'off'}`,
+          summary: 'Updated bot personality & typing settings',
+          detail: `Always Reply: ON · Typing sim: ${saved.humanTypingSimulation ? 'ON' : 'OFF'} · Live word stream: ${saved.liveTypingStream ? 'ON' : 'OFF'} · Flirt: ${saved.flirtEnabled ? saved.flirtLevel : 'off'}`,
           ok: true,
         });
         sendJson(res, 200, { ok: true, config: saved });

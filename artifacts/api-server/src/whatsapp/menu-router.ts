@@ -116,6 +116,7 @@ export function renderCategoryMenu(category: number, prefix: string): string {
         `• *${p}goodbye on|off [message]* — Leave greetings`,
         `• *${p}antilink on|off* — Block unauthorized links`,
         `• *${p}antispam on|off* — Flood detection & warnings`,
+        `• *${p}antidelete on|off* — Recover deleted messages & media`,
         `• *${p}contacts [search]* — View resolved contacts & LIDs`,
         '',
         'Reply *0* for Main Menu.',
@@ -292,8 +293,29 @@ export async function routePlatformCommand(
         `• Memory: ${settings.memoryEnabled ? 'ON' : 'OFF'}`,
         `• Status Viewer: ${settings.statusViewerEnabled ? 'ON' : 'OFF'} · Group Tools: ${settings.groupManagementEnabled ? 'ON' : 'OFF'}`,
         `• Welcome: ${settings.welcomeEnabled ? 'ON' : 'OFF'} · Goodbye: ${settings.goodbyeEnabled ? 'ON' : 'OFF'}`,
-        `• Anti-Link: ${settings.antiLinkEnabled ? 'ON' : 'OFF'} · Anti-Spam: ${settings.antiSpamEnabled ? 'ON' : 'OFF'}`,
+        `• Anti-Link: ${settings.antiLinkEnabled ? 'ON' : 'OFF'} · Anti-Spam: ${settings.antiSpamEnabled ? 'ON' : 'OFF'} · Anti-Delete: ${settings.antiDeleteEnabled ? 'ON' : 'OFF'}`,
       ].join('\n'),
+    };
+  }
+
+  if (command === 'antidelete') {
+    if (!params.isOwner) {
+      return { handled: true, reply: 'Only the bot owner can change Anti-Delete settings.' };
+    }
+    const mode = argsText.toLowerCase();
+    if (mode !== 'on' && mode !== 'off') {
+      return {
+        handled: true,
+        reply: `Anti-Delete is currently *${settings.antiDeleteEnabled ? 'ON' : 'OFF'}*.\nUsage: *${p}antidelete on* or *${p}antidelete off*`,
+      };
+    }
+    await updateUserBotSettings(pool, params.userId, { antiDeleteEnabled: mode === 'on' });
+    return {
+      handled: true,
+      reply:
+        mode === 'on'
+          ? '🗑️✅ *Anti-Delete turned ON.* Deleted messages and eligible media will be recovered to your private chat.'
+          : '🗑️ *Anti-Delete turned OFF.*',
     };
   }
 
@@ -314,7 +336,7 @@ export async function routePlatformCommand(
     const field = (fieldRaw || '').toLowerCase();
     const val = valParts.join(' ').trim();
     if (!field || !val) {
-      return { handled: true, reply: `Usage: *${p}set <prefix|autoreply|style|flirt|lang|memory|status> <value>*` };
+      return { handled: true, reply: `Usage: *${p}set <prefix|autoreply|style|flirt|lang|memory|status|antidelete> <value>*` };
     }
 
     let patch: Record<string, unknown> | null = null;
@@ -326,6 +348,7 @@ export async function routePlatformCommand(
     else if (field === 'memory') patch = { memoryEnabled: val.toLowerCase() === 'on' };
     else if (field === 'status') patch = { statusViewerEnabled: val.toLowerCase() === 'on' };
     else if (field === 'groups') patch = { groupManagementEnabled: val.toLowerCase() === 'on' };
+    else if (field === 'antidelete') patch = { antiDeleteEnabled: val.toLowerCase() === 'on' };
 
     if (!patch) {
       return { handled: true, reply: `Unsupported setting "${field}". Run *${p}menu 8* for valid options.` };

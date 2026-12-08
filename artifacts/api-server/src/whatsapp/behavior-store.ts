@@ -12,6 +12,7 @@ export interface WorkerBehaviorConfig {
   pauseOnOwnerTakeover: boolean;
   manualTakeoverPauseMinutes: number;
   humanTypingSimulation: boolean;
+  liveTypingStream: boolean;
   smartSilenceInGroupsOnly: boolean;
   memoryLearningEnabled: boolean;
   emotionTrackingEnabled: boolean;
@@ -72,8 +73,9 @@ export interface DueReminderRow {
 export const DEFAULT_BEHAVIOR_CONFIG: WorkerBehaviorConfig = {
   replyMode: 'always_reply',
   pauseOnOwnerTakeover: false,
-  manualTakeoverPauseMinutes: 10,
+  manualTakeoverPauseMinutes: 0,
   humanTypingSimulation: true,
+  liveTypingStream: true,
   smartSilenceInGroupsOnly: true,
   memoryLearningEnabled: true,
   emotionTrackingEnabled: true,
@@ -150,27 +152,19 @@ export function normalizeBehaviorConfig(raw: unknown): WorkerBehaviorConfig {
         ? (raw as Record<string, unknown>)
         : {};
 
-  const replyMode = VALID_REPLY_MODES.has(obj.replyMode as ReplyMode)
-    ? (obj.replyMode as ReplyMode)
-    : DEFAULT_BEHAVIOR_CONFIG.replyMode;
-
-  const takeoverRaw = Number(obj.manualTakeoverPauseMinutes);
-  const manualTakeoverPauseMinutes =
-    Number.isFinite(takeoverRaw) && takeoverRaw >= 0 && takeoverRaw <= 120
-      ? Math.round(takeoverRaw)
-      : DEFAULT_BEHAVIOR_CONFIG.manualTakeoverPauseMinutes;
-
-  const pauseOnOwnerTakeover =
-    typeof obj.pauseOnOwnerTakeover === 'boolean'
-      ? obj.pauseOnOwnerTakeover
-      : typeof obj.manualTakeoverPauseMinutes === 'number'
-        ? manualTakeoverPauseMinutes > 0
-        : DEFAULT_BEHAVIOR_CONFIG.pauseOnOwnerTakeover;
+  const replyMode: ReplyMode = 'always_reply';
+  const manualTakeoverPauseMinutes = 0;
+  const pauseOnOwnerTakeover = false;
 
   const humanTypingSimulation =
     typeof obj.humanTypingSimulation === 'boolean'
       ? obj.humanTypingSimulation
       : DEFAULT_BEHAVIOR_CONFIG.humanTypingSimulation;
+
+  const liveTypingStream =
+    typeof obj.liveTypingStream === 'boolean'
+      ? obj.liveTypingStream
+      : DEFAULT_BEHAVIOR_CONFIG.liveTypingStream;
 
   const empathyLevel = VALID_EMPATHY_LEVELS.has(obj.empathyLevel as EmpathyLevel)
     ? (obj.empathyLevel as EmpathyLevel)
@@ -204,10 +198,8 @@ export function normalizeBehaviorConfig(raw: unknown): WorkerBehaviorConfig {
     pauseOnOwnerTakeover,
     manualTakeoverPauseMinutes,
     humanTypingSimulation,
-    smartSilenceInGroupsOnly:
-      typeof obj.smartSilenceInGroupsOnly === 'boolean'
-        ? obj.smartSilenceInGroupsOnly
-        : DEFAULT_BEHAVIOR_CONFIG.smartSilenceInGroupsOnly,
+    liveTypingStream,
+    smartSilenceInGroupsOnly: true,
     memoryLearningEnabled:
       typeof obj.memoryLearningEnabled === 'boolean'
         ? obj.memoryLearningEnabled
@@ -244,38 +236,17 @@ export function validateBehaviorPatch(
 ): { ok: true; next: WorkerBehaviorConfig } | { ok: false; error: string } {
   const next: Record<string, unknown> = { ...current };
 
-  if (raw.replyMode !== undefined) {
-    if (!VALID_REPLY_MODES.has(raw.replyMode as ReplyMode)) {
-      return { ok: false, error: 'Choose a valid reply policy (always_reply, almost_always, balanced, or smart_silence).' };
-    }
-    next.replyMode = raw.replyMode;
-  }
-
-  if (raw.pauseOnOwnerTakeover !== undefined) {
-    next.pauseOnOwnerTakeover = Boolean(raw.pauseOnOwnerTakeover);
-  }
-
-  if (raw.manualTakeoverPauseMinutes !== undefined) {
-    const mins = Number(raw.manualTakeoverPauseMinutes);
-    if (!Number.isInteger(mins) || mins < 0 || mins > 120) {
-      return { ok: false, error: 'Human takeover pause must be between 0 and 120 minutes.' };
-    }
-    next.manualTakeoverPauseMinutes = mins;
-    if (raw.pauseOnOwnerTakeover === undefined) {
-      next.pauseOnOwnerTakeover = mins > 0;
-    }
-  }
-
-  if (next.pauseOnOwnerTakeover === true && (!Number.isInteger(Number(next.manualTakeoverPauseMinutes)) || Number(next.manualTakeoverPauseMinutes) === 0)) {
-    next.manualTakeoverPauseMinutes = 10;
-  }
+  // Always Reply is permanently active; pause-on-text and smart-silence are disabled
+  next.replyMode = 'always_reply';
+  next.pauseOnOwnerTakeover = false;
+  next.manualTakeoverPauseMinutes = 0;
+  next.smartSilenceInGroupsOnly = true;
 
   if (raw.humanTypingSimulation !== undefined) {
     next.humanTypingSimulation = Boolean(raw.humanTypingSimulation);
   }
-
-  if (raw.smartSilenceInGroupsOnly !== undefined) {
-    next.smartSilenceInGroupsOnly = Boolean(raw.smartSilenceInGroupsOnly);
+  if (raw.liveTypingStream !== undefined) {
+    next.liveTypingStream = Boolean(raw.liveTypingStream);
   }
   if (raw.memoryLearningEnabled !== undefined) {
     next.memoryLearningEnabled = Boolean(raw.memoryLearningEnabled);

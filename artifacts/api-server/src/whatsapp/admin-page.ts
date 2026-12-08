@@ -1821,7 +1821,7 @@ ${sharedStyles}
       </section>
 
       <div style="display:flex;align-items:center;justify-content:space-between;gap:12px;margin-top:14px">
-        <span style="font-size:12.5px;color:var(--text-dim)">HttpOnly session · PWA &amp; WebView ready</span>
+        <span style="font-size:12.5px;color:var(--text-dim)">Auto-login active for 25 days on this device · HttpOnly session</span>
         <button id="install-app" class="btn-sm btn-ghost" type="button">Install App</button>
       </div>
       <p id="install-hint" class="field-doc hidden" role="status" aria-live="polite"></p>
@@ -1959,11 +1959,11 @@ ${sharedStyles}
         <nav class="sidebar-nav" aria-label="Primary sections">
           <button type="button" class="nav-btn active" data-nav-tab="overview">
             <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="3" y="3" width="7" height="7" rx="1.5"/><rect x="14" y="3" width="7" height="7" rx="1.5"/><rect x="14" y="14" width="7" height="7" rx="1.5"/><rect x="3" y="14" width="7" height="7" rx="1.5"/></svg>
-            <span>Overview</span>
+            <span>Home</span>
           </button>
           <button type="button" class="nav-btn" data-nav-tab="whatsapp">
             <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M21 11.5a8.5 8.5 0 0 1-12.5 7.5L3 21l2-5.2A8.5 8.5 0 1 1 21 11.5Z"/></svg>
-            <span>WhatsApp Fleet</span>
+            <span>WhatsApp</span>
           </button>
           <button type="button" class="nav-btn" data-nav-tab="contacts">
             <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="9" cy="8" r="3.5"/><path d="M2.5 19.5a6.5 6.5 0 0 1 13 0"/><circle cx="17.5" cy="10.5" r="2.5"/><path d="M16 19.5a5 5 0 0 1 6 0"/></svg>
@@ -1971,23 +1971,23 @@ ${sharedStyles}
           </button>
           <button type="button" class="nav-btn" data-nav-tab="workers">
             <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 2v4"/><path d="M12 18v4"/><path d="M4.93 4.93l2.83 2.83"/><path d="M16.24 16.24l2.83 2.83"/><path d="M2 12h4"/><path d="M18 12h4"/><circle cx="12" cy="12" r="4"/></svg>
-            <span>AI Workers</span>
+            <span>AI Models</span>
           </button>
           <button type="button" class="nav-btn" data-nav-tab="persona">
             <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M19 14c1.49-1.46 3-3.21 3-5.5A5.5 5.5 0 0 0 16.5 3c-1.76 0-3 .5-4.5 2-1.5-1.5-2.74-2-4.5-2A5.5 5.5 0 0 0 2 8.5c0 2.3 1.5 4.05 3 5.5l7 7Z"/></svg>
-            <span>Persona &amp; Mood</span>
+            <span>Bot Personality</span>
           </button>
           <button type="button" class="nav-btn" data-nav-tab="platform">
             <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 7h16"/><path d="M4 12h16"/><path d="M4 17h16"/><circle cx="9" cy="7" r="2" fill="currentColor"/><circle cx="15" cy="12" r="2" fill="currentColor"/><circle cx="10" cy="17" r="2" fill="currentColor"/></svg>
-            <span>Users &amp; Modules</span>
+            <span>Features &amp; Users</span>
           </button>
           <button type="button" class="nav-btn" data-nav-tab="logs">
             <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 6h16"/><path d="M4 12h16"/><path d="M4 18h10"/></svg>
-            <span>Activity &amp; Logs</span>
+            <span>Live Logs</span>
           </button>
           <button type="button" class="nav-btn" data-nav-tab="guide">
             <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="9"/><path d="M9.5 9a2.5 2.5 0 1 1 3.7 2.2c-.8.4-1.2 1-1.2 1.8"/><circle cx="12" cy="16.5" r=".6" fill="currentColor"/></svg>
-            <span>Setup Guide</span>
+            <span>Help</span>
           </button>
         </nav>
       </div>
@@ -1997,12 +1997,12 @@ ${sharedStyles}
           <span id="light" class="live-dot" aria-hidden="true"></span>
           <span id="status" role="status" aria-live="polite">Checking</span>
         </div>
-        <div id="detail" style="font-size:12px;color:var(--text-muted);line-height:1.4">Loading Neon &amp; socket status…</div>
+        <div id="detail" style="font-size:12px;color:var(--text-muted);line-height:1.4">Checking server &amp; database…</div>
         <div class="sidebar-meta-line">
-          <span id="rail-version">Worker</span>
+          <span id="rail-version">Server</span>
           <span id="rail-uptime">—</span>
         </div>
-        <div id="autosave-status" class="tabular" style="font-size:12px;color:var(--text-dim)">Autosave active (2s)</div>
+        <div id="autosave-status" class="tabular" style="font-size:12px;color:var(--text-dim)">Auto-saving drafts</div>
       </div>
     </aside>
 
@@ -2011,15 +2011,15 @@ ${sharedStyles}
         <div class="topbar-left">
           <div class="brand mobile-brand">${brandLogoSvg}<span>Ultimate Bot</span></div>
           <div class="breadcrumb" aria-label="Current view">
-            <span>Workspace</span>
+            <span>Admin</span>
             <span aria-hidden="true">/</span>
-            <strong id="breadcrumb-view">Overview</strong>
+            <strong id="breadcrumb-view">Home</strong>
           </div>
         </div>
         <div class="topbar-right">
-          <span id="ws-status-pill" class="meta-inline" title="Real-time WebSocket stream">WS Connecting</span>
-          <button id="open-cmdk" class="btn-sm btn-ghost" type="button" title="Quick commands">
-            <span>Command</span>
+          <span id="ws-status-pill" class="meta-inline" title="Live connection status">Connecting</span>
+          <button id="open-cmdk" class="btn-sm btn-ghost" type="button" title="Quick jump menu">
+            <span>Quick Menu</span>
             <span class="kbd-hint">Ctrl+K</span>
           </button>
           <button id="logout" class="btn-sm" type="button">Sign Out</button>
@@ -2028,142 +2028,142 @@ ${sharedStyles}
 
       <main class="viewport">
         <div id="offline-banner" class="offline-banner hidden" role="status" aria-live="polite">
-          Offline mode — showing your saved local snapshot. Drafts auto-save every 2s and queued changes sync automatically to Neon when online.
+          You are offline — showing your last saved info. Changes will sync automatically once your internet returns.
         </div>
 
         <!-- VIEW 1: OVERVIEW -->
         <section id="sec-overview" class="section-view active" data-tab-section="overview">
           <div class="view-header">
             <div>
-              <h1>Worker Operations</h1>
-              <p class="view-sub">Always-on Baileys multi-device runtime, Neon PostgreSQL state sync, and 10-minute bot keep-alive.</p>
+              <h1>Bot Dashboard</h1>
+              <p class="view-sub">Keep all WhatsApp bots online 24/7 with automatic health checks, saved settings, and live monitoring.</p>
             </div>
             <div class="view-actions">
               <button id="refresh" class="btn-sm" type="button">Refresh</button>
-              <button id="ping-all-bots-btn" class="btn-sm btn-primary" type="button">Ping All Bots</button>
+              <button id="ping-all-bots-btn" class="btn-sm btn-primary" type="button">Check All Bots</button>
             </div>
           </div>
 
-          <div class="kpi-grid" aria-label="Live runtime metrics">
+          <div class="kpi-grid" aria-label="Live metrics">
             <div class="kpi-cell">
-              <span class="kpi-label">WhatsApp Sockets</span>
+              <span class="kpi-label">Connected Bots</span>
               <strong id="kpi-sockets" class="kpi-val">—</strong>
-              <span id="kpi-sockets-sub" class="kpi-sub">Loading live socket state</span>
+              <span id="kpi-sockets-sub" class="kpi-sub">Checking WhatsApp lines…</span>
             </div>
             <div class="kpi-cell">
-              <span class="kpi-label">24h Message Volume</span>
+              <span class="kpi-label">Messages (Last 24h)</span>
               <strong id="kpi-messages" class="kpi-val">—</strong>
-              <span id="kpi-messages-sub" class="kpi-sub">Inbound &amp; outbound traffic</span>
+              <span id="kpi-messages-sub" class="kpi-sub">Received &amp; sent today</span>
             </div>
             <div class="kpi-cell">
-              <span class="kpi-label">AI Worker Pool</span>
+              <span class="kpi-label">AI Models Ready</span>
               <strong id="kpi-providers" class="kpi-val">—</strong>
-              <span id="kpi-providers-sub" class="kpi-sub">Active failover providers</span>
+              <span id="kpi-providers-sub" class="kpi-sub">Main &amp; backup AI accounts</span>
             </div>
             <div class="kpi-cell">
-              <span class="kpi-label">Engine &amp; Memory</span>
+              <span class="kpi-label">System Health</span>
               <strong id="kpi-runtime" class="kpi-val">—</strong>
-              <span id="kpi-runtime-sub" class="kpi-sub">Checking Neon DB…</span>
+              <span id="kpi-runtime-sub" class="kpi-sub">Checking database…</span>
             </div>
           </div>
 
           <div class="split-grid">
-            <div class="panel" aria-label="Vercel worker connection">
+            <div class="panel" aria-label="Website connection">
               <div>
                 <div class="panel-head">
                   <div>
-                    <h2>Vercel App Integration</h2>
-                    <p class="panel-copy">Bind this origin to <code>WHATSAPP_WORKER_URL</code> in Vercel alongside matching <code>NEON_DATABASE_URL</code> and <code>APP_SECRET</code>.</p>
+                    <h2>Website Link (Vercel)</h2>
+                    <p class="panel-copy">Paste this address into your Vercel website settings as <code>WHATSAPP_WORKER_URL</code> so your website and WhatsApp stay linked.</p>
                   </div>
                 </div>
-                <div id="url-label" style="font-size:12.5px;color:var(--text-muted);margin-bottom:6px">Worker Endpoint</div>
+                <div id="url-label" style="font-size:12.5px;color:var(--text-muted);margin-bottom:6px">Bot Server Address</div>
                 <div id="url" class="url-box">Loading address…</div>
-                <p id="url-hint" class="field-doc">Signed HMAC requests and <code>/health?keepalive=1</code> traffic appear live below.</p>
+                <p id="url-hint" class="field-doc">Your website pings this address automatically to keep everything in sync.</p>
                 <p id="install-hint" class="field-doc hidden" role="status" aria-live="polite"></p>
               </div>
               <div class="btn-row">
-                <button id="copy" class="btn-sm btn-primary" type="button">Copy Worker URL</button>
+                <button id="copy" class="btn-sm btn-primary" type="button">Copy Server Address</button>
                 <button id="install-app" class="btn-sm" type="button">Install App</button>
-                <button id="open-guide" class="btn-sm btn-ghost" type="button">WebView Guide</button>
+                <button id="open-guide" class="btn-sm btn-ghost" type="button">Phone Install Guide</button>
               </div>
             </div>
 
-            <div class="panel" aria-label="Keep-alive and queue health">
+            <div class="panel" aria-label="Connection health and queues">
               <div>
                 <div class="panel-head">
                   <div>
-                    <h2>Keep-Alive &amp; Delivery Queue</h2>
-                    <p class="panel-copy">Every active-plan bot is pinged every 10 minutes with 6h pre-key rotation to prevent silent drops.</p>
+                    <h2>Connection Health &amp; Queues</h2>
+                    <p class="panel-copy">Every active bot is checked automatically every 10 minutes so it stays online and never misses messages.</p>
                   </div>
                 </div>
                 <div class="kv-list">
                   <div class="kv-row">
-                    <span class="kv-key">Last 10m Keep-Alive Sweep</span>
-                    <span id="ov-last-sweep" class="kv-val">Waiting for sweep</span>
+                    <span class="kv-key">Last Auto Health Check</span>
+                    <span id="ov-last-sweep" class="kv-val">Waiting…</span>
                   </div>
                   <div class="kv-row">
-                    <span class="kv-key">Last Vercel Request</span>
+                    <span class="kv-key">Last Website Sync</span>
                     <span id="ov-vercel-fetch" class="kv-val">None yet this boot</span>
                   </div>
                   <div class="kv-row">
-                    <span class="kv-key">Pending Worker Jobs</span>
+                    <span class="kv-key">Tasks Waiting</span>
                     <span id="ov-pending-jobs" class="kv-val">0</span>
                   </div>
                   <div class="kv-row">
-                    <span class="kv-key">Outbound Retry Queue</span>
+                    <span class="kv-key">Messages Waiting to Retry</span>
                     <span id="ov-pending-retries" class="kv-val">0</span>
                   </div>
                   <div class="kv-row">
-                    <span class="kv-key">Users &amp; Active Plans</span>
+                    <span class="kv-key">Accounts &amp; Plans</span>
                     <span id="ov-users-plans" class="kv-val">—</span>
                   </div>
                   <div class="kv-row">
-                    <span class="kv-key">Contacts / Unresolved LIDs</span>
+                    <span class="kv-key">Saved Contacts / Privacy IDs</span>
                     <span id="ov-contacts-lids" class="kv-val">—</span>
                   </div>
                   <div class="kv-row">
-                    <span class="kv-key">Active 24h Statuses / Scheduled</span>
+                    <span class="kv-key">Today's Statuses / Scheduled</span>
                     <span id="ov-statuses-scheduled" class="kv-val">—</span>
                   </div>
                 </div>
               </div>
               <div class="btn-row">
-                <button id="ov-open-logs" class="btn-sm" type="button">Open Activity Logs</button>
-                <button id="ov-open-fleet" class="btn-sm btn-ghost" type="button">Inspect Connected Fleet</button>
+                <button id="ov-open-logs" class="btn-sm" type="button">View Live Logs</button>
+                <button id="ov-open-fleet" class="btn-sm btn-ghost" type="button">View WhatsApp Bots</button>
                 <button id="ov-open-contacts" class="btn-sm btn-ghost" type="button">Contacts &amp; Statuses</button>
               </div>
             </div>
           </div>
 
-          <div class="panel" aria-label="Engine v3.0.0 capabilities">
+          <div class="panel" aria-label="Bot features status">
             <div class="panel-head">
               <div>
-                <h2>Worker Engine Capabilities</h2>
-                <p class="panel-copy">Live feature flags advertised at <code>GET /health</code> for dynamic Vercel sync.</p>
+                <h2>Bot Features Status</h2>
+                <p class="panel-copy">Quick view of all features currently active on this bot server.</p>
               </div>
-              <span id="cap-version-meta" class="meta-inline">Checking /health…</span>
+              <span id="cap-version-meta" class="meta-inline">Checking…</span>
             </div>
             <div id="capabilities-grid" class="cap-grid"></div>
           </div>
         </section>
 
-        <!-- VIEW 2: WHATSAPP FLEET -->
+        <!-- VIEW 2: WHATSAPP -->
         <section id="sec-whatsapp" class="section-view" data-tab-section="whatsapp">
           <div class="view-header">
             <div>
-              <h1>WhatsApp Fleet &amp; Pairing</h1>
-              <p class="view-sub">Pair the primary admin line and monitor, ping, reconnect, or pause every connected client bot in Neon.</p>
+              <h1>WhatsApp Connections</h1>
+              <p class="view-sub">Link your main admin WhatsApp number and check, reconnect, or pause any connected user bot.</p>
             </div>
             <div class="view-actions">
-              <button id="fleet-refresh-btn" class="btn-sm" type="button">Sync Fleet</button>
+              <button id="fleet-refresh-btn" class="btn-sm" type="button">Refresh List</button>
             </div>
           </div>
 
           <div class="panel" aria-label="Admin device pairing">
             <div class="panel-head">
               <div>
-                <h2>Admin Device Linking</h2>
-                <p class="panel-copy">Link, resume, or reset the WhatsApp session bound to an active <code>role='admin'</code> user in Neon.</p>
+                <h2>Link Your Admin WhatsApp</h2>
+                <p class="panel-copy">Connect, reconnect, or unlink the main admin WhatsApp number.</p>
               </div>
               <span id="wa-state" class="meta-inline">Not checked</span>
             </div>
@@ -2173,28 +2173,28 @@ ${sharedStyles}
                 <div class="field">
                   <label for="wa-phone">Admin WhatsApp Number</label>
                   <input id="wa-phone" name="phoneNumber" type="tel" inputmode="tel" autocomplete="tel" value="0746100508" required>
-                  <p class="field-doc">Kenyan numbers starting with <code>0</code> normalize to <code>254...</code> automatically.</p>
+                  <p class="field-doc">Numbers starting with <code>0</code> (like <code>0746...</code>) automatically format to <code>254...</code>.</p>
                 </div>
                 <div class="field">
-                  <label for="wa-method">Linking Method</label>
+                  <label for="wa-method">How to Connect</label>
                   <select id="wa-method" name="method">
-                    <option value="pairing_code">Pairing code (8-digit phone link)</option>
-                    <option value="qr">QR code (scan from second screen)</option>
+                    <option value="pairing_code">8-Digit Pairing Code (Best on Phone)</option>
+                    <option value="qr">QR Code (Scan from Another Screen)</option>
                   </select>
-                  <p class="field-doc">Pairing code is fastest on mobile; QR works from desktop.</p>
+                  <p class="field-doc">Use 8-digit code if connecting on the same phone; use QR if scanning from a laptop.</p>
                 </div>
               </div>
 
               <div class="actions">
-                <button id="connect-button" class="btn-primary" type="submit">Start New Pairing</button>
-                <button id="reconnect-button" type="button" class="hidden">Reconnect Saved Session</button>
-                <button id="disconnect-button" type="button" class="btn-danger hidden">Disconnect &amp; Clear Session</button>
+                <button id="connect-button" class="btn-primary" type="submit">Link WhatsApp</button>
+                <button id="reconnect-button" type="button" class="hidden">Reconnect WhatsApp</button>
+                <button id="disconnect-button" type="button" class="btn-danger hidden">Unlink &amp; Clear Session</button>
               </div>
             </form>
 
             <div id="disconnect-confirm" class="confirm-inline hidden" role="alert">
-              <p>Disconnect WhatsApp and wipe saved session keys from Neon? You will need to pair again.</p>
-              <button id="confirm-disconnect-btn" class="btn-sm btn-danger" type="button">Confirm Disconnect</button>
+              <p>Unlink this WhatsApp number? You will need to link it again before the bot can reply.</p>
+              <button id="confirm-disconnect-btn" class="btn-sm btn-danger" type="button">Confirm Unlink</button>
               <button id="cancel-disconnect-btn" class="btn-sm" type="button">Cancel</button>
             </div>
 
@@ -2208,11 +2208,11 @@ ${sharedStyles}
             <p id="pairing-hint" class="field-doc" style="margin-top:12px">Open WhatsApp on your phone → Linked devices → Link a device, then enter the code or scan the QR.</p>
 
             <details class="doc-details">
-              <summary><span>Session Lifecycle Notes</span><span>Toggle ▾</span></summary>
+              <summary><span>How Linking Works</span><span>Toggle ▾</span></summary>
               <ul class="doc-list">
-                <li><strong>Start New Pairing:</strong> Generates fresh Baileys keys and requests a pairing code or QR. Disabled when a saved session exists so active links are protected.</li>
-                <li><strong>Reconnect Saved Session:</strong> Resumes existing encrypted credentials stored in Neon <code>bot_connections</code> &amp; <code>whatsapp_auth_keys</code>.</li>
-                <li><strong>Disconnect &amp; Clear Session:</strong> Logs out cleanly from Linked Devices and wipes Neon credentials.</li>
+                <li><strong>Link WhatsApp:</strong> Creates a fresh pairing code or QR code. Only available when no active session is saved.</li>
+                <li><strong>Reconnect WhatsApp:</strong> Wakes up an already-linked WhatsApp line without needing a new code.</li>
+                <li><strong>Unlink &amp; Clear Session:</strong> Logs out cleanly from Linked Devices so you can link a new number.</li>
               </ul>
             </details>
             <div id="wa-notice" class="notice" role="status" aria-live="polite"></div>
@@ -2221,21 +2221,21 @@ ${sharedStyles}
           <div class="panel" aria-label="Connected user bots roster">
             <div class="panel-head">
               <div>
-                <h2>Connected Devices Roster</h2>
-                <p class="panel-copy">Live view of all client and admin sessions synced across Neon and worker memory.</p>
+                <h2>All WhatsApp Accounts</h2>
+                <p class="panel-copy">Live list of every connected WhatsApp account and whether it is currently online.</p>
               </div>
-              <span id="fleet-count-meta" class="meta-inline">0 sessions</span>
+              <span id="fleet-count-meta" class="meta-inline">0 accounts</span>
             </div>
 
             <div class="table-toolbar">
               <div class="segmented" id="fleet-filter-bar" role="tablist" aria-label="Filter sessions by status">
                 <button type="button" class="active" data-fleet-filter="all">All</button>
-                <button type="button" data-fleet-filter="connected">Connected</button>
+                <button type="button" data-fleet-filter="connected">Online</button>
                 <button type="button" data-fleet-filter="reconnecting">Reconnecting</button>
-                <button type="button" data-fleet-filter="attention">Attention</button>
+                <button type="button" data-fleet-filter="attention">Needs Fix</button>
                 <button type="button" data-fleet-filter="disconnected">Paused</button>
               </div>
-              <input id="fleet-search" class="table-search" type="search" placeholder="Search phone, account, or session ID…">
+              <input id="fleet-search" class="table-search" type="search" placeholder="Search phone or name…">
             </div>
 
             <div class="table-wrap">
@@ -2258,25 +2258,25 @@ ${sharedStyles}
           </div>
         </section>
 
-        <!-- VIEW 3: AI WORKERS -->
+        <!-- VIEW 3: AI MODELS -->
         <section id="sec-workers" class="section-view" data-tab-section="workers">
           <div class="view-header">
             <div>
-              <h1>AI Workers &amp; Failover Pool</h1>
-              <p class="view-sub">Priority-ordered AI providers encrypted in Neon. Add multiple keys per provider, toggle availability in one click, or batch-import 10+ models.</p>
+              <h1>AI Models &amp; API Keys</h1>
+              <p class="view-sub">Add your AI keys (OpenRouter, OpenAI, Gemini, etc.). If #1 is busy or out of credits, #2 takes over automatically.</p>
             </div>
             <div class="view-actions">
-              <button id="new-provider" class="btn-sm btn-primary" type="button">+ Add AI Worker</button>
+              <button id="new-provider" class="btn-sm btn-primary" type="button">+ Add AI Model</button>
             </div>
           </div>
 
           <div class="panel" aria-label="AI provider settings">
             <div class="panel-head">
               <div>
-                <h2>Configured Failover Pool</h2>
-                <p class="panel-copy">Enabled workers run in ascending priority order (1 first, 2 fallback). Saved API keys stay visible while signed in.</p>
+                <h2>Your AI Models (Priority Order)</h2>
+                <p class="panel-copy">Enabled models run in order (1 = first choice, 2 = backup). Saved API keys stay visible while signed in.</p>
               </div>
-              <span id="provider-count" class="meta-inline">0 workers</span>
+              <span id="provider-count" class="meta-inline">0 models</span>
             </div>
 
             <div id="provider-cards" class="provider-cards" aria-label="Configured AI workers"></div>
@@ -2295,12 +2295,12 @@ ${sharedStyles}
             <form id="provider-form">
               <div class="form-grid">
                 <div class="field">
-                  <label for="provider-name">AI Worker Name</label>
-                  <input id="provider-name" name="name" maxlength="60" placeholder="e.g. OpenRouter 1 or OpenRouter 2" required>
-                  <p class="field-doc">Unique label (2–60 chars).</p>
+                  <label for="provider-name">Display Name</label>
+                  <input id="provider-name" name="name" maxlength="60" placeholder="e.g. OpenRouter Main" required>
+                  <p class="field-doc">Any short label you recognize (2–60 letters).</p>
                 </div>
                 <div class="field">
-                  <label for="provider-type">Provider Type</label>
+                  <label for="provider-type">AI Service</label>
                   <select id="provider-type" name="providerType">
                     <option value="openrouter">OpenRouter</option>
                     <option value="openai">OpenAI</option>
@@ -2308,55 +2308,55 @@ ${sharedStyles}
                     <option value="deepseek">DeepSeek</option>
                     <option value="gemini">Gemini</option>
                     <option value="together">Together</option>
-                    <option value="custom">Custom OpenAI-compatible</option>
+                    <option value="custom">Other (OpenAI-compatible)</option>
                   </select>
-                  <p class="field-doc">Auto-fills HTTPS Base URL and default model on new workers.</p>
+                  <p class="field-doc">Fills in the server address and default model automatically.</p>
                 </div>
                 <div class="field full">
-                  <label for="provider-url">API Base URL</label>
+                  <label for="provider-url">Server Web Address (HTTPS)</label>
                   <input id="provider-url" name="baseUrl" type="url" inputmode="url" maxlength="300" placeholder="https://openrouter.ai/api/v1" required>
-                  <p class="field-doc">Must use <code>https://</code> with no query string or embedded credentials.</p>
+                  <p class="field-doc">Keep the default unless you use a custom AI provider.</p>
                 </div>
                 <div class="field">
-                  <label for="provider-model">Default Model ID</label>
+                  <label for="provider-model">Model Name</label>
                   <input id="provider-model" name="defaultModel" maxlength="120" placeholder="openai/gpt-4o-mini" required>
                   <select id="openrouter-quick-pick" aria-label="Quick pick OpenRouter model" style="margin-top:8px">
-                    <option value="">Quick pick OpenRouter model…</option>
+                    <option value="">Pick a popular OpenRouter model…</option>
                     <option value="openai/gpt-4o-mini">openai/gpt-4o-mini (Fast &amp; balanced)</option>
                     <option value="openai/gpt-4.1-mini">openai/gpt-4.1-mini (Smart coding/chat)</option>
                     <option value="anthropic/claude-3.5-haiku">anthropic/claude-3.5-haiku (Crisp replies)</option>
-                    <option value="google/gemini-2.5-flash">google/gemini-2.5-flash (Low latency)</option>
-                    <option value="google/gemini-2.5-pro-preview">google/gemini-2.5-pro-preview (Deep reasoning)</option>
+                    <option value="google/gemini-2.5-flash">google/gemini-2.5-flash (Fast replies)</option>
+                    <option value="google/gemini-2.5-pro-preview">google/gemini-2.5-pro-preview (Deep thinking)</option>
                     <option value="deepseek/deepseek-chat-v3-0324">deepseek/deepseek-chat-v3-0324 (General chat)</option>
                     <option value="deepseek/deepseek-r1">deepseek/deepseek-r1 (Reasoning)</option>
-                    <option value="meta-llama/llama-3.3-70b-instruct">meta-llama/llama-3.3-70b-instruct (Open weights)</option>
+                    <option value="meta-llama/llama-3.3-70b-instruct">meta-llama/llama-3.3-70b-instruct (Open model)</option>
                     <option value="qwen/qwen-2.5-72b-instruct">qwen/qwen-2.5-72b-instruct (Multilingual)</option>
                     <option value="mistralai/mistral-small-3.1-24b-instruct">mistralai/mistral-small-3.1-24b-instruct (Compact)</option>
                     <option value="x-ai/grok-3-mini-beta">x-ai/grok-3-mini-beta (Fast reasoning)</option>
                   </select>
                 </div>
                 <div class="field">
-                  <label for="provider-key">API Key (optional at start — stays visible)</label>
+                  <label for="provider-key">API Key (paste here)</label>
                   <div class="input-row">
-                    <input id="provider-key" name="apiKey" type="text" maxlength="400" autocomplete="off" spellcheck="false" placeholder="Paste key now or leave blank for later">
+                    <input id="provider-key" name="apiKey" type="text" maxlength="400" autocomplete="off" spellcheck="false" placeholder="Paste your API key here">
                     <button id="toggle-provider-key" type="button" aria-pressed="true">Hide</button>
                   </div>
-                  <p id="provider-key-help" class="field-doc">Visible while editing and remains visible after saving.</p>
+                  <p id="provider-key-help" class="field-doc">Stays visible while you are signed in so you can check it anytime.</p>
                 </div>
                 <div class="field">
-                  <label for="provider-priority">Failover Priority (1 = highest)</label>
+                  <label for="provider-priority">Order (1 = Use First)</label>
                   <input id="provider-priority" name="priority" type="number" inputmode="numeric" min="1" max="100" step="1" value="1" required>
                 </div>
                 <div class="field">
-                  <label for="provider-enabled">Availability</label>
-                  <label class="checkline"><input id="provider-enabled" type="checkbox" checked> Enable this AI worker for replies</label>
+                  <label for="provider-enabled">Turn On / Off</label>
+                  <label class="checkline"><input id="provider-enabled" type="checkbox" checked> Use this AI model for replies</label>
                 </div>
               </div>
               <div class="actions">
-                <button id="save-provider" class="btn-primary" type="submit">Add AI Worker</button>
-                <button id="test-provider-btn" type="button">Test This AI</button>
+                <button id="save-provider" class="btn-primary" type="submit">Save AI Model</button>
+                <button id="test-provider-btn" type="button">Test Key</button>
                 <button id="clear-provider-key-btn" type="button" class="hidden">Clear Key</button>
-                <button id="delete-provider-btn" type="button" class="btn-danger hidden">Delete AI Worker</button>
+                <button id="delete-provider-btn" type="button" class="btn-danger hidden">Delete</button>
               </div>
             </form>
 
@@ -2415,12 +2415,12 @@ ${sharedStyles}
           <div class="panel" aria-label="Live bot tester">
             <div class="panel-head">
               <div>
-                <h2>End-to-End Bot Dry-Run Simulator</h2>
-                <p class="panel-copy">Simulate a WhatsApp message directly through your active persona, commands (<code>!help</code>, <code>!search</code>, <code>!persona</code>), and failover pool.</p>
+                <h2>Test Your Bot Reply</h2>
+                <p class="panel-copy">Send a practice message here to preview how your bot replies using your personality and AI keys.</p>
               </div>
             </div>
             <div class="sample-row">
-              <button type="button" class="btn-sm bot-sample" data-sample="Hello! Who are you and which AI model is replying?">Hello!</button>
+              <button type="button" class="btn-sm bot-sample" data-sample="Hello! Who are you and how are you doing today?">Hello!</button>
               <button type="button" class="btn-sm bot-sample" data-sample="!help">!help</button>
               <button type="button" class="btn-sm bot-sample" data-sample="!persona">!persona</button>
               <button type="button" class="btn-sm bot-sample" data-sample="!search latest tech news">!search news</button>
@@ -2428,8 +2428,8 @@ ${sharedStyles}
             <form id="bot-test-form">
               <div class="form-grid">
                 <div class="field full">
-                  <label for="bot-test-message">Test Message</label>
-                  <input id="bot-test-message" maxlength="2000" placeholder="Type a WhatsApp test message or !command…" value="Hello! Confirm which AI worker is replying." required>
+                  <label for="bot-test-message">Practice Message</label>
+                  <input id="bot-test-message" maxlength="2000" placeholder="Type a message or !command to test…" value="Hey! Confirm you can reply nicely." required>
                 </div>
               </div>
               <div class="actions">
@@ -2444,25 +2444,25 @@ ${sharedStyles}
           </div>
         </section>
 
-        <!-- VIEW 3.5: PERSONA, EMOTIONS & CONTACT MEMORY -->
+        <!-- VIEW 3.5: BOT PERSONALITY & EMOTIONS -->
         <section id="sec-persona" class="section-view" data-tab-section="persona">
           <div class="view-header">
             <div>
-              <h1>Persona, Emotions &amp; Contact Radar</h1>
-              <p class="view-sub">Configure reply reliability, human-emotion sensitivity, masked-pain detection, adult persona/flirt controls, and inspect learned contact memory.</p>
+              <h1>Bot Personality &amp; Emotions</h1>
+              <p class="view-sub">Choose how your bot talks, how caring or flirty it is, and check what it has learned about the people who text it.</p>
             </div>
             <div class="view-actions">
-              <button id="refresh-behavior-btn" class="btn-sm" type="button">Sync Profiles</button>
+              <button id="refresh-behavior-btn" class="btn-sm" type="button">Refresh List</button>
             </div>
           </div>
 
-          <div class="panel" aria-label="Reply reliability and persona controls">
+          <div class="panel" aria-label="Reply style and persona controls">
             <div class="panel-head">
               <div>
-                <h2>Reply Guarantee, Emotion &amp; Adult Persona</h2>
-                <p class="panel-copy">Saved in Neon PostgreSQL across restarts. Direct 1:1 chats stay Always / Almost-Always responsive with realistic owner texting simulation and an ON/OFF switch for pausing when you text manually.</p>
+                <h2>Always-On Replies, Feelings &amp; Personality</h2>
+                <p class="panel-copy">Your bot always replies to incoming messages (no pausing or ignoring) and simulates real-person typing before answering.</p>
               </div>
-              <span id="behavior-meta" class="meta-inline">Loading…</span>
+              <span id="behavior-meta" class="meta-inline">Always Reply: ON</span>
             </div>
 
             <form id="behavior-form">
@@ -2470,26 +2470,35 @@ ${sharedStyles}
                 <div class="switch-card">
                   <div class="switch-copy">
                     <div class="switch-title">
-                      <span>Pause AI Replies When You Text Someone</span>
-                      <span id="beh-pause-badge" class="switch-state">OFF</span>
+                      <span>Always Reply to Messages</span>
+                      <span class="switch-state on">ALWAYS ON</span>
                     </div>
-                    <div class="switch-desc">Turn ON to step the bot back in a chat while you text manually; turn OFF so AI stays responsive everywhere.</div>
+                    <div class="switch-desc">Your bot answers every message naturally without ignoring chats or pausing when you type.</div>
                   </div>
-                  <label class="switch-control" aria-label="Pause AI replies when you text someone">
-                    <input id="beh-pause-takeover" type="checkbox">
+                </div>
+                <div class="switch-card">
+                  <div class="switch-copy">
+                    <div class="switch-title">
+                      <span>Show "Typing..." (0.5s Human Delay)</span>
+                      <span id="beh-typing-badge" class="switch-state on">ON</span>
+                    </div>
+                    <div class="switch-desc">Shows the live WhatsApp typing indicator and pauses ~0.5s before sending so replies feel natural.</div>
+                  </div>
+                  <label class="switch-control" aria-label="Show typing like a real person">
+                    <input id="beh-human-typing" type="checkbox" checked>
                     <span class="switch-track"></span>
                   </label>
                 </div>
                 <div class="switch-card">
                   <div class="switch-copy">
                     <div class="switch-title">
-                      <span>Human Texting Simulation &amp; Gradual Pauses</span>
-                      <span id="beh-typing-badge" class="switch-state on">ON</span>
+                      <span>Type Words Live in Chat (Hacker Typing)</span>
+                      <span id="beh-live-typing-badge" class="switch-state on">ON</span>
                     </div>
-                    <div class="switch-desc">Shows live WhatsApp typing indicator while thinking, paces delivery like you are typing, and sends gradual natural bubbles.</div>
+                    <div class="switch-desc">After the 0.5s pause, types the reply word-by-word inside WhatsApp in real time (shows WhatsApp's small Edited tag).</div>
                   </div>
-                  <label class="switch-control" aria-label="Human texting simulation and gradual pauses">
-                    <input id="beh-human-typing" type="checkbox" checked>
+                  <label class="switch-control" aria-label="Type words live in chat">
+                    <input id="beh-live-typing" type="checkbox" checked>
                     <span class="switch-track"></span>
                   </label>
                 </div>
@@ -2497,99 +2506,82 @@ ${sharedStyles}
 
               <div class="form-grid">
                 <div class="field">
-                  <label for="beh-reply-mode">Reply Policy</label>
-                  <select id="beh-reply-mode">
-                    <option value="always_reply">Always Respond in 1:1 DMs (Recommended)</option>
-                    <option value="almost_always">Almost Always Respond (Natural &amp; Responsive)</option>
-                    <option value="smart_silence">Smart Silence (Selective)</option>
-                  </select>
-                  <p class="field-doc">Never refuses normal messages. Always / Almost-Always reads prior chat context or learns straight from message #1.</p>
-                </div>
-                <div class="field" id="beh-takeover-mins-wrap">
-                  <label for="beh-takeover-mins">Pause Duration When You Text (Minutes)</label>
-                  <input id="beh-takeover-mins" type="number" inputmode="numeric" min="0" max="120" step="1" value="10">
-                  <p class="field-doc">Used when "Pause AI Replies When You Text Someone" is ON (e.g. 5–15 min before AI resumes when you go offline).</p>
-                </div>
-                <div class="field">
-                  <label for="beh-empathy">Empathy &amp; Subtext Depth</label>
+                  <label for="beh-empathy">How Caring &amp; Sensitive</label>
                   <select id="beh-empathy">
-                    <option value="high">High (Reads hidden hurt, tone shifts &amp; warmth)</option>
-                    <option value="balanced">Balanced (Natural emotional attunement)</option>
-                    <option value="direct">Direct (Concise supportive replies)</option>
+                    <option value="high">Very Caring (Notices hidden sadness, tone &amp; warmth)</option>
+                    <option value="balanced">Balanced (Warm and natural)</option>
+                    <option value="direct">Short &amp; Direct (Helpful and brief)</option>
                   </select>
                 </div>
                 <div class="field">
-                  <label for="beh-gender">Persona Gender</label>
+                  <label for="beh-gender">Bot Gender</label>
                   <select id="beh-gender">
-                    <option value="neutral">Neutral / Unspecified</option>
+                    <option value="neutral">Neutral / Any</option>
                     <option value="female">Female</option>
                     <option value="male">Male</option>
-                    <option value="custom">Custom Gender</option>
+                    <option value="custom">Custom</option>
                   </select>
                 </div>
                 <div class="field" id="beh-custom-gender-wrap">
-                  <label for="beh-custom-gender">Custom Gender Label</label>
+                  <label for="beh-custom-gender">Custom Gender Name</label>
                   <input id="beh-custom-gender" maxlength="40" placeholder="e.g. non-binary">
                 </div>
                 <div class="field">
-                  <label for="beh-age">Adult Persona Age (18–99 or blank)</label>
+                  <label for="beh-age">Bot Age (18–99 or leave blank)</label>
                   <input id="beh-age" type="number" inputmode="numeric" min="18" max="99" step="1" placeholder="Optional (18+)">
-                  <p class="field-doc">Strictly adult (18+) whenever specified.</p>
+                  <p class="field-doc">Must be 18 or older if entered.</p>
                 </div>
                 <div class="field">
-                  <label for="beh-vibe">Persona Vibe</label>
+                  <label for="beh-vibe">Personality Style (Vibe)</label>
                   <select id="beh-vibe">
-                    <option value="warm_human">Warm Human (Real &amp; empathetic)</option>
+                    <option value="warm_human">Warm &amp; Human (Friendly and caring)</option>
                     <option value="confident_charming">Confident &amp; Charming</option>
                     <option value="chill_bestie">Chill Bestie</option>
-                    <option value="witty_sharp">Witty &amp; Sharp</option>
-                    <option value="caring_soft">Caring &amp; Soft</option>
-                    <option value="executive_pro">Executive Pro</option>
-                    <option value="custom">Custom Vibe Note</option>
+                    <option value="witty_sharp">Funny &amp; Witty</option>
+                    <option value="caring_soft">Gentle &amp; Sweet</option>
+                    <option value="executive_pro">Polite &amp; Professional</option>
+                    <option value="custom">Use My Custom Note Below</option>
                   </select>
                 </div>
                 <div class="field">
-                  <label for="beh-flirt-level">Flirt Mode Level (1:1 Chats Only)</label>
+                  <label for="beh-flirt-level">Flirt Level (Private Chats Only)</label>
                   <select id="beh-flirt-level">
                     <option value="off">Off</option>
-                    <option value="subtle">Subtle (Warm compliments &amp; charm)</option>
-                    <option value="playful">Playful (Teasing sparks &amp; confidence)</option>
-                    <option value="romantic">Romantic (Affectionate &amp; respectful 18+)</option>
+                    <option value="subtle">Light &amp; Sweet (Gentle compliments)</option>
+                    <option value="playful">Playful (Teasing &amp; fun)</option>
+                    <option value="romantic">Romantic (Warm &amp; affectionate 18+)</option>
                   </select>
-                  <p class="field-doc">Auto-pauses when someone sounds stressed, heartbroken, or masked-pain.</p>
+                  <p class="field-doc">Automatically pauses flirting if the person sounds stressed, sad, or hiding pain.</p>
                 </div>
                 <div class="field full">
-                  <label for="beh-vibe-note">Custom Vibe / Relationship Instructions</label>
-                  <textarea id="beh-vibe-note" maxlength="400" placeholder="e.g. Talk like a thoughtful close friend who remembers small details, uses gentle humor, and checks on people warmly."></textarea>
+                  <label for="beh-vibe-note">Extra Personality Notes (Optional)</label>
+                  <textarea id="beh-vibe-note" maxlength="400" placeholder="e.g. Talk like a close friend who remembers small details, cracks light jokes, and checks on people kindly."></textarea>
                 </div>
               </div>
 
               <div class="form-grid" style="margin-top:12px">
                 <div class="field">
-                  <label class="checkline"><input id="beh-groups-silence" type="checkbox" checked> Limit Smart Silence to groups only</label>
+                  <label class="checkline"><input id="beh-memory-on" type="checkbox" checked> Remember what people like, dislike &amp; share</label>
                 </div>
                 <div class="field">
-                  <label class="checkline"><input id="beh-memory-on" type="checkbox" checked> Auto-learn contact likes, dislikes &amp; facts</label>
+                  <label class="checkline"><input id="beh-emotion-on" type="checkbox" checked> Guess if someone's day is good or bad from texts</label>
                 </div>
                 <div class="field">
-                  <label class="checkline"><input id="beh-emotion-on" type="checkbox" checked> Live day-mood prediction from messages</label>
+                  <label class="checkline"><input id="beh-masked-on" type="checkbox" checked> Spot fake smiles (e.g. 😂/🙂 used when hurting)</label>
                 </div>
                 <div class="field">
-                  <label class="checkline"><input id="beh-masked-on" type="checkbox" checked> Detect smiling/laughing emojis hiding pain</label>
+                  <label class="checkline"><input id="beh-checkin-on" type="checkbox" checked> Gently check in when someone seems down</label>
                 </div>
                 <div class="field">
-                  <label class="checkline"><input id="beh-checkin-on" type="checkbox" checked> Gentle supportive check-ins when mood drops</label>
+                  <label class="checkline"><input id="beh-flirt-on" type="checkbox"> Turn ON Flirt Mode in private 1-on-1 chats</label>
                 </div>
                 <div class="field">
-                  <label class="checkline"><input id="beh-flirt-on" type="checkbox"> Enable Flirt Mode in 1:1 chats</label>
-                </div>
-                <div class="field">
-                  <label class="checkline"><input id="beh-reminders-on" type="checkbox" checked> Enable !remind WhatsApp scheduler</label>
+                  <label class="checkline"><input id="beh-reminders-on" type="checkbox" checked> Allow WhatsApp reminders (!remind)</label>
                 </div>
               </div>
 
               <div class="actions">
-                <button id="save-behavior-btn" class="btn-primary" type="submit">Save Persona &amp; Behavior</button>
+                <button id="save-behavior-btn" class="btn-primary" type="submit">Save Personality Settings</button>
               </div>
             </form>
             <div id="behavior-notice" class="notice" role="status" aria-live="polite"></div>
@@ -2598,10 +2590,10 @@ ${sharedStyles}
           <div class="panel" aria-label="Contact emotional radar and learned memory">
             <div class="panel-head">
               <div>
-                <h2>Contact Mood Radar &amp; Learned Memory</h2>
-                <p class="panel-copy">Live mood predictions (including masked hurt behind smiley emojis), learned preferences, owner notes, and per-contact flirt overrides.</p>
+                <h2>What the Bot Knows About People</h2>
+                <p class="panel-copy">Live mood read (including hidden sadness behind smiley emojis), saved likes/facts, notes, and per-person flirt rules.</p>
               </div>
-              <span id="contacts-count-meta" class="meta-inline">0 contacts</span>
+              <span id="contacts-count-meta" class="meta-inline">0 people</span>
             </div>
 
             <div class="table-toolbar">
@@ -2687,15 +2679,15 @@ ${sharedStyles}
           </div>
         </section>
 
-        <!-- VIEW 4: ACTIVITY & LOGS -->
+        <!-- VIEW 4: LIVE LOGS -->
         <section id="sec-logs" class="section-view" data-tab-section="logs">
           <div class="view-header">
             <div>
-              <h1>Activity &amp; Fetch Telemetry</h1>
-              <p class="view-sub">Real-time Vercel requests, 10-minute keep-alive sweeps, WhatsApp socket transitions, and background job execution.</p>
+              <h1>Live Activity Logs</h1>
+              <p class="view-sub">Watch website sync checks, 10-minute health checks, WhatsApp messages, and errors in real time.</p>
             </div>
             <div class="view-actions">
-              <button id="logs-live-toggle" class="btn-sm" type="button" aria-pressed="true">Live Poll: On</button>
+              <button id="logs-live-toggle" class="btn-sm" type="button" aria-pressed="true">Auto Refresh: On</button>
               <button id="refresh-logs-btn" class="btn-sm" type="button">Refresh</button>
               <button id="clear-logs-btn" class="btn-sm btn-ghost" type="button">Clear</button>
             </div>
@@ -2703,33 +2695,33 @@ ${sharedStyles}
 
           <div class="panel" aria-label="Worker logs stream">
             <div id="keepalive-status-banner" class="logs-summary">
-              <strong>10m Auto Keep-Alive Active:</strong> Waiting for first sweep status.
+              <strong>Auto Health Check Active:</strong> Checking status…
             </div>
             <div id="vercel-fetch-banner" class="logs-summary waiting">
-              <strong>Waiting for Vercel fetch:</strong> Link your Worker URL in Vercel (<code>WHATSAPP_WORKER_URL</code>) to observe live traffic.
+              <strong>Waiting for Website Sync:</strong> Make sure <code>WHATSAPP_WORKER_URL</code> on your Vercel site points to this server address.
             </div>
 
             <div class="table-toolbar" style="margin-top:14px">
               <div class="segmented" id="logs-filter-bar" role="tablist" aria-label="Filter logs by category">
                 <button type="button" class="active" data-log-filter="all">All</button>
-                <button type="button" data-log-filter="vercel">Vercel</button>
+                <button type="button" data-log-filter="vercel">Website</button>
                 <button type="button" data-log-filter="whatsapp">WhatsApp</button>
-                <button type="button" data-log-filter="job">Jobs</button>
+                <button type="button" data-log-filter="job">Tasks</button>
                 <button type="button" data-log-filter="system">System</button>
               </div>
-              <input id="logs-search" class="table-search" type="search" placeholder="Filter log entries…">
+              <input id="logs-search" class="table-search" type="search" placeholder="Search logs…">
             </div>
 
             <div id="logs-list" class="logs-list" aria-live="polite"></div>
           </div>
         </section>
 
-        <!-- VIEW 4.5: CONTACTS, LID RESOLUTION & STATUS VIEWER -->
+        <!-- VIEW 4.5: CONTACTS & STATUS VIEWER -->
         <section id="sec-contacts" class="section-view" data-tab-section="contacts">
           <div class="view-header">
             <div>
-              <h1>Contacts, LID Resolution &amp; Status Viewer</h1>
-              <p class="view-sub">Inspect WhatsApp contacts &amp; Baileys LID-to-phone resolution (never inventing phone numbers), toggle per-contact status monitoring, and browse or download eligible 24h status updates.</p>
+              <h1>Contacts &amp; Status Saver</h1>
+              <p class="view-sub">View saved contacts with real phone numbers, choose who to watch for WhatsApp statuses, and save active statuses to your chat.</p>
             </div>
             <div class="view-actions">
               <select id="dir-user-select" aria-label="Select account user" style="min-width:210px"></select>
@@ -2741,96 +2733,96 @@ ${sharedStyles}
           <div class="panel" aria-label="Status monitoring preferences">
             <div class="panel-head">
               <div>
-                <h2>Status Viewer Preferences</h2>
-                <p class="panel-copy">Privacy-respecting status monitor: never bypasses view-once protections. Syncs with <code>.status</code> WhatsApp commands and Vercel.</p>
+                <h2>Status Viewer Settings</h2>
+                <p class="panel-copy">Privacy-safe status monitor (never saves view-once photos or videos). Matches your <code>.status</code> WhatsApp commands.</p>
               </div>
-              <span id="status-prefs-meta" class="meta-inline">All modes</span>
+              <span id="status-prefs-meta" class="meta-inline">All contacts</span>
             </div>
 
             <form id="status-prefs-form">
               <div class="form-grid">
                 <div class="field">
-                  <label for="sp-mode">Monitoring Mode</label>
+                  <label for="sp-mode">Who to Watch</label>
                   <select id="sp-mode">
-                    <option value="all">Monitor All Contacts (except excluded)</option>
-                    <option value="selected">Monitor Selected Contacts Only</option>
-                    <option value="exclude">All Except Excluded</option>
+                    <option value="all">Everyone (Except Excluded)</option>
+                    <option value="selected">Selected Contacts Only</option>
+                    <option value="exclude">Everyone Except Excluded</option>
                   </select>
                 </div>
                 <div class="field">
-                  <label>Status Capture &amp; Delivery</label>
+                  <label>Saving &amp; Alerts</label>
                   <div class="kv-list" style="gap:6px">
-                    <label class="checkline"><input id="sp-enabled" type="checkbox" checked> Enable status monitoring</label>
-                    <label class="checkline"><input id="sp-autodownload" type="checkbox"> Auto-download status media to owner self-chat</label>
-                    <label class="checkline"><input id="sp-notify" type="checkbox"> Notify owner in WhatsApp when status updates arrive</label>
+                    <label class="checkline"><input id="sp-enabled" type="checkbox" checked> Turn ON Status Viewer</label>
+                    <label class="checkline"><input id="sp-autodownload" type="checkbox"> Automatically send new statuses to my own chat</label>
+                    <label class="checkline"><input id="sp-notify" type="checkbox"> Send me a WhatsApp alert when someone posts a status</label>
                   </div>
                 </div>
                 <div class="field full">
-                  <label>Eligible Media Filters</label>
+                  <label>Types to Save</label>
                   <div class="btn-row" style="margin-top:4px">
-                    <label class="checkline"><input id="sp-img" type="checkbox" checked> Images</label>
+                    <label class="checkline"><input id="sp-img" type="checkbox" checked> Photos</label>
                     <label class="checkline"><input id="sp-vid" type="checkbox" checked> Videos</label>
-                    <label class="checkline"><input id="sp-txt" type="checkbox" checked> Text statuses</label>
+                    <label class="checkline"><input id="sp-txt" type="checkbox" checked> Text Statuses</label>
                   </div>
                 </div>
               </div>
               <div class="actions">
-                <button id="sp-save-btn" class="btn-primary btn-sm" type="submit">Save Status Preferences</button>
+                <button id="sp-save-btn" class="btn-primary btn-sm" type="submit">Save Status Settings</button>
               </div>
             </form>
             <div id="status-prefs-notice" class="notice" role="status" aria-live="polite"></div>
           </div>
 
-          <div class="panel" aria-label="Resolved WhatsApp contacts directory">
+          <div class="panel" aria-label="Saved WhatsApp contacts">
             <div class="panel-head">
               <div>
-                <h2>Normalized Contacts &amp; LID Identity Map</h2>
-                <p class="panel-copy">Maps <code>@lid</code> addresses to real phone numbers when WhatsApp provides them; unresolved LIDs stay marked cleanly without guessing numbers.</p>
+                <h2>Saved Contacts &amp; Phone Numbers</h2>
+                <p class="panel-copy">Matches WhatsApp privacy IDs (<code>@lid</code>) to real phone numbers automatically whenever WhatsApp shares them.</p>
               </div>
               <span id="dir-contacts-meta" class="meta-inline">0 contacts</span>
             </div>
 
             <div class="table-toolbar">
-              <div class="segmented" id="dir-res-filter" role="tablist" aria-label="Filter contacts by resolution">
+              <div class="segmented" id="dir-res-filter" role="tablist" aria-label="Filter contacts">
                 <button type="button" class="active" data-dir-filter="all">All</button>
-                <button type="button" data-dir-filter="resolved">Resolved PN</button>
-                <button type="button" data-dir-filter="unresolved_lid">Unresolved LID</button>
+                <button type="button" data-dir-filter="resolved">Has Phone Number</button>
+                <button type="button" data-dir-filter="unresolved_lid">Privacy ID Only</button>
                 <button type="button" data-dir-filter="group">Groups</button>
               </div>
-              <input id="dir-contacts-search" class="table-search" type="search" placeholder="Search name, phone, or @lid…">
+              <input id="dir-contacts-search" class="table-search" type="search" placeholder="Search name or phone…">
             </div>
 
             <div class="table-wrap">
               <table>
                 <thead>
                   <tr>
-                    <th>Contact Name</th>
-                    <th>Phone / Identity</th>
-                    <th>LID Mapping</th>
+                    <th>Name</th>
+                    <th>Phone Number</th>
+                    <th>WhatsApp Privacy ID</th>
                     <th>Status Watch</th>
-                    <th class="th-right">Watch Mode</th>
+                    <th class="th-right">Watch Setting</th>
                   </tr>
                 </thead>
                 <tbody id="dir-contacts-tbody">
-                  <tr><td colspan="5" style="text-align:center;padding:24px;color:var(--text-muted)">Select a user above to inspect normalized contacts.</td></tr>
+                  <tr><td colspan="5" style="text-align:center;padding:24px;color:var(--text-muted)">Pick a user above to view their contacts.</td></tr>
                 </tbody>
               </table>
             </div>
           </div>
 
-          <div class="panel" aria-label="Eligible 24h status updates">
+          <div class="panel" aria-label="Recent 24h statuses">
             <div class="panel-head">
               <div>
-                <h2>Eligible Status Updates (24h Window)</h2>
-                <p class="panel-copy">Live status updates synced via <code>status@broadcast</code> with deduplication and resolved contact identities.</p>
+                <h2>Recent Status Updates (Last 24h)</h2>
+                <p class="panel-copy">Statuses posted by your contacts in the last 24 hours.</p>
               </div>
               <span id="statuses-count-meta" class="meta-inline">0 active</span>
             </div>
 
             <div class="table-toolbar">
-              <div class="segmented" id="status-type-filter" role="tablist" aria-label="Filter statuses by media type">
+              <div class="segmented" id="status-type-filter" role="tablist" aria-label="Filter statuses by type">
                 <button type="button" class="active" data-status-type="all">All</button>
-                <button type="button" data-status-type="image">Images</button>
+                <button type="button" data-status-type="image">Photos</button>
                 <button type="button" data-status-type="video">Videos</button>
                 <button type="button" data-status-type="text">Text</button>
               </div>
@@ -2843,40 +2835,40 @@ ${sharedStyles}
                   <tr>
                     <th>Sender</th>
                     <th>Type</th>
-                    <th>Caption / Content</th>
-                    <th>Posted / Expires</th>
+                    <th>Caption / Text</th>
+                    <th>Posted</th>
                     <th class="th-right">Action</th>
                   </tr>
                 </thead>
                 <tbody id="statuses-tbody">
-                  <tr><td colspan="5" style="text-align:center;padding:24px;color:var(--text-muted)">No active status updates recorded yet.</td></tr>
+                  <tr><td colspan="5" style="text-align:center;padding:24px;color:var(--text-muted)">No recent statuses saved yet.</td></tr>
                 </tbody>
               </table>
             </div>
           </div>
         </section>
 
-        <!-- VIEW 4.8: USERS, QUEUES & MODULAR SETTINGS -->
+        <!-- VIEW 4.8: FEATURES & USER CONTROLS -->
         <section id="sec-platform" class="section-view" data-tab-section="platform">
           <div class="view-header">
             <div>
-              <h1>Users, Queues &amp; Module Controls</h1>
-              <p class="view-sub">Switch global worker functions ON/OFF in real time, inspect registered accounts &amp; subscriptions, manage per-user modules, and control background queues.</p>
+              <h1>Features &amp; User Controls</h1>
+              <p class="view-sub">Turn bot features ON or OFF for everyone or for a specific user, check plans, and manage scheduled messages.</p>
             </div>
             <div class="view-actions">
-              <button id="refresh-platform-btn" class="btn-sm" type="button">Sync Platform</button>
+              <button id="refresh-platform-btn" class="btn-sm" type="button">Refresh</button>
             </div>
           </div>
 
           <div class="panel" aria-label="Global admin function switches">
             <div class="panel-head">
               <div>
-                <h2>Global Function Switches</h2>
-                <p class="panel-copy">Master switches enforced immediately across all connected WhatsApp bots, <code>.menu</code> commands, AI replies, pairing flows, and Vercel <code>/health</code> sync.</p>
+                <h2>Master Feature Switches (All Bots)</h2>
+                <p class="panel-copy">Turn any major bot feature ON or OFF instantly across every connected WhatsApp account.</p>
               </div>
               <div class="btn-row" style="margin-top:0">
                 <span id="global-flags-meta" class="meta-inline">Loading switches…</span>
-                <button id="reset-global-flags-btn" class="btn-sm btn-ghost" type="button">Restore Defaults</button>
+                <button id="reset-global-flags-btn" class="btn-sm btn-ghost" type="button">Turn All Back On</button>
               </div>
             </div>
             <div id="global-flags-grid" class="switch-grid"></div>
@@ -2886,8 +2878,8 @@ ${sharedStyles}
           <div class="panel" aria-label="Users and plans directory">
             <div class="panel-head">
               <div>
-                <h2>Registered Accounts &amp; Subscriptions</h2>
-                <p class="panel-copy">Isolated multi-user bots in Neon PostgreSQL. Select any user to load or edit their modular bot configuration below.</p>
+                <h2>User Accounts &amp; Plans</h2>
+                <p class="panel-copy">All registered user bots. Click Features next to any user to customize their settings.</p>
               </div>
               <span id="users-count-meta" class="meta-inline">0 users</span>
             </div>
@@ -2899,7 +2891,7 @@ ${sharedStyles}
                     <th>Account</th>
                     <th>Phone</th>
                     <th>Plan &amp; Status</th>
-                    <th>WhatsApp Line</th>
+                    <th>WhatsApp Status</th>
                     <th class="th-right">Manage</th>
                   </tr>
                 </thead>
@@ -2910,11 +2902,11 @@ ${sharedStyles}
             </div>
           </div>
 
-          <div class="panel" aria-label="Per-user modular bot settings">
+          <div class="panel" aria-label="Per-user bot settings">
             <div class="panel-head">
               <div>
-                <h2>Per-User Bot Module Settings</h2>
-                <p class="panel-copy">Controls <code>.menu</code> categories, group moderation, anti-link/spam, welcome/goodbye greetings, scheduling, media tools, utilities, and AI model overrides.</p>
+                <h2>Single-User Feature Settings</h2>
+                <p class="panel-copy">Customize commands, anti-delete, group protection, status saver, welcome messages, and AI style for one account.</p>
               </div>
               <select id="settings-user-select" aria-label="Select user for settings" style="min-width:210px"></select>
             </div>
@@ -2922,7 +2914,7 @@ ${sharedStyles}
             <form id="user-settings-form">
               <div class="form-grid">
                 <div class="field">
-                  <label for="us-prefix">Command Prefix</label>
+                  <label for="us-prefix">Command Symbol</label>
                   <select id="us-prefix">
                     <option value=".">. (dot — e.g. .menu, .status)</option>
                     <option value="!">! (bang — e.g. !menu, !help)</option>
@@ -2931,18 +2923,18 @@ ${sharedStyles}
                   </select>
                 </div>
                 <div class="field">
-                  <label for="us-model">Preferred AI Model Override</label>
-                  <input id="us-model" maxlength="120" placeholder="Leave blank for failover pool default">
+                  <label for="us-model">Custom AI Model (Optional)</label>
+                  <input id="us-model" maxlength="120" placeholder="Leave blank to use default AI pool">
                 </div>
                 <div class="field">
-                  <label for="us-lang">Response Language</label>
+                  <label for="us-lang">Reply Language</label>
                   <input id="us-lang" maxlength="32" placeholder="auto">
                 </div>
                 <div class="field">
-                  <label for="us-style">Response Style</label>
+                  <label for="us-style">Reply Length &amp; Tone</label>
                   <select id="us-style">
-                    <option value="concise">Concise</option>
-                    <option value="natural">Natural</option>
+                    <option value="concise">Short &amp; Quick</option>
+                    <option value="natural">Natural (Recommended)</option>
                     <option value="detailed">Detailed</option>
                   </select>
                 </div>
@@ -2950,43 +2942,44 @@ ${sharedStyles}
                   <label for="us-flirt">Flirt Setting</label>
                   <select id="us-flirt">
                     <option value="off">Off</option>
-                    <option value="subtle">Subtle</option>
+                    <option value="subtle">Light &amp; Sweet</option>
                     <option value="playful">Playful</option>
                     <option value="romantic">Romantic</option>
                   </select>
                 </div>
                 <div class="field">
-                  <label for="us-maxwarn">Max Group Warnings Before Kick</label>
+                  <label for="us-maxwarn">Warnings Before Group Removal</label>
                   <input id="us-maxwarn" type="number" min="1" max="10" step="1" value="3">
                 </div>
                 <div class="field full">
-                  <label>Feature Module Toggles</label>
+                  <label>Turn Features ON / OFF for This User</label>
                   <div class="form-grid" style="margin-top:6px">
-                    <label class="checkline"><input id="us-ai" type="checkbox" checked> AI Assistant &amp; Chat</label>
-                    <label class="checkline"><input id="us-autoreply" type="checkbox" checked> Auto-Reply Enabled</label>
-                    <label class="checkline"><input id="us-memory" type="checkbox" checked> Contact Memory</label>
-                    <label class="checkline"><input id="us-status" type="checkbox" checked> Status Viewer</label>
-                    <label class="checkline"><input id="us-group" type="checkbox" checked> Group Management</label>
-                    <label class="checkline"><input id="us-welcome" type="checkbox"> Welcome Messages</label>
+                    <label class="checkline"><input id="us-ai" type="checkbox" checked> AI Chat &amp; Replies</label>
+                    <label class="checkline"><input id="us-autoreply" type="checkbox" checked> Auto-Reply to Incoming Texts</label>
+                    <label class="checkline"><input id="us-antidelete" type="checkbox" checked> Anti-Delete (Save Deleted Texts &amp; Media)</label>
+                    <label class="checkline"><input id="us-memory" type="checkbox" checked> Remember Contact Likes &amp; Mood</label>
+                    <label class="checkline"><input id="us-status" type="checkbox" checked> Status Saver (.status)</label>
+                    <label class="checkline"><input id="us-group" type="checkbox" checked> Group Admin Tools</label>
+                    <label class="checkline"><input id="us-welcome" type="checkbox"> Welcome New Group Members</label>
                     <label class="checkline"><input id="us-goodbye" type="checkbox"> Goodbye Messages</label>
-                    <label class="checkline"><input id="us-antilink" type="checkbox"> Anti-Link Guard</label>
-                    <label class="checkline"><input id="us-antispam" type="checkbox"> Anti-Spam Flood Guard</label>
-                    <label class="checkline"><input id="us-media" type="checkbox" checked> Stickers &amp; Media Tools</label>
+                    <label class="checkline"><input id="us-antilink" type="checkbox"> Block Links in Groups</label>
+                    <label class="checkline"><input id="us-antispam" type="checkbox"> Stop Spam Floods in Groups</label>
+                    <label class="checkline"><input id="us-media" type="checkbox" checked> Stickers, Photos &amp; Downloads</label>
                     <label class="checkline"><input id="us-schedule" type="checkbox" checked> Scheduled Messages &amp; Reminders</label>
-                    <label class="checkline"><input id="us-util" type="checkbox" checked> Utilities (Weather, Calc, Translate)</label>
+                    <label class="checkline"><input id="us-util" type="checkbox" checked> Weather, Calculator &amp; Translate</label>
                   </div>
                 </div>
                 <div class="field">
-                  <label for="us-welcome-msg">Welcome Template</label>
+                  <label for="us-welcome-msg">Welcome Message</label>
                   <input id="us-welcome-msg" maxlength="400" placeholder="Welcome {name} to {group}!">
                 </div>
                 <div class="field">
-                  <label for="us-goodbye-msg">Goodbye Template</label>
+                  <label for="us-goodbye-msg">Goodbye Message</label>
                   <input id="us-goodbye-msg" maxlength="400" placeholder="Goodbye {name}, wishing you the best!">
                 </div>
               </div>
               <div class="actions">
-                <button id="us-save-btn" class="btn-primary" type="submit">Save User Module Settings</button>
+                <button id="us-save-btn" class="btn-primary" type="submit">Save User Settings</button>
               </div>
             </form>
             <div id="user-settings-notice" class="notice" role="status" aria-live="polite"></div>
@@ -3020,57 +3013,57 @@ ${sharedStyles}
           </div>
         </section>
 
-        <!-- VIEW 5: SETUP GUIDE -->
+        <!-- VIEW 5: HELP -->
         <section id="sec-guide" class="section-view" data-tab-section="guide">
           <div class="view-header">
             <div>
-              <h1>Architecture &amp; Reference</h1>
-              <p class="view-sub">Shared Neon PostgreSQL persistence, v3.0.0 multi-user engine, WebSockets, and interactive <code>.menu</code> commands.</p>
+              <h1>Help &amp; Bot Commands</h1>
+              <p class="view-sub">Quick guide to how your WhatsApp bots stay online and the commands you can text in WhatsApp.</p>
             </div>
           </div>
 
           <div class="panel" aria-label="Architecture guide">
             <div class="guide-grid">
               <div class="guide-card">
-                <div class="guide-step">01 · Shared Neon DB</div>
-                <h3>Single Source of Truth</h3>
-                <p>Users, WhatsApp sessions (<code>bot_connections</code> &amp; <code>whatsapp_auth_keys</code>), LID maps (<code>whatsapp_lid_mappings</code>), contacts (<code>whatsapp_contacts</code>), statuses (<code>whatsapp_status_items</code>), and user settings live in Neon.</p>
+                <div class="guide-step">01 · Saved Automatically</div>
+                <h3>Everything Synced</h3>
+                <p>Your WhatsApp connections, contacts, saved statuses, AI keys, and user settings stay saved safely in your database and sync with your website.</p>
               </div>
               <div class="guide-card">
-                <div class="guide-step">02 · Always-On 30d+</div>
-                <h3>Auto-Recovery &amp; WebSockets</h3>
-                <p>Active-plan sessions ping every 10 minutes, sync Signal pre-keys every 6 hours, stream real-time events via <code>/internal/ws</code> and <code>/admin/ws</code>, and auto-recover dropped sockets.</p>
+                <div class="guide-step">02 · Always Online 24/7</div>
+                <h3>Auto Reconnect</h3>
+                <p>Active bots check in automatically every 10 minutes and reconnect on their own if a connection drops.</p>
               </div>
               <div class="guide-card">
-                <div class="guide-step">03 · Privacy &amp; Identity</h3>
-                <h3>Safe LID &amp; Status Handling</h3>
-                <p>Never fabricates phone numbers for unresolved <code>@lid</code> accounts and strictly rejects view-once status payloads while giving owners clean status monitoring and downloads.</p>
+                <div class="guide-step">03 · Safe &amp; Private</div>
+                <h3>Respects Privacy</h3>
+                <p>Anti-Delete and Status Saver never touch view-once photos or videos, and the bot never guesses fake phone numbers.</p>
               </div>
             </div>
 
-            <h2 style="font-size:16px;margin:0 0 12px">Built-in WhatsApp Commands</h2>
+            <h2 style="font-size:16px;margin:0 0 12px">WhatsApp Commands You Can Text</h2>
             <div class="cmd-list">
-              <div class="cmd-item"><code>.menu</code> (or <code>!help</code>)<br>Opens the 9-category interactive menu; reply <code>1</code>–<code>9</code> to drill down or <code>0</code> to go back.</div>
-              <div class="cmd-item"><code>.status list</code> / <code>.status watch</code> / <code>.status all</code><br>Owner-only Status Viewer controls for watching contacts, filtering media, and downloading eligible statuses.</div>
-              <div class="cmd-item"><code>.schedule &lt;time&gt; | &lt;jid/phone&gt; | &lt;msg&gt;</code><br>Schedules one-off, <code>daily</code>, or <code>weekly</code> automated WhatsApp messages.</div>
-              <div class="cmd-item"><code>!remind &lt;time&gt; &lt;note&gt;</code><br>Schedules a WhatsApp reminder (e.g. <code>!remind 30m call Sam</code>).</div>
-              <div class="cmd-item"><code>.tagall</code> / <code>.kick</code> / <code>.warn</code> / <code>.antilink on</code><br>Modular group administration, anti-link, anti-spam flood protection, and welcome/goodbye templates.</div>
-              <div class="cmd-item"><code>.weather &lt;city&gt;</code> / <code>.calc &lt;expr&gt;</code> / <code>.tr &lt;lang&gt; &lt;text&gt;</code><br>Safe utilities, native polls (<code>.poll</code>), sticker conversion (<code>.sticker</code>), and live web search (<code>!search</code>).</div>
-              <div class="cmd-item"><code>!img</code> / <code>!edit</code> / <code>!dl &lt;url&gt;</code><br>AI image generation/editing and SSRF-safe public media URL extraction.</div>
-              <div class="cmd-item"><code>!vibe</code> / <code>!persona</code> / <code>!memory</code> / <code>!forget</code><br>Inspect active persona, masked-emotion mood read, or wipe contact memory.</div>
+              <div class="cmd-item"><code>.menu</code> (or <code>!help</code>)<br>Opens the main bot menu; reply <code>1</code>–<code>9</code> to browse or <code>0</code> to go back.</div>
+              <div class="cmd-item"><code>.antidelete on</code> / <code>.antidelete off</code><br>Recovers deleted text messages, photos, videos, voice notes, stickers &amp; files privately into your own chat.</div>
+              <div class="cmd-item"><code>.status list</code> / <code>.status watch</code> / <code>.status all</code><br>Watch contacts' WhatsApp statuses and save photos, videos, or text statuses to your own chat.</div>
+              <div class="cmd-item"><code>.schedule &lt;time&gt; | &lt;number&gt; | &lt;msg&gt;</code><br>Schedules one-time, <code>daily</code>, or <code>weekly</code> WhatsApp messages.</div>
+              <div class="cmd-item"><code>!remind &lt;time&gt; &lt;note&gt;</code><br>Sets a WhatsApp reminder (example: <code>!remind 30m call Sam</code>).</div>
+              <div class="cmd-item"><code>.tagall</code> / <code>.kick</code> / <code>.warn</code> / <code>.antilink on</code><br>Group tools, spam/link blockers, and custom welcome or goodbye messages.</div>
+              <div class="cmd-item"><code>.weather &lt;city&gt;</code> / <code>.calc &lt;math&gt;</code> / <code>.tr &lt;lang&gt; &lt;text&gt;</code><br>Weather lookup, calculator, translation, group polls (<code>.poll</code>), stickers (<code>.sticker</code>), and web search (<code>!search</code>).</div>
+              <div class="cmd-item"><code>!vibe</code> / <code>!persona</code> / <code>!memory</code> / <code>!forget</code><br>Check personality settings, see mood &amp; saved likes, or clear someone's memory.</div>
             </div>
 
             <div class="divider"></div>
-            <h2 style="font-size:16px;margin:0 0 10px">v3.0.0 Platform Architecture &amp; Vercel Bridge</h2>
+            <h2 style="font-size:16px;margin:0 0 10px">Connecting to Your Vercel Website</h2>
             <ul class="doc-list">
-              <li><strong>30 Authenticated HTTP Endpoints:</strong> All <code>/internal/whatsapp/*</code> endpoints require <code>X-Worker-Timestamp</code> + <code>X-Worker-Signature</code> HMAC-SHA256 verification, replay checks, and per-user authorization.</li>
-              <li><strong>RFC 6455 WebSocket Streams:</strong> Connect Vercel clients to <code>/internal/ws?userId=...&amp;ts=...&amp;sig=...</code> for instant <code>connection.update</code>, <code>message.incoming</code>, <code>status.received</code>, and <code>contact.updated</code> events.</li>
-              <li><strong>See <code>VERCEL_UPDATE.md</code>:</strong> Complete SQL migrations, Next.js API route handlers, HMAC helpers, and frontend UI integration instructions for your Vercel app.</li>
+              <li><strong>Copy Your Server Address:</strong> Copy the link from the Home screen and set it as <code>WHATSAPP_WORKER_URL</code> in Vercel.</li>
+              <li><strong>Keep Your Database &amp; Secret Matching:</strong> Make sure Vercel and this server share the same database and secret key.</li>
+              <li><strong>Full Setup Steps:</strong> See <code>VERCEL_UPDATE.md</code> for complete instructions if you update your website.</li>
             </ul>
           </div>
         </section>
 
-        <p class="footer-note">Encrypted API keys and WhatsApp auth state remain server-side in Neon PostgreSQL and are never persisted to browser storage.</p>
+        <p class="footer-note">Your API keys and WhatsApp logins stay safely encrypted on the server and are never stored in plain browser storage.</p>
       </main>
     </div>
   </div>
@@ -3078,11 +3071,11 @@ ${sharedStyles}
   <nav class="bottom-nav" aria-label="Mobile workspace navigation">
     <button type="button" class="bottom-tab active" data-nav-tab="overview">
       <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="3" y="3" width="7" height="7" rx="1.5"/><rect x="14" y="3" width="7" height="7" rx="1.5"/><rect x="14" y="14" width="7" height="7" rx="1.5"/><rect x="3" y="14" width="7" height="7" rx="1.5"/></svg>
-      <span>Overview</span>
+      <span>Home</span>
     </button>
     <button type="button" class="bottom-tab" data-nav-tab="whatsapp">
       <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M21 11.5a8.5 8.5 0 0 1-12.5 7.5L3 21l2-5.2A8.5 8.5 0 1 1 21 11.5Z"/></svg>
-      <span>Fleet</span>
+      <span>WhatsApp</span>
     </button>
     <button type="button" class="bottom-tab" data-nav-tab="contacts">
       <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="9" cy="8" r="3.5"/><path d="M2.5 19.5a6.5 6.5 0 0 1 13 0"/></svg>
@@ -3090,7 +3083,7 @@ ${sharedStyles}
     </button>
     <button type="button" class="bottom-tab" data-nav-tab="workers">
       <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 2v4"/><path d="M12 18v4"/><circle cx="12" cy="12" r="4"/></svg>
-      <span>AI Pool</span>
+      <span>AI Keys</span>
     </button>
     <button type="button" class="bottom-tab" data-nav-tab="persona">
       <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M19 14c1.49-1.46 3-3.21 3-5.5A5.5 5.5 0 0 0 16.5 3c-1.76 0-3 .5-4.5 2-1.5-1.5-2.74-2-4.5-2A5.5 5.5 0 0 0 2 8.5c0 2.3 1.5 4.05 3 5.5l7 7Z"/></svg>
@@ -3098,7 +3091,7 @@ ${sharedStyles}
     </button>
     <button type="button" class="bottom-tab" data-nav-tab="platform">
       <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 7h16"/><path d="M4 12h16"/><path d="M4 17h16"/></svg>
-      <span>Modules</span>
+      <span>Features</span>
     </button>
     <button type="button" class="bottom-tab" data-nav-tab="logs">
       <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 6h16"/><path d="M4 12h16"/><path d="M4 18h10"/></svg>
@@ -3106,14 +3099,14 @@ ${sharedStyles}
     </button>
     <button type="button" class="bottom-tab" data-nav-tab="guide">
       <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="9"/><path d="M9.5 9a2.5 2.5 0 1 1 3.7 2.2c-.8.4-1.2 1-1.2 1.8"/><circle cx="12" cy="16.5" r=".6" fill="currentColor"/></svg>
-      <span>Guide</span>
+      <span>Help</span>
     </button>
   </nav>
 
-  <div id="cmdk-modal" class="modal-backdrop hidden" role="dialog" aria-modal="true" aria-label="Command palette">
+  <div id="cmdk-modal" class="modal-backdrop hidden" role="dialog" aria-modal="true" aria-label="Quick Menu">
     <div class="cmdk-card">
       <div class="cmdk-input-wrap">
-        <input id="cmdk-input" type="text" placeholder="Type a view or command (Ping, Fleet, Workers, Refresh)…" autocomplete="off">
+        <input id="cmdk-input" type="text" placeholder="Type where to go (WhatsApp, AI, Personality, Check Bots)…" autocomplete="off">
         <button id="cmdk-close" class="btn-sm btn-ghost" type="button">Esc</button>
       </div>
       <div id="cmdk-list" class="cmdk-list" role="listbox"></div>
@@ -3137,14 +3130,14 @@ ${sharedPwaScript}
     const QUEUE_KEY = "ub_worker_offline_queue_v1";
 
     const TAB_LABELS = {
-      overview: "Overview",
-      whatsapp: "WhatsApp Fleet",
-      contacts: "Contacts & Statuses",
-      workers: "AI Workers",
-      persona: "Persona & Mood",
-      platform: "Users & Modules",
-      logs: "Activity & Logs",
-      guide: "Setup Guide"
+      overview: "Home",
+      whatsapp: "WhatsApp",
+      contacts: "Contacts & Status",
+      workers: "AI Models",
+      persona: "Bot Personality",
+      platform: "Features & Users",
+      logs: "Live Logs",
+      guide: "Help"
     };
 
     const PROVIDER_PRESETS = {
@@ -3172,65 +3165,65 @@ ${sharedPwaScript}
 
     const CAPABILITY_GROUPS = [
       {
-        title: "Messaging & Threading",
+        title: "Messaging & Menu",
         items: [
-          ["quotedReplies", "Quoted Replies"],
-          ["forwarding", "Forwarding"],
-          ["reactions", "Reactions"],
+          ["alwaysReply", "Always Replies (No Pausing)"],
+          ["antiDelete", "Anti-Delete (Texts & Media)"],
+          ["quotedReplies", "Reply-To Messages"],
+          ["forwarding", "Forward Messages"],
+          ["reactions", "Emoji Reactions"],
           ["editMessage", "Edit Messages"],
-          ["deleteMessage", "Delete / Revoke"],
+          ["deleteMessage", "Delete Messages"],
           ["mentions", "@Mentions"],
-          ["pinnedMessages", "Pinned Messages"],
-          ["interactiveMenu", "Interactive .menu"]
+          ["interactiveMenu", "Menu Commands (.menu)"]
         ]
       },
       {
-        title: "Multimodal & Creative AI",
+        title: "Photos, Voice & Tools",
         items: [
-          ["imageVision", "Image Vision"],
-          ["imageGeneration", "AI Image Generation"],
-          ["imageEditing", "AI Image Editing"],
-          ["videoUnderstanding", "Video Context"],
-          ["voiceTranscription", "Voice Transcription"],
-          ["audioReply", "Audio TTS Replies"],
-          ["mediaSend", "Media Delivery"],
+          ["imageVision", "Reads Photos"],
+          ["imageGeneration", "Creates AI Images"],
+          ["imageEditing", "Edits Photos"],
+          ["videoUnderstanding", "Reads Video Info"],
+          ["voiceTranscription", "Listens to Voice Notes"],
+          ["audioReply", "Voice Replies"],
+          ["mediaSend", "Sends Photos & Files"],
           ["stickersGifs", "Stickers & GIFs"],
           ["utilities", "Weather / Calc / Translate"]
         ]
       },
       {
-        title: "Groups, Statuses & Identity",
+        title: "Groups, Contacts & Statuses",
         items: [
-          ["lidResolution", "LID-to-PN Resolver"],
-          ["statusViewer", "Status Viewer"],
-          ["statusDetection", "Status Detection"],
-          ["statusPublish", "Status Publish"],
-          ["groupMetadata", "Group Metadata"],
-          ["groupEvents", "Group Events"],
-          ["groupModeration", "Anti-Link / Anti-Spam"],
-          ["callEvents", "Call Events & Reply"],
-          ["polls", "Native Polls"]
+          ["lidResolution", "Name & Phone Match"],
+          ["statusViewer", "Status Saver"],
+          ["statusDetection", "Detects New Statuses"],
+          ["statusPublish", "Posts Status Updates"],
+          ["groupMetadata", "Group Info"],
+          ["groupEvents", "Welcome & Goodbye"],
+          ["groupModeration", "Anti-Link & Anti-Spam"],
+          ["callEvents", "Call Alerts & Auto-Reply"],
+          ["polls", "Group Polls"]
         ]
       },
       {
-        title: "Emotional AI, Real-Time & Jobs",
+        title: "Feelings, Memory & Scheduling",
         items: [
-          ["webSocketStream", "WebSocket Live Stream"],
-          ["contactMemoryProfiling", "Contact Memory Profiling"],
-          ["emotionPrediction", "Day-Mood Prediction"],
-          ["maskedEmotionDetection", "Masked Hurt Detection"],
-          ["personaFlirtSettings", "Persona & Flirt Engine"],
+          ["webSocketStream", "Instant Live Updates"],
+          ["contactMemoryProfiling", "Remembers Likes & Facts"],
+          ["emotionPrediction", "Day-Mood Check"],
+          ["maskedEmotionDetection", "Spots Hidden Hurt"],
+          ["personaFlirtSettings", "Personality & Flirt Mode"],
           ["scheduledMessages", "Scheduled Messages"],
-          ["scheduledReminders", "WhatsApp !remind"],
-          ["smartSilence", "Smart Silence Engine"],
-          ["humanTakeoverDetection", "Human Takeover Pause"],
-          ["readReceipts", "Read Receipts"],
-          ["presenceIndicators", "Typing Presence"],
-          ["disappearingMessages", "Disappearing Timer"],
-          ["contactCards", "vCard Contacts"],
-          ["locationMessages", "Location Pins"],
+          ["scheduledReminders", "Reminders (!remind)"],
+          ["readReceipts", "Read Ticks"],
+          ["presenceIndicators", "Shows Typing... (0.5s Delay)"],
+          ["liveTypingStream", "Live Word Typing (Hacker Mode)"],
+          ["disappearingMessages", "Disappearing Chats"],
+          ["contactCards", "Contact Cards"],
+          ["locationMessages", "Locations"],
           ["interactiveMessages", "Interactive Lists"],
-          ["channels", "Newsletter Channels"]
+          ["channels", "WhatsApp Channels"]
         ]
       }
     ];
@@ -4707,9 +4700,9 @@ ${sharedPwaScript}
       } finally {
         if (btnEl) {
           const origLabel = btnEl.id === "fleet-refresh-btn"
-            ? "Sync Fleet"
+            ? "Refresh List"
             : btnEl.id === "refresh-platform-btn"
-              ? "Sync Platform"
+              ? "Refresh"
               : "Refresh";
           setButtonLoading(btnEl, false, null, origLabel);
         }
@@ -4802,7 +4795,7 @@ ${sharedPwaScript}
         const btnCfg = document.createElement("button");
         btnCfg.type = "button";
         btnCfg.className = "btn-sm";
-        btnCfg.textContent = "Modules";
+        btnCfg.textContent = "Features";
         btnCfg.addEventListener("click", () => {
           selectedSettingsUserId = u.id;
           if ($("settings-user-select")) $("settings-user-select").value = u.id;
@@ -4837,6 +4830,7 @@ ${sharedPwaScript}
       if ($("us-maxwarn")) $("us-maxwarn").value = String(s.maxWarnings || 3);
       if ($("us-ai")) $("us-ai").checked = s.aiEnabled !== false;
       if ($("us-autoreply")) $("us-autoreply").checked = s.autoReplyEnabled !== false;
+      if ($("us-antidelete")) $("us-antidelete").checked = s.antiDeleteEnabled !== false;
       if ($("us-memory")) $("us-memory").checked = s.memoryEnabled !== false;
       if ($("us-status")) $("us-status").checked = s.statusViewerEnabled !== false;
       if ($("us-group")) $("us-group").checked = s.groupManagementEnabled !== false;
@@ -5229,19 +5223,20 @@ ${sharedPwaScript}
     }
 
     const GLOBAL_SWITCH_DEFS = [
-      { key: "aiRepliesEnabled", label: "AI Replies Engine", desc: "Master switch for OpenRouter/LLM responses across chats." },
-      { key: "autoReplyEnabled", label: "Auto-Reply Pipeline", desc: "Automatic incoming message handling and smart-silence replies." },
-      { key: "interactiveMenuEnabled", label: "Interactive .menu", desc: "Allow users to open .menu categories and numeric replies." },
-      { key: "statusViewerEnabled", label: "Status Viewer & Sync", desc: "Monitor eligible status@broadcast updates and .status commands." },
-      { key: "mediaToolsEnabled", label: "Media & Image Tools", desc: "Sticker creation, .img generation, .edit photo tools, and .dl links." },
-      { key: "groupManagementEnabled", label: "Group Moderation", desc: "Anti-link, anti-spam, warnings, welcome/goodbye, and admin commands." },
-      { key: "schedulingEnabled", label: "Scheduling & Reminders", desc: "Allow !remind and .schedule delayed message queues." },
-      { key: "utilitiesEnabled", label: "Utilities & Web Search", desc: "Allow .calc, .weather, .tr translation, and .search queries." },
-      { key: "memoryAndEmotionEnabled", label: "Memory & Mood Radar", desc: "Save contact facts/likes and analyze day mood & masked emotions." },
-      { key: "flirtFeatureEnabled", label: "Flirt & Warm Vibe Mode", desc: "Allow persona flirtation levels (subtle/playful/romantic)." },
-      { key: "pairingCodeEnabled", label: "8-Digit Pairing Code", desc: "Allow linking WhatsApp devices with phone pairing codes." },
-      { key: "qrPairingEnabled", label: "QR Code Linking", desc: "Allow linking WhatsApp devices by scanning QR codes." },
-      { key: "maintenanceMode", label: "Maintenance Mode (Pause All)", desc: "Silence all automated WhatsApp bot replies & triggers immediately while keeping connections alive.", isWarning: true }
+      { key: "aiRepliesEnabled", label: "AI Replies", desc: "Turn AI replies ON or OFF across all WhatsApp chats." },
+      { key: "autoReplyEnabled", label: "Automatic Replies", desc: "Always reply to incoming WhatsApp messages automatically." },
+      { key: "antiDeleteEnabled", label: "Anti-Delete (Messages & Media)", desc: "Save deleted texts, photos, videos, voice notes & files to your private chat (respects view-once)." },
+      { key: "interactiveMenuEnabled", label: "Bot Menu (.menu)", desc: "Allow users to open .menu and pick options with numbers." },
+      { key: "statusViewerEnabled", label: "Status Saver (.status)", desc: "Watch contacts' WhatsApp statuses and save eligible photos/videos." },
+      { key: "mediaToolsEnabled", label: "Stickers, Photos & Downloads", desc: "Allow sticker maker, AI image tools, and media downloads." },
+      { key: "groupManagementEnabled", label: "Group Admin Tools", desc: "Allow anti-link, anti-spam, warnings, and welcome/goodbye messages." },
+      { key: "schedulingEnabled", label: "Reminders & Scheduled Texts", desc: "Allow !remind and .schedule delayed WhatsApp messages." },
+      { key: "utilitiesEnabled", label: "Weather, Translate & Math", desc: "Allow .weather, .tr translation, .calc, and .search tools." },
+      { key: "memoryAndEmotionEnabled", label: "Mood & Memory", desc: "Remember what people like and notice how their day is going." },
+      { key: "flirtFeatureEnabled", label: "Flirt Mode", desc: "Allow playful or romantic flirt settings in private chats." },
+      { key: "pairingCodeEnabled", label: "8-Digit Pairing Code", desc: "Allow linking WhatsApp using an 8-digit phone code." },
+      { key: "qrPairingEnabled", label: "QR Code Linking", desc: "Allow linking WhatsApp by scanning a QR code." },
+      { key: "maintenanceMode", label: "Pause All Bots (Maintenance)", desc: "Temporarily stop all bots from replying while keeping WhatsApp connected.", isWarning: true }
     ];
 
     function renderGlobalFeatureFlags(flags) {
@@ -5335,12 +5330,12 @@ ${sharedPwaScript}
           }
           const res = await api("/admin/api/features/save", { method: "POST", body: resetPatch });
           if (res.featureFlags) renderGlobalFeatureFlags(res.featureFlags);
-          showToast("Restored all global switches to default", false);
-          notice("global-flags-notice", "All global worker switches restored to defaults.", false);
+          showToast("Turned all features back ON", false);
+          notice("global-flags-notice", "All features turned back ON.", false);
         } catch (err) {
-          notice("global-flags-notice", err.message || "Could not restore defaults.", true);
+          notice("global-flags-notice", err.message || "Could not update switches.", true);
         } finally {
-          setButtonLoading(this, false, null, "Restore Defaults");
+          setButtonLoading(this, false, null, "Turn All Back On");
         }
       });
     }
@@ -5528,6 +5523,7 @@ ${sharedPwaScript}
               maxWarnings: Number($("us-maxwarn").value) || 3,
               aiEnabled: $("us-ai").checked,
               autoReplyEnabled: $("us-autoreply").checked,
+              antiDeleteEnabled: $("us-antidelete") ? $("us-antidelete").checked : true,
               memoryEnabled: $("us-memory").checked,
               statusViewerEnabled: $("us-status").checked,
               groupManagementEnabled: $("us-group").checked,
@@ -5543,12 +5539,12 @@ ${sharedPwaScript}
             }
           });
           if (res.settings) applyUserSettingsToForm(res.settings);
-          notice("user-settings-notice", "User bot module settings saved to Neon and broadcast over WebSocket.", false);
-          showToast("Saved user bot module settings", false);
+          notice("user-settings-notice", "User settings saved.", false);
+          showToast("Saved user settings", false);
         } catch (err) {
-          notice("user-settings-notice", err.message || "Could not save module settings.", true);
+          notice("user-settings-notice", err.message || "Could not save user settings.", true);
         } finally {
-          setButtonLoading("us-save-btn", false, null, "Save User Module Settings");
+          setButtonLoading("us-save-btn", false, null, "Save User Settings");
         }
       });
     }
@@ -5558,37 +5554,27 @@ ${sharedPwaScript}
     }
 
     function syncBehaviorSwitchBadges() {
-      const pauseOn = Boolean($("beh-pause-takeover") && $("beh-pause-takeover").checked);
       const typingOn = Boolean(!$("beh-human-typing") || $("beh-human-typing").checked);
-      if ($("beh-pause-badge")) {
-        $("beh-pause-badge").textContent = pauseOn ? "ON" : "OFF";
-        $("beh-pause-badge").className = "switch-state" + (pauseOn ? " on" : "");
-      }
       if ($("beh-typing-badge")) {
         $("beh-typing-badge").textContent = typingOn ? "ON" : "OFF";
         $("beh-typing-badge").className = "switch-state" + (typingOn ? " on" : "");
       }
-      if ($("beh-takeover-mins")) {
-        $("beh-takeover-mins").disabled = !pauseOn;
+      const liveOn = Boolean(!$("beh-live-typing") || $("beh-live-typing").checked);
+      if ($("beh-live-typing-badge")) {
+        $("beh-live-typing-badge").textContent = liveOn ? "ON" : "OFF";
+        $("beh-live-typing-badge").className = "switch-state" + (liveOn ? " on" : "");
       }
     }
 
     function applyBehaviorToForm(cfg) {
       if (!cfg) return;
       behaviorConfig = cfg;
-      const modeVal = cfg.replyMode === "balanced" ? "almost_always" : (cfg.replyMode || "always_reply");
-      $("beh-reply-mode").value = modeVal;
-      if ($("beh-pause-takeover")) {
-        $("beh-pause-takeover").checked = Boolean(cfg.pauseOnOwnerTakeover);
-      }
       if ($("beh-human-typing")) {
         $("beh-human-typing").checked = cfg.humanTypingSimulation !== false;
       }
-      $("beh-takeover-mins").value = String(
-        Number.isFinite(cfg.manualTakeoverPauseMinutes) && cfg.manualTakeoverPauseMinutes > 0
-          ? cfg.manualTakeoverPauseMinutes
-          : 10
-      );
+      if ($("beh-live-typing")) {
+        $("beh-live-typing").checked = cfg.liveTypingStream !== false;
+      }
       $("beh-empathy").value = cfg.empathyLevel || "high";
       $("beh-gender").value = cfg.personaGender || "neutral";
       $("beh-custom-gender").value = cfg.personaCustomGender || "";
@@ -5597,7 +5583,6 @@ ${sharedPwaScript}
       $("beh-vibe").value = cfg.personaVibe || "warm_human";
       $("beh-vibe-note").value = cfg.customVibeNote || "";
       $("beh-flirt-level").value = cfg.flirtLevel || "off";
-      $("beh-groups-silence").checked = cfg.smartSilenceInGroupsOnly !== false;
       $("beh-memory-on").checked = cfg.memoryLearningEnabled !== false;
       $("beh-emotion-on").checked = cfg.emotionTrackingEnabled !== false;
       $("beh-masked-on").checked = cfg.maskedEmotionDetection !== false;
@@ -5607,8 +5592,8 @@ ${sharedPwaScript}
       syncBehaviorSwitchBadges();
       if ($("behavior-meta")) {
         const flirtTxt = cfg.flirtEnabled && cfg.flirtLevel !== "off" ? ("Flirt: " + cfg.flirtLevel) : "Flirt off";
-        const pauseTxt = cfg.pauseOnOwnerTakeover ? ("Pause on text: " + (cfg.manualTakeoverPauseMinutes || 10) + "m") : "Never pauses";
-        $("behavior-meta").textContent = String(modeVal).replaceAll("_", " ") + " · " + pauseTxt + " · " + flirtTxt;
+        const typingTxt = cfg.liveTypingStream !== false ? "Live word typing: ON" : (cfg.humanTypingSimulation !== false ? "0.5s typing: ON" : "Typing sim: OFF");
+        $("behavior-meta").textContent = "Always Reply: ON · " + typingTxt + " · " + flirtTxt;
       }
     }
 
@@ -5799,11 +5784,11 @@ ${sharedPwaScript}
       } catch {}
     }
 
-    if ($("beh-pause-takeover")) {
-      $("beh-pause-takeover").addEventListener("change", syncBehaviorSwitchBadges);
-    }
     if ($("beh-human-typing")) {
       $("beh-human-typing").addEventListener("change", syncBehaviorSwitchBadges);
+    }
+    if ($("beh-live-typing")) {
+      $("beh-live-typing").addEventListener("change", syncBehaviorSwitchBadges);
     }
     if ($("beh-gender")) {
       $("beh-gender").addEventListener("change", () => {
@@ -5812,12 +5797,12 @@ ${sharedPwaScript}
     }
     if ($("refresh-behavior-btn")) {
       $("refresh-behavior-btn").addEventListener("click", async () => {
-        setButtonLoading("refresh-behavior-btn", true, "Syncing…");
+        setButtonLoading("refresh-behavior-btn", true, "Refreshing…");
         try {
           await loadBehaviorAndContacts();
-          showToast("Synced persona settings & contact mood radar", false);
+          showToast("Refreshed personality settings & contact list", false);
         } finally {
-          setButtonLoading("refresh-behavior-btn", false, null, "Sync Profiles");
+          setButtonLoading("refresh-behavior-btn", false, null, "Refresh List");
         }
       });
     }
@@ -5828,21 +5813,20 @@ ${sharedPwaScript}
         const rawAge = $("beh-age").value.trim();
         const parsedAge = rawAge === "" ? null : Number(rawAge);
         if (parsedAge !== null && (!Number.isInteger(parsedAge) || parsedAge < 18 || parsedAge > 99)) {
-          notice("behavior-notice", "Adult persona age must be blank or between 18 and 99.", true);
+          notice("behavior-notice", "Bot age must be blank or between 18 and 99.", true);
           return;
         }
-        const pauseOn = Boolean($("beh-pause-takeover") && $("beh-pause-takeover").checked);
-        const minsVal = Math.max(1, Math.min(120, Number($("beh-takeover-mins").value) || 10));
         setButtonLoading("save-behavior-btn", true, "Saving…");
         try {
           const res = await api("/admin/api/behavior/save", {
             method: "POST",
             body: {
-              replyMode: $("beh-reply-mode").value,
-              pauseOnOwnerTakeover: pauseOn,
-              manualTakeoverPauseMinutes: minsVal,
+              replyMode: "always_reply",
+              pauseOnOwnerTakeover: false,
+              manualTakeoverPauseMinutes: 0,
               humanTypingSimulation: Boolean(!$("beh-human-typing") || $("beh-human-typing").checked),
-              smartSilenceInGroupsOnly: $("beh-groups-silence").checked,
+              liveTypingStream: Boolean(!$("beh-live-typing") || $("beh-live-typing").checked),
+              smartSilenceInGroupsOnly: true,
               memoryLearningEnabled: $("beh-memory-on").checked,
               emotionTrackingEnabled: $("beh-emotion-on").checked,
               maskedEmotionDetection: $("beh-masked-on").checked,
@@ -5859,12 +5843,12 @@ ${sharedPwaScript}
             }
           });
           if (res.config) applyBehaviorToForm(res.config);
-          notice("behavior-notice", "Persona, reply responsiveness, texting simulation, and emotion settings saved to Neon.", false);
-          showToast("Updated bot persona & reply settings", false);
+          notice("behavior-notice", "Personality, typing, and emotion settings saved.", false);
+          showToast("Saved bot personality settings", false);
         } catch (err) {
-          notice("behavior-notice", err.message || "Could not save behavior settings.", true);
+          notice("behavior-notice", err.message || "Could not save personality settings.", true);
         } finally {
-          setButtonLoading("save-behavior-btn", false, null, "Save Persona & Behavior");
+          setButtonLoading("save-behavior-btn", false, null, "Save Personality Settings");
         }
       });
     }
@@ -5920,15 +5904,15 @@ ${sharedPwaScript}
         showToast("You are offline. Reconnect to ping connected bots.", true);
         return;
       }
-      setButtonLoading("ping-all-bots-btn", true, "Pinging bots…");
+      setButtonLoading("ping-all-bots-btn", true, "Checking bots…");
       try {
         const res = await api("/admin/api/whatsapp/ping-all", { method: "POST", body: {} });
-        showToast("Keep-alive complete: " + (res.alive || 0) + " alive, " + (res.recovered || 0) + " recovered", false);
+        showToast("Bot check done: " + (res.alive || 0) + " online, " + (res.recovered || 0) + " reconnected", false);
         await Promise.allSettled([refreshHealth(), refreshOverview(), refreshLogs()]);
       } catch (err) {
-        showToast(err.message || "Bot ping failed.", true);
+        showToast(err.message || "Bot check failed.", true);
       } finally {
-        setButtonLoading("ping-all-bots-btn", false, null, "Ping All Bots");
+        setButtonLoading("ping-all-bots-btn", false, null, "Check All Bots");
       }
     });
 
@@ -5956,9 +5940,9 @@ ${sharedPwaScript}
     $("copy").addEventListener("click", async function () {
       try {
         await navigator.clipboard.writeText(workerUrl);
-        this.textContent = "Copied URL";
-        showToast("Copied Worker URL to clipboard", false);
-        setTimeout(() => { this.textContent = "Copy Worker URL"; }, 1600);
+        this.textContent = "Copied!";
+        showToast("Copied server address", false);
+        setTimeout(() => { this.textContent = "Copy Server Address"; }, 1600);
       } catch {
         showToast("Clipboard unavailable on this browser", true);
       }
@@ -6395,21 +6379,21 @@ ${sharedPwaScript}
       }
     });
 
-    /* Command Palette (Ctrl+K / Cmd+K) */
+    /* Quick Menu (Ctrl+K / Cmd+K) */
     const COMMANDS = [
-      { id: "nav-overview", label: "Go to Overview", group: "View", run: () => setActiveTab("overview", true) },
-      { id: "nav-fleet", label: "Go to WhatsApp Fleet", group: "View", run: () => setActiveTab("whatsapp", true) },
-      { id: "nav-contacts", label: "Go to Contacts & Status Viewer", group: "View", run: () => setActiveTab("contacts", true) },
-      { id: "nav-workers", label: "Go to AI Workers & Pool", group: "View", run: () => setActiveTab("workers", true) },
-      { id: "nav-persona", label: "Go to Persona, Emotions & Contact Radar", group: "View", run: () => setActiveTab("persona", true) },
-      { id: "nav-platform", label: "Go to Users, Queues & Module Settings", group: "View", run: () => setActiveTab("platform", true) },
-      { id: "nav-logs", label: "Go to Activity & Logs", group: "View", run: () => setActiveTab("logs", true) },
-      { id: "nav-guide", label: "Go to Setup Guide", group: "View", run: () => setActiveTab("guide", true) },
-      { id: "act-ping", label: "Ping All Connected Bots Now", group: "Action", run: () => $("ping-all-bots-btn").click() },
-      { id: "act-refresh", label: "Refresh All Telemetry & Fleet", group: "Action", run: () => runFullRefresh($("refresh")) },
-      { id: "act-new-ai", label: "Create New AI Worker", group: "Action", run: () => $("new-provider").click() },
-      { id: "act-copy-url", label: "Copy Worker HTTPS URL", group: "Action", run: () => $("copy").click() },
-      { id: "act-guide", label: "Open Install & WebView Guide", group: "Action", run: () => openInstallModal() }
+      { id: "nav-overview", label: "Go to Home", group: "Page", run: () => setActiveTab("overview", true) },
+      { id: "nav-fleet", label: "Go to WhatsApp Connections", group: "Page", run: () => setActiveTab("whatsapp", true) },
+      { id: "nav-contacts", label: "Go to Contacts & Status Saver", group: "Page", run: () => setActiveTab("contacts", true) },
+      { id: "nav-workers", label: "Go to AI Models & Keys", group: "Page", run: () => setActiveTab("workers", true) },
+      { id: "nav-persona", label: "Go to Bot Personality & Emotions", group: "Page", run: () => setActiveTab("persona", true) },
+      { id: "nav-platform", label: "Go to Features & User Controls", group: "Page", run: () => setActiveTab("platform", true) },
+      { id: "nav-logs", label: "Go to Live Logs", group: "Page", run: () => setActiveTab("logs", true) },
+      { id: "nav-guide", label: "Go to Help & Commands", group: "Page", run: () => setActiveTab("guide", true) },
+      { id: "act-ping", label: "Check All WhatsApp Bots Now", group: "Action", run: () => $("ping-all-bots-btn").click() },
+      { id: "act-refresh", label: "Refresh Everything", group: "Action", run: () => runFullRefresh($("refresh")) },
+      { id: "act-new-ai", label: "Add New AI Model", group: "Action", run: () => $("new-provider").click() },
+      { id: "act-copy-url", label: "Copy Bot Server Address", group: "Action", run: () => $("copy").click() },
+      { id: "act-guide", label: "Open Phone Install Guide", group: "Action", run: () => openInstallModal() }
     ];
     let cmdkActiveIndex = 0;
     let cmdkVisibleList = COMMANDS;

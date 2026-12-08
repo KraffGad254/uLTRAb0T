@@ -110,6 +110,38 @@ export function normalizeWhatsAppPhone(raw: string | undefined | null): string |
   return digits;
 }
 
+export function buildProgressiveTextChunks(fullText: string): string[] {
+  const clean = fullText.trim();
+  if (!clean || clean.length < 32) return clean ? [clean] : [];
+  const tokens = clean.match(/\S+\s*/g);
+  if (!tokens || tokens.length < 6) return [clean];
+
+  const total = tokens.length;
+  const cuts =
+    total <= 12
+      ? [Math.max(2, Math.ceil(total * 0.34)), Math.max(4, Math.ceil(total * 0.72)), total]
+      : [
+          Math.max(3, Math.ceil(total * 0.24)),
+          Math.max(5, Math.ceil(total * 0.52)),
+          Math.max(7, Math.ceil(total * 0.8)),
+          total,
+        ];
+
+  const chunks: string[] = [];
+  for (let i = 0; i < cuts.length; i++) {
+    const endIdx = Math.min(total, cuts[i]);
+    const sliceText = endIdx >= total ? clean : tokens.slice(0, endIdx).join('').trimEnd();
+    if (!sliceText) continue;
+    if (chunks.length === 0 || chunks[chunks.length - 1] !== sliceText) {
+      chunks.push(sliceText);
+    }
+  }
+  if (chunks.length === 0 || chunks[chunks.length - 1] !== clean) {
+    chunks.push(clean);
+  }
+  return chunks.slice(0, 4);
+}
+
 export function normalizeRecipientJid(rawTo: string): string {
   const trimmed = rawTo.trim();
   if (!trimmed) throw new Error('Recipient JID or phone number is required');
@@ -155,6 +187,30 @@ type ExtractedRichMessage =
       quotedContext?: QuotedMessageContext;
     }
   | { kind: 'ignore' };
+
+type CachedAntiDeleteEntry = {
+  messageId: string;
+  chatJid: string;
+  senderJid: string;
+  senderName?: string;
+  timestamp: number;
+  kind: 'text' | 'image' | 'video' | 'audio' | 'sticker' | 'document' | 'other';
+  text?: string;
+  caption?: string;
+  mimeType?: string;
+  fileName?: string;
+  mediaBuffer?: Buffer;
+};
+
+function isViewOnceMessage(rawMessage: proto.IMessage | null | undefined): boolean {
+  if (!rawMessage) return false;
+  if (rawMessage.viewOnceMessage || rawMessage.viewOnceMessageV2 || rawMessage.viewOnceMessageV2Extension) {
+    return true;
+  }
+  const inner = unwrapMessageContent(rawMessage);
+  if (!inner) return false;
+  return Boolean(inner.imageMessage?.viewOnce || inner.videoMessage?.viewOnce || inner.audioMessage?.viewOnce);
+}
 
 function unwrapMessageContent(rawMessage: proto.IMessage | null | undefined): proto.IMessage | null {
   let msg: proto.IMessage | null | undefined = rawMessage;
@@ -418,7 +474,9 @@ export class WhatsAppSessionManager {
   private chatQueues = new Map<string, Promise<void>>();
   private recentMessages = new Map<string, Map<string, WAMessage>>();
   private recentBotSentIds = new Map<string, Set<string>>();
-  private manualTakeoverUntil = new Map<string, number>();
+  private antiDeleteCache = new Map<string, Map<string, CachedAntiDeleteEntry>>();
+  private antiDeleteCacheBytes = 0;
+  private processedRevokeKeys = new Set<string>();
   private lastOwnerSessionActivityAt = new Map<string, number>();
   private lastOwnerChatActivityAt = new Map<string, number>();
   private ownerPresenceState = new Map<string, { state: 'online' | 'away'; at: number }>();
@@ -474,33 +532,298 @@ export class WhatsAppSessionManager {
     return Boolean(this.recentBotSentIds.get(sessionId)?.has(messageId));
   }
 
-  private markManualTakeover(sessionId: string, remoteJid: string, durationMs = 10 * 60 * 1000) {
-    const key = `${sessionId}::${remoteJid}`;
-    const now = Date.now();
-    this.manualTakeoverUntil.set(key, now + durationMs);
-    if (this.manualTakeoverUntil.size > 2000) {
-      for (const [k, exp] of this.manualTakeoverUntil.entries()) {
-        if (exp <= now || this.manualTakeoverUntil.size > 2000) {
-          this.manualTakeoverUntil.delete(k);
-        }
-        if (this.manualTakeoverUntil.size <= 1500) break;
+  private rememberAntiDeleteMessage(sessionId: string, sock: WASocket, msg: WAMessage) {
+    const id = msg.key?.id;
+    const rawChatJid = msg.key?.remoteJid;
+    if (!id || !rawChatJid || msg.key?.fromMe) return;
+    if (rawChatJid === 'status@broadcast' || rawChatJid.endsWith('@newsletter') || rawChatJid.endsWith('@broadcast')) {
+      return;
+    }
+    if (isViewOnceMessage(msg.message)) return;
+
+    const inner = unwrapMessageContent(msg.message);
+    if (!inner || inner.protocolMessage || inner.reactionMessage || inner.senderKeyDistributionMessage) return;
+
+    let kind: CachedAntiDeleteEntry['kind'] = 'other';
+    let text: string | undefined;
+    let caption: string | undefined;
+    let mimeType: string | undefined;
+    let fileName: string | undefined;
+    let fileLength = 0;
+
+    if (inner.imageMessage) {
+      kind = 'image';
+      caption = (inner.imageMessage.caption || '').trim() || undefined;
+      mimeType = inner.imageMessage.mimetype || 'image/jpeg';
+      fileLength = Number(inner.imageMessage.fileLength || 0);
+    } else if (inner.videoMessage) {
+      kind = 'video';
+      caption = (inner.videoMessage.caption || '').trim() || undefined;
+      mimeType = inner.videoMessage.mimetype || 'video/mp4';
+      fileLength = Number(inner.videoMessage.fileLength || 0);
+    } else if (inner.audioMessage) {
+      kind = 'audio';
+      mimeType = inner.audioMessage.mimetype || 'audio/ogg; codecs=opus';
+      fileLength = Number(inner.audioMessage.fileLength || 0);
+    } else if (inner.stickerMessage) {
+      kind = 'sticker';
+      mimeType = inner.stickerMessage.mimetype || 'image/webp';
+      fileLength = Number(inner.stickerMessage.fileLength || 0);
+    } else if (inner.documentMessage) {
+      kind = 'document';
+      caption = (inner.documentMessage.caption || '').trim() || undefined;
+      mimeType = inner.documentMessage.mimetype || 'application/octet-stream';
+      fileName = inner.documentMessage.fileName || inner.documentMessage.title || 'document';
+      fileLength = Number(inner.documentMessage.fileLength || 0);
+    } else {
+      const plain = extractPlainTextPreview(msg.message);
+      if (!plain) return;
+      kind = 'text';
+      text = plain;
+    }
+
+    const chatJid =
+      rawChatJid.endsWith('@lid') && msg.key?.remoteJidAlt?.endsWith('@s.whatsapp.net')
+        ? msg.key.remoteJidAlt
+        : rawChatJid;
+    const senderJid =
+      chatJid.endsWith('@g.us')
+        ? msg.key?.participant || msg.key?.participantAlt || chatJid
+        : chatJid;
+
+    const entry: CachedAntiDeleteEntry = {
+      messageId: id,
+      chatJid,
+      senderJid,
+      senderName: msg.pushName || undefined,
+      timestamp: Date.now(),
+      kind,
+      text,
+      caption,
+      mimeType,
+      fileName,
+    };
+
+    let map = this.antiDeleteCache.get(sessionId);
+    if (!map) {
+      map = new Map<string, CachedAntiDeleteEntry>();
+      this.antiDeleteCache.set(sessionId, map);
+    }
+    if (map.has(id)) {
+      const prev = map.get(id);
+      if (prev?.mediaBuffer) this.antiDeleteCacheBytes = Math.max(0, this.antiDeleteCacheBytes - prev.mediaBuffer.length);
+      map.delete(id);
+    }
+    map.set(id, entry);
+    if (map.size > 350) {
+      const oldestKey = map.keys().next().value;
+      if (oldestKey) {
+        const old = map.get(oldestKey);
+        if (old?.mediaBuffer) this.antiDeleteCacheBytes = Math.max(0, this.antiDeleteCacheBytes - old.mediaBuffer.length);
+        map.delete(oldestKey);
       }
     }
-  }
 
-  private clearManualTakeover(sessionId: string, remoteJid: string) {
-    this.manualTakeoverUntil.delete(`${sessionId}::${remoteJid}`);
-  }
-
-  private isUnderManualTakeover(sessionId: string, remoteJid: string): boolean {
-    const key = `${sessionId}::${remoteJid}`;
-    const exp = this.manualTakeoverUntil.get(key);
-    if (!exp) return false;
-    if (Date.now() >= exp) {
-      this.manualTakeoverUntil.delete(key);
-      return false;
+    const isMedia = kind === 'image' || kind === 'video' || kind === 'audio' || kind === 'sticker' || kind === 'document';
+    if (isMedia && (!fileLength || fileLength <= 4 * 1024 * 1024)) {
+      void downloadMediaMessage(
+        msg,
+        'buffer',
+        {},
+        { logger: logger.child({ sessionId }, { level: 'fatal' }), reuploadRequest: sock.updateMediaMessage }
+      )
+        .then((buf) => {
+          if (!buf || buf.length === 0 || buf.length > 4 * 1024 * 1024) return;
+          entry.mediaBuffer = buf;
+          this.antiDeleteCacheBytes += buf.length;
+          // Evict oldest media buffers if global anti-delete cache exceeds 40 MB
+          if (this.antiDeleteCacheBytes > 40 * 1024 * 1024) {
+            for (const sessionMap of this.antiDeleteCache.values()) {
+              for (const cached of sessionMap.values()) {
+                if (cached.mediaBuffer && cached !== entry) {
+                  this.antiDeleteCacheBytes = Math.max(0, this.antiDeleteCacheBytes - cached.mediaBuffer.length);
+                  cached.mediaBuffer = undefined;
+                  if (this.antiDeleteCacheBytes <= 30 * 1024 * 1024) break;
+                }
+              }
+              if (this.antiDeleteCacheBytes <= 30 * 1024 * 1024) break;
+            }
+          }
+        })
+        .catch(() => {});
     }
-    return true;
+  }
+
+  private getAntiDeleteMessage(sessionId: string, messageId: string): CachedAntiDeleteEntry | undefined {
+    return this.antiDeleteCache.get(sessionId)?.get(messageId);
+  }
+
+  private async handleMessageRevoke(params: {
+    sock: WASocket;
+    userId: string;
+    sessionId: string;
+    revokedId: string;
+    chatJid: string;
+    actorJid?: string;
+  }) {
+    const dedupKey = `${params.sessionId}::${params.revokedId}`;
+    if (this.processedRevokeKeys.has(dedupKey)) return;
+    this.processedRevokeKeys.add(dedupKey);
+    if (this.processedRevokeKeys.size > 1500) {
+      const oldest = this.processedRevokeKeys.values().next().value;
+      if (oldest) this.processedRevokeKeys.delete(oldest);
+    }
+
+    const [globalFlags, userSettings] = await Promise.all([
+      getGlobalFeatureFlags(this.pool),
+      getUserBotSettings(this.pool, params.userId),
+    ]);
+    if (!globalFlags.antiDeleteEnabled || !userSettings.antiDeleteEnabled) return;
+
+    const ownBare = normalizeBareJid(params.sock.user?.id);
+    if (!ownBare) return;
+    const ownChatJid = `${ownBare}@s.whatsapp.net`;
+
+    let cached = this.getAntiDeleteMessage(params.sessionId, params.revokedId);
+    if (!cached) {
+      const dbRes = await this.pool
+        .query<{ content: string; remote_jid: string; created_at: Date }>(
+          `SELECT content, remote_jid, created_at
+           FROM bot_messages
+           WHERE session_id = $1 AND wa_message_id = $2 AND direction = 'inbound'
+           LIMIT 1`,
+          [params.sessionId, params.revokedId]
+        )
+        .catch(() => ({ rows: [] as Array<{ content: string; remote_jid: string; created_at: Date }> }));
+      const row = dbRes.rows[0];
+      if (row) {
+        cached = {
+          messageId: params.revokedId,
+          chatJid: row.remote_jid || params.chatJid,
+          senderJid: params.actorJid || row.remote_jid || params.chatJid,
+          timestamp: new Date(row.created_at).getTime(),
+          kind: 'text',
+          text: row.content,
+        };
+      }
+    }
+
+    if (!cached) return;
+
+    const senderIdentity = await resolveIdentity(this.pool, {
+      userId: params.userId,
+      sessionId: params.sessionId,
+      rawJid: cached.senderJid || params.actorJid || params.chatJid,
+      pushName: cached.senderName,
+      sock: params.sock,
+      persist: false,
+    }).catch(() => null);
+
+    const senderLabel =
+      senderIdentity?.displayName ||
+      cached.senderName ||
+      (senderIdentity?.phoneNumber ? `+${senderIdentity.phoneNumber}` : null) ||
+      normalizeBareJid(cached.senderJid || params.chatJid) ||
+      'Unknown Contact';
+
+    const isGroup = cached.chatJid.endsWith('@g.us');
+    let chatLabel = 'Private Chat (DM)';
+    if (isGroup) {
+      const meta = await params.sock.groupMetadata(cached.chatJid).catch(() => null);
+      chatLabel = meta?.subject ? `Group: ${meta.subject}` : `Group (${normalizeBareJid(cached.chatJid)})`;
+    }
+
+    const typeLabel =
+      cached.kind === 'image'
+        ? 'Photo'
+        : cached.kind === 'video'
+          ? 'Video'
+          : cached.kind === 'audio'
+            ? 'Voice Note / Audio'
+            : cached.kind === 'sticker'
+              ? 'Sticker'
+              : cached.kind === 'document'
+                ? `Document (${cached.fileName || 'file'})`
+                : 'Text Message';
+
+    const bodyText = cached.text || cached.caption || '';
+    const headerLines = [
+      '🗑️ *Deleted Message Recovered*',
+      `• *From:* ${senderLabel}`,
+      `• *Where:* ${chatLabel}`,
+      `• *Type:* ${typeLabel}`,
+      bodyText ? `\n*Original Message:*\n${bodyText}` : '',
+    ]
+      .filter(Boolean)
+      .join('\n');
+
+    try {
+      if (cached.mediaBuffer) {
+        if (cached.kind === 'image') {
+          const sent = await params.sock.sendMessage(ownChatJid, {
+            image: cached.mediaBuffer,
+            mimetype: cached.mimeType || 'image/jpeg',
+            caption: headerLines,
+          });
+          this.rememberBotSentId(params.sessionId, sent?.key?.id);
+        } else if (cached.kind === 'video') {
+          const sent = await params.sock.sendMessage(ownChatJid, {
+            video: cached.mediaBuffer,
+            mimetype: cached.mimeType || 'video/mp4',
+            caption: headerLines,
+          });
+          this.rememberBotSentId(params.sessionId, sent?.key?.id);
+        } else if (cached.kind === 'audio') {
+          const infoSent = await params.sock.sendMessage(ownChatJid, { text: headerLines });
+          this.rememberBotSentId(params.sessionId, infoSent?.key?.id);
+          const audioSent = await params.sock.sendMessage(ownChatJid, {
+            audio: cached.mediaBuffer,
+            mimetype: cached.mimeType || 'audio/ogg; codecs=opus',
+            ptt: true,
+          });
+          this.rememberBotSentId(params.sessionId, audioSent?.key?.id);
+        } else if (cached.kind === 'sticker') {
+          const infoSent = await params.sock.sendMessage(ownChatJid, { text: headerLines });
+          this.rememberBotSentId(params.sessionId, infoSent?.key?.id);
+          const stickerSent = await params.sock.sendMessage(ownChatJid, { sticker: cached.mediaBuffer });
+          this.rememberBotSentId(params.sessionId, stickerSent?.key?.id);
+        } else if (cached.kind === 'document') {
+          const sent = await params.sock.sendMessage(ownChatJid, {
+            document: cached.mediaBuffer,
+            mimetype: cached.mimeType || 'application/octet-stream',
+            fileName: cached.fileName || 'recovered-file',
+            caption: headerLines,
+          });
+          this.rememberBotSentId(params.sessionId, sent?.key?.id);
+        }
+      } else {
+        const sent = await params.sock.sendMessage(ownChatJid, { text: headerLines });
+        this.rememberBotSentId(params.sessionId, sent?.key?.id);
+      }
+
+      recordWorkerActivity({
+        category: 'whatsapp',
+        summary: `Anti-Delete recovered ${typeLabel} from ${senderLabel}`,
+        detail: bodyText ? bodyText.slice(0, 120) : chatLabel,
+        ok: true,
+      });
+      publishWorkerEvent({
+        type: 'activity.logged',
+        userId: params.userId,
+        sessionId: params.sessionId,
+        payload: {
+          event: 'anti_delete_recovered',
+          sender: senderLabel,
+          mediaType: cached.kind,
+          preview: bodyText.slice(0, 120),
+        },
+      });
+    } catch (err) {
+      logger.warn(
+        { err: err instanceof Error ? err.message : String(err), sessionId: params.sessionId },
+        'Failed delivering anti-delete recovery message'
+      );
+    }
   }
 
   private getOwnerPresenceContext(sessionId: string, remoteJid: string): OwnerPresenceContext {
@@ -2459,19 +2782,6 @@ export class WhatsAppSessionManager {
               this.lastOwnerSessionActivityAt.set(params.sessionId, now);
               this.lastOwnerChatActivityAt.set(`${params.sessionId}::${canonicalJid}`, now);
 
-              const behaviorCfg = await getBehaviorConfig(this.pool).catch(() => null);
-              if (behaviorCfg?.pauseOnOwnerTakeover) {
-                const pauseMins = Math.max(1, behaviorCfg.manualTakeoverPauseMinutes || 10);
-                this.markManualTakeover(params.sessionId, canonicalJid, pauseMins * 60 * 1000);
-                recordWorkerActivity({
-                  category: 'whatsapp',
-                  summary: `Owner active in chat (${normalizeBareJid(canonicalJid) || canonicalJid})`,
-                  detail: `Bot paused for ${pauseMins}m because "Pause AI when you text" is ON`,
-                  ok: true,
-                });
-              } else {
-                this.clearManualTakeover(params.sessionId, canonicalJid);
-              }
               await this.pool
                 .query(
                   `INSERT INTO bot_messages (user_id, session_id, remote_jid, wa_message_id, direction, content)
@@ -2488,6 +2798,35 @@ export class WhatsAppSessionManager {
           if ((ownBareJid && senderBare === ownBareJid) || (ownBareLid && senderBare === ownBareLid)) {
             continue;
           }
+
+          // Anti-Delete: detect "Delete for Everyone" (protocolMessage REVOKE)
+          const unwrappedInbound = unwrapMessageContent(m.message);
+          if (
+            unwrappedInbound?.protocolMessage &&
+            (unwrappedInbound.protocolMessage.type === proto.Message.ProtocolMessage.Type.REVOKE ||
+              Number(unwrappedInbound.protocolMessage.type) === 0) &&
+            unwrappedInbound.protocolMessage.key?.id
+          ) {
+            const revokedKey = unwrappedInbound.protocolMessage.key;
+            const revokedId = revokedKey.id;
+            const targetChat = revokedKey.remoteJid || remoteJid;
+            if (revokedId && !revokedKey.fromMe) {
+              this.enqueueChatWork(params.sessionId, targetChat, async () => {
+                if (this.sockets.get(params.sessionId) !== sock || this.manualDisconnects.has(params.sessionId)) return;
+                await this.handleMessageRevoke({
+                  sock,
+                  userId: params.userId,
+                  sessionId: params.sessionId,
+                  revokedId,
+                  chatJid: targetChat,
+                  actorJid: m.key.participant || remoteJid,
+                });
+              });
+            }
+            continue;
+          }
+
+          this.rememberAntiDeleteMessage(params.sessionId, sock, m);
 
           const extracted = extractIncomingMessage(m.message);
           if (extracted.kind === 'ignore') continue;
@@ -2587,8 +2926,29 @@ export class WhatsAppSessionManager {
       sock.ev.on('messages.update', (updates) => {
         if (this.sockets.get(params.sessionId) !== sock || this.manualDisconnects.has(params.sessionId)) return;
         for (const upd of updates) {
+          if (
+            upd.update?.messageStubType === proto.WebMessageInfo.StubType.REVOKE &&
+            upd.key?.id &&
+            !upd.key.fromMe
+          ) {
+            const revokedId = upd.key.id;
+            const targetChat = upd.key.remoteJid || '';
+            if (targetChat && targetChat !== 'status@broadcast') {
+              this.enqueueChatWork(params.sessionId, targetChat, async () => {
+                if (this.sockets.get(params.sessionId) !== sock || this.manualDisconnects.has(params.sessionId)) return;
+                await this.handleMessageRevoke({
+                  sock,
+                  userId: params.userId,
+                  sessionId: params.sessionId,
+                  revokedId,
+                  chatJid: targetChat,
+                  actorJid: upd.key?.participant || targetChat,
+                });
+              });
+            }
+          }
           const editedText = extractPlainTextPreview(upd.update?.message?.editedMessage?.message);
-          if (editedText && upd.key?.id) {
+          if (editedText && upd.key?.id && !upd.key.fromMe && !this.isBotSentMessage(params.sessionId, upd.key.id)) {
             void this.pool
               .query(
                 `UPDATE bot_messages SET content = $1 WHERE session_id = $2 AND wa_message_id = $3`,
@@ -3247,18 +3607,6 @@ export class WhatsAppSessionManager {
     const userSettings = await getUserBotSettings(this.pool, params.userId).catch(() => null);
     const userPrefix = userSettings?.commandPrefix || '.';
     const cmdTokens = extractCommandTokens(aiPromptText, userPrefix);
-    const isExplicitCmd = cmdTokens.isCommand || /^[0-9]$/.test(aiPromptText.trim());
-    const currentBehavior = await getBehaviorConfig(this.pool).catch(() => null);
-
-    if (!isExplicitCmd && currentBehavior?.pauseOnOwnerTakeover && this.isUnderManualTakeover(params.sessionId, canonicalRemoteJid)) {
-      recordWorkerActivity({
-        category: 'whatsapp',
-        summary: `AI paused for owner chat (${normalizeBareJid(canonicalRemoteJid) || canonicalRemoteJid})`,
-        detail: 'Skipping auto-reply while owner takeover pause is active',
-        ok: true,
-      });
-      return;
-    }
 
     // Route modular platform commands (.menu, .status, .settings, .calc, .weather, .tr, .sticker, .group, .schedule, etc.)
     if (aiPromptText) {
@@ -3513,14 +3861,16 @@ export class WhatsAppSessionManager {
     }
 
     const simulateHuman = !isGroup && eligibility.behaviorCfg.humanTypingSimulation;
-    if (simulateHuman) {
-      const readPauseMs = Math.min(600, 220 + aiPromptText.length * 4);
-      await new Promise((r) => setTimeout(r, readPauseMs));
+    const liveTyping = !isGroup && eligibility.behaviorCfg.liveTypingStream;
+    const showComposing = simulateHuman || liveTyping;
+
+    if (showComposing) {
+      await new Promise((r) => setTimeout(r, 120));
       await params.sock.sendPresenceUpdate('composing', canonicalRemoteJid).catch(() => {});
     }
 
     let typingHeartbeat: NodeJS.Timeout | null = null;
-    if (simulateHuman) {
+    if (showComposing) {
       typingHeartbeat = setInterval(() => {
         if (this.sockets.get(params.sessionId) === params.sock && !this.manualDisconnects.has(params.sessionId)) {
           void params.sock.sendPresenceUpdate('composing', canonicalRemoteJid).catch(() => {});
@@ -3529,7 +3879,6 @@ export class WhatsAppSessionManager {
       typingHeartbeat.unref();
     }
 
-    const genStartedAt = Date.now();
     let reply: string | null = null;
     try {
       reply = await generateClientAiReply(this.pool, {
@@ -3551,7 +3900,7 @@ export class WhatsAppSessionManager {
         clearInterval(typingHeartbeat);
         typingHeartbeat = null;
       }
-      if (simulateHuman) {
+      if (showComposing) {
         await params.sock.sendPresenceUpdate('paused', canonicalRemoteJid).catch(() => {});
       }
       throw err;
@@ -3563,19 +3912,23 @@ export class WhatsAppSessionManager {
         clearInterval(typingHeartbeat);
         typingHeartbeat = null;
       }
-      if (simulateHuman) {
+      if (showComposing) {
         await params.sock.sendPresenceUpdate('paused', canonicalRemoteJid).catch(() => {});
       }
       return;
     }
 
     const sendOpts = isGroup ? { quoted: params.rawMessage } : undefined;
-    const sendWithJidFallback = async (payload: { text: string } | { audio: Buffer; mimetype: string; ptt: boolean }) => {
+    const sendWithJidFallback = async (
+      payload: { text: string } | { audio: Buffer; mimetype: string; ptt: boolean }
+    ): Promise<{ sent: WAMessage | undefined; targetJid: string }> => {
       try {
-        return await params.sock.sendMessage(canonicalRemoteJid, payload, sendOpts);
+        const sent = await params.sock.sendMessage(canonicalRemoteJid, payload, sendOpts);
+        return { sent, targetJid: canonicalRemoteJid };
       } catch (primaryErr) {
         if (params.remoteJid && params.remoteJid !== canonicalRemoteJid) {
-          return await params.sock.sendMessage(params.remoteJid, payload, sendOpts);
+          const sent = await params.sock.sendMessage(params.remoteJid, payload, sendOpts);
+          return { sent, targetJid: params.remoteJid };
         }
         throw primaryErr;
       }
@@ -3585,47 +3938,93 @@ export class WhatsAppSessionManager {
       const wantsVoiceReply =
         params.extracted.kind === 'media' && params.extracted.mediaKind === 'audio' && /\b(voice|audio reply|speak)\b/i.test(aiPromptText);
 
-      if (simulateHuman) {
-        const elapsedMs = Date.now() - genStartedAt;
-        const targetTypingMs = Math.min(2200, Math.max(600, 350 + trimmed.length * 16));
-        const extraDelayMs = Math.max(0, targetTypingMs - elapsedMs);
-        if (extraDelayMs > 0) {
-          await new Promise((r) => setTimeout(r, extraDelayMs));
-        }
+      // Simulate ~0.5s human typing pause before starting delivery so replies never pop in abruptly
+      if (showComposing) {
+        await params.sock.sendPresenceUpdate('composing', canonicalRemoteJid).catch(() => {});
+        await new Promise((r) => setTimeout(r, 500));
       }
 
       if (wantsVoiceReply) {
         const ttsBuf = await synthesizeSpeechBuffer(this.pool, trimmed);
         if (ttsBuf) {
-          const ttsSent = await sendWithJidFallback({ audio: ttsBuf, mimetype: 'audio/ogg; codecs=opus', ptt: true }).catch(() => undefined);
+          const { sent: ttsSent } = await sendWithJidFallback({
+            audio: ttsBuf,
+            mimetype: 'audio/ogg; codecs=opus',
+            ptt: true,
+          }).catch(() => ({ sent: undefined, targetJid: canonicalRemoteJid }));
           this.rememberBotSentId(params.sessionId, ttsSent?.key?.id);
         }
       }
 
-      const bubbles = simulateHuman && !wantsVoiceReply ? this.splitNaturalReplyBubbles(trimmed) : [trimmed];
-      for (let i = 0; i < bubbles.length; i++) {
-        const bubbleText = bubbles[i];
-        if (i > 0 && simulateHuman) {
-          await params.sock.sendPresenceUpdate('composing', canonicalRemoteJid).catch(() => {});
-          const betweenMs = Math.min(1300, 620 + bubbleText.length * 12);
-          await new Promise((r) => setTimeout(r, betweenMs));
+      if (liveTyping && !wantsVoiceReply) {
+        const chunks = buildProgressiveTextChunks(trimmed);
+        const firstChunk = chunks[0] || trimmed;
+        const { sent: initialSent, targetJid } = await sendWithJidFallback({ text: firstChunk });
+        if (initialSent) this.rememberRecentMessage(params.sessionId, initialSent);
+        let finalOutId = initialSent?.key?.id || `out_${Date.now()}_0`;
+        this.rememberBotSentId(params.sessionId, finalOutId);
+
+        if (chunks.length > 1 && initialSent?.key?.id) {
+          const editKey = initialSent.key;
+          let streamBroken = false;
+          for (let k = 1; k < chunks.length; k++) {
+            await params.sock.sendPresenceUpdate('composing', targetJid).catch(() => {});
+            await new Promise((r) => setTimeout(r, 450));
+            try {
+              await params.sock.sendMessage(targetJid, {
+                text: chunks[k],
+                edit: editKey,
+              });
+            } catch {
+              streamBroken = true;
+              break;
+            }
+          }
+          if (streamBroken) {
+            const { sent: fallbackSent } = await sendWithJidFallback({ text: trimmed });
+            if (fallbackSent) this.rememberRecentMessage(params.sessionId, fallbackSent);
+            finalOutId = fallbackSent?.key?.id || `out_${Date.now()}_fallback`;
+            this.rememberBotSentId(params.sessionId, finalOutId);
+          }
         }
-        const sent = await sendWithJidFallback({ text: bubbleText });
-        if (sent) this.rememberRecentMessage(params.sessionId, sent);
-        const outId = sent?.key?.id || `out_${Date.now()}_${i}`;
-        this.rememberBotSentId(params.sessionId, outId);
+
         await this.pool.query(
           `INSERT INTO bot_messages (user_id, session_id, remote_jid, wa_message_id, direction, content)
            VALUES ($1, $2, $3, $4, 'outbound', $5)
            ON CONFLICT (session_id, wa_message_id, direction) DO NOTHING`,
-          [params.userId, params.sessionId, canonicalRemoteJid, outId, bubbleText]
+          [params.userId, params.sessionId, canonicalRemoteJid, finalOutId, trimmed]
         );
         publishWorkerEvent({
           type: 'message.outbound',
           userId: params.userId,
           sessionId: params.sessionId,
-          payload: { remoteJid: canonicalRemoteJid, waMessageId: outId, preview: bubbleText.slice(0, 140) },
+          payload: { remoteJid: canonicalRemoteJid, waMessageId: finalOutId, preview: trimmed.slice(0, 140) },
         });
+      } else {
+        const bubbles = simulateHuman && !wantsVoiceReply ? this.splitNaturalReplyBubbles(trimmed) : [trimmed];
+        for (let i = 0; i < bubbles.length; i++) {
+          const bubbleText = bubbles[i];
+          if (i > 0 && simulateHuman) {
+            await params.sock.sendPresenceUpdate('composing', canonicalRemoteJid).catch(() => {});
+            await new Promise((r) => setTimeout(r, 500));
+          }
+          const { sent } = await sendWithJidFallback({ text: bubbleText });
+          if (sent) this.rememberRecentMessage(params.sessionId, sent);
+          const outId = sent?.key?.id || `out_${Date.now()}_${i}`;
+          this.rememberBotSentId(params.sessionId, outId);
+          await this.pool.query(
+            `INSERT INTO bot_messages (user_id, session_id, remote_jid, wa_message_id, direction, content)
+             VALUES ($1, $2, $3, $4, 'outbound', $5)
+             ON CONFLICT (session_id, wa_message_id, direction) DO NOTHING`,
+            [params.userId, params.sessionId, canonicalRemoteJid, outId, bubbleText]
+          );
+          publishWorkerEvent({
+            type: 'message.outbound',
+            userId: params.userId,
+            sessionId: params.sessionId,
+            payload: { remoteJid: canonicalRemoteJid, waMessageId: outId, preview: bubbleText.slice(0, 140) },
+          });
+        }
       }
     } catch (err) {
       const errMsg = err instanceof Error ? err.message : 'Send failed';
@@ -3647,7 +4046,7 @@ export class WhatsAppSessionManager {
         clearInterval(typingHeartbeat);
         typingHeartbeat = null;
       }
-      if (simulateHuman) {
+      if (showComposing) {
         await params.sock.sendPresenceUpdate('paused', canonicalRemoteJid).catch(() => {});
       }
     }

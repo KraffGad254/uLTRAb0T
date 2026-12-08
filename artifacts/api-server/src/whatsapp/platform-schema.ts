@@ -139,6 +139,7 @@ export async function ensurePlatformTables(pool: Pool): Promise<void> {
           goodbye_message TEXT,
           anti_link_enabled BOOLEAN NOT NULL DEFAULT false,
           anti_spam_enabled BOOLEAN NOT NULL DEFAULT false,
+          anti_delete_enabled BOOLEAN NOT NULL DEFAULT true,
           max_warnings INTEGER NOT NULL DEFAULT 3,
           status_viewer_enabled BOOLEAN NOT NULL DEFAULT true,
           media_tools_enabled BOOLEAN NOT NULL DEFAULT true,
@@ -183,9 +184,12 @@ export async function ensurePlatformTables(pool: Pool): Promise<void> {
         )
       `);
 
-      // Non-fatal compatibility column for retry queue locks/updates if table pre-existed
+      // Non-fatal compatibility columns if tables pre-existed
       await pool
         .query(`ALTER TABLE bot_failed_messages ADD COLUMN IF NOT EXISTS updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW()`)
+        .catch(() => {});
+      await pool
+        .query(`ALTER TABLE bot_user_settings ADD COLUMN IF NOT EXISTS anti_delete_enabled BOOLEAN NOT NULL DEFAULT true`)
         .catch(() => {});
 
       schemaEnsured = true;

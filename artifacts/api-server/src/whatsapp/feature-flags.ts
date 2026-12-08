@@ -12,6 +12,7 @@ export interface GlobalFeatureFlags {
   utilitiesEnabled: boolean;
   memoryAndEmotionEnabled: boolean;
   flirtFeatureEnabled: boolean;
+  antiDeleteEnabled: boolean;
   pairingCodeEnabled: boolean;
   qrPairingEnabled: boolean;
   maintenanceMode: boolean;
@@ -29,6 +30,7 @@ export const GLOBAL_FEATURE_FLAG_KEYS = [
   'utilitiesEnabled',
   'memoryAndEmotionEnabled',
   'flirtFeatureEnabled',
+  'antiDeleteEnabled',
   'pairingCodeEnabled',
   'qrPairingEnabled',
   'maintenanceMode',
@@ -47,6 +49,7 @@ export const DEFAULT_GLOBAL_FEATURE_FLAGS: GlobalFeatureFlags = {
   utilitiesEnabled: true,
   memoryAndEmotionEnabled: true,
   flirtFeatureEnabled: true,
+  antiDeleteEnabled: true,
   pairingCodeEnabled: true,
   qrPairingEnabled: true,
   maintenanceMode: false,
@@ -92,6 +95,7 @@ export function normalizeGlobalFeatureFlags(raw: unknown, base?: GlobalFeatureFl
     utilitiesEnabled: pickBool('utilitiesEnabled'),
     memoryAndEmotionEnabled: pickBool('memoryAndEmotionEnabled'),
     flirtFeatureEnabled: pickBool('flirtFeatureEnabled'),
+    antiDeleteEnabled: pickBool('antiDeleteEnabled'),
     pairingCodeEnabled: pickBool('pairingCodeEnabled'),
     qrPairingEnabled: pickBool('qrPairingEnabled'),
     maintenanceMode: pickBool('maintenanceMode'),

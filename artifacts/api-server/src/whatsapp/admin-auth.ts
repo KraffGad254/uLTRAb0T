@@ -1,12 +1,21 @@
 import crypto from 'node:crypto';
 import type { IncomingMessage, ServerResponse } from 'node:http';
+import type { Pool } from 'pg';
 import { cleanEnv, getOptionalWorkerMasterSecret } from './neon-auth-state.js';
 
 const COOKIE_NAME = 'ultimate_bot_admin';
-const SESSION_SECONDS = 8 * 60 * 60;
+const DEVICE_COOKIE_NAME = 'ultimate_bot_device';
+export const ADMIN_SESSION_DAYS = 25;
+export const SESSION_SECONDS = ADMIN_SESSION_DAYS * 24 * 60 * 60;
 const PIN_WINDOW_MS = 15 * 60 * 1000;
 const MAX_PIN_FAILURES = 8;
-const activeSessions = new Map<string, number>();
+
+type CachedSessionRecord = {
+  expiresAt: number;
+  deviceHash: string;
+};
+
+const activeSessions = new Map<string, CachedSessionRecord>();
 const pinAttempts = new Map<string, { failures: number; windowStartedAt: number; blockedUntil: number }>();
 
 function firstHeader(value: string | string[] | undefined): string {
@@ -24,30 +33,90 @@ function clientKey(req: IncomingMessage): string {
 
 const sessionFallbackSecret = crypto.randomBytes(32).toString('hex');
 let claimedPinRecord: { salt: string; hash: Buffer } | null = null;
+let sessionTableEnsured = false;
 
 function sessionSigningSecret(): string {
   return cleanEnv('APP_SECRET') || getOptionalWorkerMasterSecret() || sessionFallbackSecret;
 }
 
-function signSession(issuedAt: string, nonce: string): string {
+function signSession(issuedAt: string, nonce: string, deviceHash: string): string {
   return crypto
     .createHmac('sha256', sessionSigningSecret())
-    .update(`ultimate-bot-admin-v1:${issuedAt}.${nonce}`)
+    .update(`ultimate-bot-admin-v2:${issuedAt}.${nonce}.${deviceHash}`)
     .digest('hex');
 }
 
-function cookieValue(req: IncomingMessage): string | null {
+function signDeviceToken(deviceId: string): string {
+  return crypto
+    .createHmac('sha256', sessionSigningSecret())
+    .update(`ultimate-bot-device-v1:${deviceId}`)
+    .digest('hex');
+}
+
+function readCookie(req: IncomingMessage, targetName: string): string | null {
   const header = req.headers.cookie;
   if (!header) return null;
   for (const part of header.split(';')) {
     const [name, ...value] = part.trim().split('=');
-    if (name === COOKIE_NAME) return value.join('=') || null;
+    if (name === targetName) return value.join('=') || null;
   }
   return null;
 }
 
-function sessionNonce(req: IncomingMessage): string | null {
-  const value = cookieValue(req);
+function extractDeviceFamily(req: IncomingMessage): string {
+  const ua = String(req.headers['user-agent'] || '').toLowerCase();
+  const os = /iphone|ipad|ipod/.test(ua)
+    ? 'ios'
+    : /android/.test(ua)
+      ? 'android'
+      : /windows/.test(ua)
+        ? 'windows'
+        : /mac os x|macintosh/.test(ua)
+          ? 'macos'
+          : /linux/.test(ua)
+            ? 'linux'
+            : 'other';
+  const browser = /edg\//.test(ua)
+    ? 'edge'
+    : /firefox\//.test(ua)
+      ? 'firefox'
+      : /chrome\/|crios\//.test(ua)
+        ? 'chrome'
+        : /safari\//.test(ua)
+          ? 'safari'
+          : 'client';
+  const chMobile = firstHeader(req.headers['sec-ch-ua-mobile']) || '';
+  return `${os}:${browser}:${chMobile}`;
+}
+
+function readVerifiedDeviceId(req: IncomingMessage): string | null {
+  const raw = readCookie(req, DEVICE_COOKIE_NAME);
+  if (!raw) return null;
+  const [deviceId, sig, ...extra] = raw.split('.');
+  if (extra.length || !/^[A-Za-z0-9_-]{20,48}$/.test(deviceId ?? '') || !/^[a-f0-9]{64}$/.test(sig ?? '')) {
+    return null;
+  }
+  const expected = Buffer.from(signDeviceToken(deviceId), 'hex');
+  const actual = Buffer.from(sig, 'hex');
+  if (expected.length !== actual.length || !crypto.timingSafeEqual(expected, actual)) {
+    return null;
+  }
+  return deviceId;
+}
+
+export function computeRequestDeviceHash(req: IncomingMessage, deviceIdOverride?: string): string | null {
+  const deviceId = deviceIdOverride ?? readVerifiedDeviceId(req);
+  if (!deviceId) return null;
+  return crypto.createHash('sha256').update(`${deviceId}|${extractDeviceFamily(req)}`).digest('hex');
+}
+
+function parseAdminCookieParts(req: IncomingMessage): {
+  issuedAt: string;
+  nonce: string;
+  signature: string;
+  expiresAt: number;
+} | null {
+  const value = readCookie(req, COOKIE_NAME);
   if (!value) return null;
   const [issuedAt, nonce, signature, ...extra] = value.split('.');
   if (
@@ -64,14 +133,95 @@ function sessionNonce(req: IncomingMessage): string | null {
     activeSessions.delete(nonce);
     return null;
   }
+  return { issuedAt, nonce, signature, expiresAt };
+}
 
-  const knownExpiry = activeSessions.get(nonce);
-  if (knownExpiry !== expiresAt) return null;
+function verifySignatureAndDevice(
+  req: IncomingMessage,
+  parts: { issuedAt: string; nonce: string; signature: string },
+  expectedDeviceHash: string
+): boolean {
+  const requestDeviceHash = computeRequestDeviceHash(req);
+  if (!requestDeviceHash) return false;
+  const a = Buffer.from(requestDeviceHash, 'hex');
+  const b = Buffer.from(expectedDeviceHash, 'hex');
+  if (a.length !== b.length || !crypto.timingSafeEqual(a, b)) return false;
 
-  const expected = Buffer.from(signSession(issuedAt, nonce), 'hex');
-  const actual = Buffer.from(signature, 'hex');
-  if (expected.length !== actual.length || !crypto.timingSafeEqual(expected, actual)) return null;
-  return nonce;
+  const expectedSig = Buffer.from(signSession(parts.issuedAt, parts.nonce, expectedDeviceHash), 'hex');
+  const actualSig = Buffer.from(parts.signature, 'hex');
+  return expectedSig.length === actualSig.length && crypto.timingSafeEqual(expectedSig, actualSig);
+}
+
+function sessionNonce(req: IncomingMessage): string | null {
+  const parts = parseAdminCookieParts(req);
+  if (!parts) return null;
+
+  const cached = activeSessions.get(parts.nonce);
+  if (!cached || cached.expiresAt !== parts.expiresAt) return null;
+
+  if (!verifySignatureAndDevice(req, parts, cached.deviceHash)) return null;
+  return parts.nonce;
+}
+
+export async function ensureAdminSessionTable(pool: Pool): Promise<void> {
+  if (sessionTableEnsured) return;
+  await pool
+    .query(`
+      CREATE TABLE IF NOT EXISTS admin_device_sessions (
+        nonce TEXT PRIMARY KEY,
+        device_hash TEXT NOT NULL,
+        issued_at TIMESTAMPTZ NOT NULL,
+        expires_at TIMESTAMPTZ NOT NULL,
+        last_seen_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+        revoked BOOLEAN NOT NULL DEFAULT false
+      )
+    `)
+    .catch(() => {});
+  await pool
+    .query(`
+      CREATE INDEX IF NOT EXISTS idx_admin_device_sessions_expires
+      ON admin_device_sessions (expires_at DESC)
+    `)
+    .catch(() => {});
+  sessionTableEnsured = true;
+}
+
+export async function loadPersistedAdminSessions(pool: Pool): Promise<number> {
+  try {
+    await ensureAdminSessionTable(pool);
+    await pool
+      .query(`DELETE FROM admin_device_sessions WHERE revoked = true OR expires_at <= NOW()`)
+      .catch(() => {});
+    const res = await pool.query<{
+      nonce: string;
+      device_hash: string;
+      issued_at: Date;
+      expires_at: Date;
+    }>(
+      `SELECT nonce, device_hash, issued_at, expires_at
+       FROM admin_device_sessions
+       WHERE revoked = false AND expires_at > NOW()
+       ORDER BY expires_at DESC
+       LIMIT 300`
+    );
+    let loaded = 0;
+    for (const row of res.rows) {
+      const issuedMs = new Date(row.issued_at).getTime();
+      const expectedExpiresAt = issuedMs + SESSION_SECONDS * 1000;
+      const dbExpiresAt = new Date(row.expires_at).getTime();
+      const expiresAt = Number.isFinite(expectedExpiresAt) ? expectedExpiresAt : dbExpiresAt;
+      if (expiresAt > Date.now()) {
+        activeSessions.set(row.nonce, {
+          expiresAt,
+          deviceHash: row.device_hash,
+        });
+        loaded += 1;
+      }
+    }
+    return loaded;
+  } catch {
+    return 0;
+  }
 }
 
 export function adminPinConfigured(): boolean {
@@ -155,33 +305,122 @@ function sessionCookieFlags(req: IncomingMessage): string {
   return isHttpsRequest(req) ? 'HttpOnly; SameSite=None; Secure; Partitioned' : 'HttpOnly; SameSite=Lax';
 }
 
-export function issueAdminSession(req: IncomingMessage, res: ServerResponse): void {
-  const issuedAt = String(Date.now());
+export async function issueAdminSession(
+  req: IncomingMessage,
+  res: ServerResponse,
+  pool?: Pool
+): Promise<void> {
+  const issuedAtMs = Date.now();
+  const issuedAt = String(issuedAtMs);
   const nonce = crypto.randomBytes(18).toString('base64url');
-  const signature = signSession(issuedAt, nonce);
-  const expiresAt = Number(issuedAt) + SESSION_SECONDS * 1000;
-  activeSessions.set(nonce, expiresAt);
+  const existingDeviceId = readVerifiedDeviceId(req);
+  const deviceId = existingDeviceId || crypto.randomBytes(20).toString('base64url');
+  const deviceHash = computeRequestDeviceHash(req, deviceId)!;
+  const signature = signSession(issuedAt, nonce, deviceHash);
+  const expiresAt = issuedAtMs + SESSION_SECONDS * 1000;
+
+  activeSessions.set(nonce, { expiresAt, deviceHash });
 
   for (const [key, value] of activeSessions) {
-    if (value <= Date.now()) activeSessions.delete(key);
+    if (value.expiresAt <= Date.now()) activeSessions.delete(key);
   }
   if (activeSessions.size > 500) {
     const oldest = activeSessions.keys().next().value;
     if (oldest) activeSessions.delete(oldest);
   }
 
-  const cookie = `${COOKIE_NAME}=${issuedAt}.${nonce}.${signature}; Path=/; Max-Age=${SESSION_SECONDS}; ${sessionCookieFlags(req)}`;
-  res.setHeader('Set-Cookie', cookie);
+  const flags = sessionCookieFlags(req);
+  const deviceCookieVal = `${deviceId}.${signDeviceToken(deviceId)}`;
+  res.setHeader('Set-Cookie', [
+    `${COOKIE_NAME}=${issuedAt}.${nonce}.${signature}; Path=/; Max-Age=${SESSION_SECONDS}; ${flags}`,
+    `${DEVICE_COOKIE_NAME}=${deviceCookieVal}; Path=/; Max-Age=${SESSION_SECONDS}; ${flags}`,
+  ]);
+
+  if (pool) {
+    try {
+      await ensureAdminSessionTable(pool);
+      await pool.query(
+        `INSERT INTO admin_device_sessions (nonce, device_hash, issued_at, expires_at, last_seen_at, revoked)
+         VALUES ($1, $2, to_timestamp($3::double precision / 1000.0), to_timestamp($4::double precision / 1000.0), NOW(), false)
+         ON CONFLICT (nonce) DO UPDATE SET
+           device_hash = EXCLUDED.device_hash,
+           expires_at = EXCLUDED.expires_at,
+           last_seen_at = NOW(),
+           revoked = false`,
+        [nonce, deviceHash, issuedAtMs, expiresAt]
+      );
+    } catch {
+      // In-memory session already active; ignore if Neon is momentarily offline
+    }
+  }
 }
 
 export function hasAdminSession(req: IncomingMessage): boolean {
   return sessionNonce(req) !== null;
 }
 
-export function clearAdminSession(req: IncomingMessage, res: ServerResponse): void {
-  const nonce = sessionNonce(req);
-  if (nonce) activeSessions.delete(nonce);
-  res.setHeader('Set-Cookie', `${COOKIE_NAME}=; Path=/; Max-Age=0; ${sessionCookieFlags(req)}`);
+export async function hasAdminSessionAsync(req: IncomingMessage, pool?: Pool): Promise<boolean> {
+  if (sessionNonce(req) !== null) return true;
+  if (!pool) return false;
+
+  const parts = parseAdminCookieParts(req);
+  if (!parts) return false;
+
+  try {
+    await ensureAdminSessionTable(pool);
+    const res = await pool.query<{
+      device_hash: string;
+      issued_at: Date;
+      expires_at: Date;
+      revoked: boolean;
+    }>(
+      `SELECT device_hash, issued_at, expires_at, revoked
+       FROM admin_device_sessions
+       WHERE nonce = $1
+       LIMIT 1`,
+      [parts.nonce]
+    );
+    const row = res.rows[0];
+    if (!row || row.revoked) return false;
+    const dbExpiresAt = new Date(row.expires_at).getTime();
+    if (!Number.isFinite(dbExpiresAt) || dbExpiresAt <= Date.now()) return false;
+    const expectedIssuedAt = String(new Date(row.issued_at).getTime());
+    if (expectedIssuedAt !== parts.issuedAt) return false;
+    if (!verifySignatureAndDevice(req, parts, row.device_hash)) return false;
+
+    activeSessions.set(parts.nonce, {
+      expiresAt: parts.expiresAt,
+      deviceHash: row.device_hash,
+    });
+    void pool
+      .query(`UPDATE admin_device_sessions SET last_seen_at = NOW() WHERE nonce = $1`, [parts.nonce])
+      .catch(() => {});
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+export async function clearAdminSession(
+  req: IncomingMessage,
+  res: ServerResponse,
+  pool?: Pool
+): Promise<void> {
+  const parts = parseAdminCookieParts(req);
+  const nonce = sessionNonce(req) || parts?.nonce || null;
+  if (nonce) {
+    activeSessions.delete(nonce);
+    if (pool) {
+      await pool
+        .query(`UPDATE admin_device_sessions SET revoked = true WHERE nonce = $1`, [nonce])
+        .catch(() => {});
+    }
+  }
+  const flags = sessionCookieFlags(req);
+  res.setHeader('Set-Cookie', [
+    `${COOKIE_NAME}=; Path=/; Max-Age=0; ${flags}`,
+    `${DEVICE_COOKIE_NAME}=; Path=/; Max-Age=0; ${flags}`,
+  ]);
 }
 
 export function isAdminMutationRequest(req: IncomingMessage): boolean {

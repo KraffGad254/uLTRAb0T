@@ -14,7 +14,7 @@ import { syncEnvAiProviders } from './ai-router.js';
 import { normalizeWhatsAppPhone, WhatsAppSessionManager } from './session-manager.js';
 import { startJobPoller } from './worker-jobs.js';
 import { recordWorkerActivity } from './worker-activity.js';
-import { hasAdminSession } from './admin-auth.js';
+import { hasAdminSessionAsync, loadPersistedAdminSessions } from './admin-auth.js';
 import { handleAdminApiRequest } from './admin-api.js';
 import { adminPage, appIconSvg, loginPage, pwaManifest, securityHeaders, serviceWorkerScript } from './admin-page.js';
 import { getPwaIcons } from './pwa-icons.js';
@@ -381,7 +381,8 @@ const server = http.createServer(async (req, res) => {
   }
 
   if ((req.method === 'GET' || req.method === 'HEAD') && pathname === '/login') {
-    if (req.method === 'GET' && hasAdminSession(req)) {
+    const activePool = neonConnected ? pool : undefined;
+    if (req.method === 'GET' && (await hasAdminSessionAsync(req, activePool))) {
       res.writeHead(302, {
         ...securityHeaders,
         Location: '/',
@@ -398,7 +399,8 @@ const server = http.createServer(async (req, res) => {
   }
 
   if ((req.method === 'GET' || req.method === 'HEAD') && pathname === '/') {
-    if (req.method === 'GET' && !hasAdminSession(req)) {
+    const activePool = neonConnected ? pool : undefined;
+    if (req.method === 'GET' && !(await hasAdminSessionAsync(req, activePool))) {
       res.writeHead(302, {
         ...securityHeaders,
         Location: '/login',
@@ -1563,6 +1565,7 @@ async function verifyNeonAndRestore(): Promise<void> {
       logger.info('Connected to shared Neon database');
 
       await loadOrGenerateWorkerSecrets(pool);
+      await loadPersistedAdminSessions(pool);
       await ensureBehaviorTables(pool);
       await ensurePlatformTables(pool);
       await syncEnvAiProviders(pool);
