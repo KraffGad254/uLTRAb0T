@@ -2,6 +2,7 @@ import type { Pool } from 'pg';
 import pino from 'pino';
 import { downloadMediaMessage, proto, type WAMessage, type WAMessageKey, type WASocket } from '@whiskeysockets/baileys';
 import { resolveLogLevel } from '../lib/logger.js';
+import { FAST_OPENROUTER_MODELS } from './ai-router.js';
 import {
   clearContactMemoryByJid,
   createReminder,
@@ -110,8 +111,8 @@ export const MENU_CATEGORIES: MenuCategoryDef[] = [
     title: 'AI',
     sectionCode: 'AI-CMDS',
     aliases: ['aimenu', 'ai-cmds', 'aicmds'],
-    description: 'Human persona, memory, web search & chat recap',
-    commands: ['persona', 'vibe', 'memory', 'forget', 'recap', 'search'],
+    description: 'Human persona, fast AI models, memory & chat recap',
+    commands: ['persona', 'vibe', 'model', 'memory', 'forget', 'recap', 'search'],
   },
   {
     id: 3,
@@ -468,6 +469,7 @@ function getCategoryDetailedLines(catId: number, p: string): string[] {
       return [
         `*${p}persona* — Active AI personality & voice`,
         `*${p}vibe* — Mood, persona & flirt settings`,
+        `*${p}model [num|slug|auto]* — Pick from 32 fast OpenRouter models`,
         `*${p}memory* — Inspect saved facts for this chat`,
         `*${p}forget* — Clear saved memory for this chat`,
         `*${p}recap* — Summarize recent messages`,
@@ -1412,7 +1414,7 @@ export async function routePlatformCommand(
     if (!field || !val) {
       return {
         handled: true,
-        reply: `Usage: *${p}set <prefix|mode|menustyle|ownername|style|flirt|lang|memory|status|viewonce|antidelete> <value>*`,
+        reply: `Usage: *${p}set <prefix|mode|menustyle|ownername|model|style|flirt|lang|memory|status|viewonce|antidelete> <value>*`,
       };
     }
 
@@ -1421,6 +1423,7 @@ export async function routePlatformCommand(
     else if (field === 'mode' || field === 'botmode') patch = { botMode: val.toLowerCase() };
     else if (field === 'menustyle' || field === 'menu') patch = { menuStyle: Number(val) };
     else if (field === 'ownername' || field === 'owner') patch = { ownerName: val };
+    else if (field === 'model' || field === 'aimodel') patch = { aiModel: val.toLowerCase() === 'auto' ? null : val };
     else if (field === 'autoreply') patch = { autoReplyEnabled: val.toLowerCase() === 'on' };
     else if (field === 'style') patch = { responseStyle: val.toLowerCase() };
     else if (field === 'flirt') patch = { flirtLevel: val.toLowerCase() };
@@ -1691,6 +1694,63 @@ export async function routePlatformCommand(
     return {
       handled: true,
       reply: `*Persona & Vibe*\n• Vibe: ${settings.personaVibe || bCfg.personaVibe}\n• Gender: ${settings.personaGender}${settings.personaAge ? ` · Age: ${settings.personaAge}` : ''}\n• Flirt: ${flirtDisplay}\n• Scheduled queue: ${pending}`,
+    };
+  }
+
+  if (command === 'model' || command === 'setmodel' || command === 'models') {
+    const arg = argsText.trim();
+    if (!arg) {
+      const listLines = FAST_OPENROUTER_MODELS.map(
+        (m, idx) => `${idx + 1}. *${m.name}* (${m.speedTag})\n   \`${m.model}\``
+      );
+      return {
+        handled: true,
+        reply: [
+          formatBoxCard({
+            botName,
+            title: 'FAST AI MODELS (OPENROUTER)',
+            rows: [
+              ['Active Model', settings.aiModel || 'Auto Pool (failover + :free backup)'],
+              ['Total Fast Models', String(FAST_OPENROUTER_MODELS.length)],
+              ['Credit Protection', 'Auto-switches to :free on HTTP 402'],
+              ['Switch', `${p}model <number|slug|auto>`],
+            ],
+          }),
+          '',
+          ...listLines,
+        ].join('\n'),
+      };
+    }
+    if (!params.isOwner) {
+      return { handled: true, reply: 'Only the bot owner can change the active AI model.' };
+    }
+    const lowerArg = arg.toLowerCase();
+    if (lowerArg === 'auto' || lowerArg === 'default' || lowerArg === 'clear' || lowerArg === 'reset') {
+      await updateUserBotSettings(pool, params.userId, { aiModel: null });
+      return {
+        handled: true,
+        reply: '✅ Switched to *Auto Pool* (automatic failover across configured OpenRouter workers + `:free` zero-credit backup).',
+      };
+    }
+    const num = Number(arg);
+    const matchedPreset =
+      Number.isInteger(num) && num >= 1 && num <= FAST_OPENROUTER_MODELS.length
+        ? FAST_OPENROUTER_MODELS[num - 1]
+        : FAST_OPENROUTER_MODELS.find(
+            (m) => m.model.toLowerCase() === lowerArg || m.name.toLowerCase() === lowerArg
+          );
+    const chosenModel = matchedPreset ? matchedPreset.model : arg;
+    if (chosenModel.length < 2 || chosenModel.length > 120 || /\s/.test(chosenModel)) {
+      return {
+        handled: true,
+        reply: `Invalid model selection. Run *${p}model* to see numbers 1–${FAST_OPENROUTER_MODELS.length}, or pass *${p}model auto*.`,
+      };
+    }
+    const upd = await updateUserBotSettings(pool, params.userId, { aiModel: chosenModel });
+    if (!upd.ok) return { handled: true, reply: `❌ ${upd.error}` };
+    return {
+      handled: true,
+      reply: `✅ Active AI model updated to *${matchedPreset ? matchedPreset.name : chosenModel}* (\`${chosenModel}\`). Uses your existing OpenRouter key with automatic :free fallback if paid credits run out.`,
     };
   }
 

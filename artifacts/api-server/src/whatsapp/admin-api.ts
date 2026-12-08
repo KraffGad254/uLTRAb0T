@@ -4,7 +4,13 @@ import QRCode from 'qrcode';
 import type { Pool } from 'pg';
 import { decryptWorkerSecret, encryptWorkerSecret, inspectEncryptedCredsStatus } from './neon-auth-state.js';
 import { getGlobalFeatureFlags, saveGlobalFeatureFlags } from './feature-flags.js';
-import { runBotDryRunTest, testSingleAiProvider, upsertAiModelSync } from './ai-router.js';
+import {
+  FAST_OPENROUTER_MODELS,
+  resolveSharedEncryptedKeyForType,
+  runBotDryRunTest,
+  testSingleAiProvider,
+  upsertAiModelSync,
+} from './ai-router.js';
 import {
   ADMIN_SESSION_DAYS,
   adminPinConfigured,
@@ -250,7 +256,10 @@ async function listProviders(pool: Pool, res: http.ServerResponse): Promise<void
   const result = await pool.query<ProviderRow>(
     `SELECT ${providerFields} FROM ai_providers ORDER BY priority ASC, name ASC`
   );
-  sendJson(res, 200, { providers: result.rows.map(safeProvider) });
+  sendJson(res, 200, {
+    providers: result.rows.map(safeProvider),
+    fastOpenRouterModels: FAST_OPENROUTER_MODELS,
+  });
 }
 
 async function saveProvider(pool: Pool, body: JsonObject, res: http.ServerResponse): Promise<void> {
@@ -329,11 +338,24 @@ async function saveProvider(pool: Pool, body: JsonObject, res: http.ServerRespon
     return;
   }
 
-  const encryptedApiKeyForUpdate = clearApiKey ? '' : apiKey ? encryptWorkerSecret(apiKey) : null;
-  const encryptedApiKeyForInsert = apiKey ? encryptWorkerSecret(apiKey) : '';
+  const reuseExistingKey = body.reuseExistingKey !== false;
+  let inheritedEncryptedKey: string | null = null;
+  if (!clearApiKey && !apiKey && (!id || body.reuseExistingKey === true || !existingHasKey) && reuseExistingKey) {
+    const shared = await resolveSharedEncryptedKeyForType(pool, providerType);
+    if (shared?.encryptedApiKey) inheritedEncryptedKey = shared.encryptedApiKey;
+  }
+
+  const encryptedApiKeyForUpdate = clearApiKey
+    ? ''
+    : apiKey
+      ? encryptWorkerSecret(apiKey)
+      : inheritedEncryptedKey;
+  const encryptedApiKeyForInsert = apiKey
+    ? encryptWorkerSecret(apiKey)
+    : inheritedEncryptedKey || '';
   const nextStatus = clearApiKey
     ? 'needs_key'
-    : apiKey || existingHasKey
+    : apiKey || existingHasKey || Boolean(inheritedEncryptedKey)
       ? 'configured'
       : 'needs_key';
 
@@ -391,6 +413,8 @@ async function bulkSaveProviders(pool: Pool, body: JsonObject, res: http.ServerR
   const baseUrl = typeof body.baseUrl === 'string' ? body.baseUrl.trim() : 'https://openrouter.ai/api/v1';
   const enabled = typeof body.enabled === 'boolean' ? body.enabled : true;
   const sharedApiKeyRaw = typeof body.apiKey === 'string' ? body.apiKey.replace(/^Bearer\s+/i, '').trim() : '';
+  const reuseExistingKey = body.reuseExistingKey !== false;
+  const skipExisting = body.skipExisting !== false;
   const startPriorityRaw = Number(body.startPriority);
   const startPriority = Number.isInteger(startPriorityRaw) && startPriorityRaw >= 1 && startPriorityRaw <= 100
     ? startPriorityRaw
@@ -410,18 +434,29 @@ async function bulkSaveProviders(pool: Pool, body: JsonObject, res: http.ServerR
   }
 
   const itemsRaw = Array.isArray(body.items) ? body.items : [];
-  if (itemsRaw.length < 1 || itemsRaw.length > 25) {
-    sendJson(res, 400, { error: 'Provide between 1 and 25 models to add at once.' });
+  if (itemsRaw.length < 1 || itemsRaw.length > 45) {
+    sendJson(res, 400, { error: 'Provide between 1 and 45 models to add at once.' });
     return;
   }
 
-  const existingNamesRes = await pool.query<{ name: string; priority: number }>(
-    `SELECT name, priority FROM ai_providers`
-  );
+  const existingNamesRes = await pool.query<{
+    name: string;
+    priority: number;
+    provider_type: string;
+    default_model: string;
+  }>(`SELECT name, priority, provider_type, default_model FROM ai_providers`);
   const usedNames = new Set(existingNamesRes.rows.map((r) => r.name.trim().toLowerCase()));
+  const existingTypeModels = new Set(
+    existingNamesRes.rows.map((r) => `${r.provider_type.trim().toLowerCase()}::${r.default_model.trim().toLowerCase()}`)
+  );
   const maxExistingPriority = existingNamesRes.rows.reduce((m, r) => Math.max(m, Number(r.priority) || 1), 0);
   let nextPrio = Math.max(startPriority, maxExistingPriority + (existingNamesRes.rows.length ? 1 : 0));
   if (nextPrio < 1) nextPrio = 1;
+
+  const inheritedShared =
+    !sharedApiKeyRaw && reuseExistingKey
+      ? await resolveSharedEncryptedKeyForType(pool, providerType)
+      : null;
 
   const makeUniqueName = (rawBase: string): string => {
     const clean = rawBase.trim().slice(0, 54) || 'AI Worker';
@@ -445,6 +480,7 @@ async function bulkSaveProviders(pool: Pool, body: JsonObject, res: http.ServerR
     encryptedApiKey: string;
     lastStatus: string;
   }> = [];
+  let skippedCount = 0;
 
   for (let i = 0; i < itemsRaw.length; i += 1) {
     const rawItem = itemsRaw[i];
@@ -458,6 +494,13 @@ async function bulkSaveProviders(pool: Pool, body: JsonObject, res: http.ServerR
       sendJson(res, 400, { error: `Model #${i + 1} must be a valid model ID without spaces.` });
       return;
     }
+    const modelKey = `${providerType.toLowerCase()}::${defaultModel.toLowerCase()}`;
+    if (skipExisting && existingTypeModels.has(modelKey)) {
+      skippedCount += 1;
+      continue;
+    }
+    existingTypeModels.add(modelKey);
+
     const itemKey = typeof obj.apiKey === 'string'
       ? obj.apiKey.replace(/^Bearer\s+/i, '').trim()
       : sharedApiKeyRaw;
@@ -475,12 +518,16 @@ async function bulkSaveProviders(pool: Pool, body: JsonObject, res: http.ServerR
       : Math.min(100, nextPrio);
     nextPrio = Math.min(100, priority + 1);
 
+    const encKey = itemKey
+      ? encryptWorkerSecret(itemKey)
+      : inheritedShared?.encryptedApiKey || '';
+
     prepared.push({
       name: uniqueName,
       defaultModel,
       priority,
-      encryptedApiKey: itemKey ? encryptWorkerSecret(itemKey) : '',
-      lastStatus: itemKey ? 'configured' : 'needs_key',
+      encryptedApiKey: encKey,
+      lastStatus: encKey ? 'configured' : 'needs_key',
     });
   }
 
@@ -522,6 +569,8 @@ async function bulkSaveProviders(pool: Pool, body: JsonObject, res: http.ServerR
   sendJson(res, 200, {
     ok: true,
     createdCount: created.length,
+    skippedCount,
+    reusedExistingKeyFrom: inheritedShared?.sourceName || null,
     providers: created.map(safeProvider),
   });
 }
@@ -632,8 +681,12 @@ async function testProvider(pool: Pool, body: JsonObject, res: http.ServerRespon
       return;
     }
   }
+  if (!apiKey && body.reuseExistingKey !== false) {
+    const shared = await resolveSharedEncryptedKeyForType(pool, providerType);
+    if (shared?.plainApiKey) apiKey = shared.plainApiKey;
+  }
   if (!apiKey) {
-    sendJson(res, 400, { error: 'This AI worker has no API key yet. Paste an API key first, then tap Test AI.' });
+    sendJson(res, 400, { error: 'This AI worker has no API key yet. Paste an API key first, then tap Test Key.' });
     return;
   }
 

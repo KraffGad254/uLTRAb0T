@@ -22,6 +22,203 @@ import { getGlobalFeatureFlags } from './feature-flags.js';
 
 let workerRoundRobin = 0;
 
+export interface FastOpenRouterModelPreset {
+  name: string;
+  model: string;
+  tier: 'free' | 'fast';
+  speedTag: string;
+}
+
+export const FAST_OPENROUTER_MODELS: FastOpenRouterModelPreset[] = [
+  { name: 'OR Free Auto Router', model: 'openrouter/free', tier: 'free', speedTag: 'Free · Auto' },
+  { name: 'OR Llama 3.3 70B Free', model: 'meta-llama/llama-3.3-70b-instruct:free', tier: 'free', speedTag: 'Free · Fast' },
+  { name: 'OR Gemma 3 27B Free', model: 'google/gemma-3-27b-it:free', tier: 'free', speedTag: 'Free · Fast' },
+  { name: 'OR Gemma 3 12B Free', model: 'google/gemma-3-12b-it:free', tier: 'free', speedTag: 'Free · Instant' },
+  { name: 'OR Gemma 3 4B Free', model: 'google/gemma-3-4b-it:free', tier: 'free', speedTag: 'Free · Instant' },
+  { name: 'OR DeepSeek V3 Free', model: 'deepseek/deepseek-chat-v3-0324:free', tier: 'free', speedTag: 'Free · Smart' },
+  { name: 'OR DeepSeek R1 Free', model: 'deepseek/deepseek-r1:free', tier: 'free', speedTag: 'Free · Reasoning' },
+  { name: 'OR DeepSeek R1 0528 Free', model: 'deepseek/deepseek-r1-0528:free', tier: 'free', speedTag: 'Free · Reasoning' },
+  { name: 'OR Qwen 3 32B Free', model: 'qwen/qwen3-32b:free', tier: 'free', speedTag: 'Free · Fast' },
+  { name: 'OR Qwen 3 14B Free', model: 'qwen/qwen3-14b:free', tier: 'free', speedTag: 'Free · Instant' },
+  { name: 'OR Qwen 2.5 72B Free', model: 'qwen/qwen-2.5-72b-instruct:free', tier: 'free', speedTag: 'Free · Multilingual' },
+  { name: 'OR Mistral Small 3.1 Free', model: 'mistralai/mistral-small-3.1-24b-instruct:free', tier: 'free', speedTag: 'Free · Fast' },
+  { name: 'OR Mistral Nemo Free', model: 'mistralai/mistral-nemo:free', tier: 'free', speedTag: 'Free · Instant' },
+  { name: 'OR Nemotron Nano 9B Free', model: 'nvidia/nemotron-nano-9b-v2:free', tier: 'free', speedTag: 'Free · Instant' },
+  { name: 'OR Hermes 3 405B Free', model: 'nousresearch/hermes-3-llama-3.1-405b:free', tier: 'free', speedTag: 'Free · Deep' },
+  { name: 'OR GLM 4.5 Air Free', model: 'z-ai/glm-4.5-air:free', tier: 'free', speedTag: 'Free · Fast' },
+  { name: 'OR Gemini 2.5 Flash', model: 'google/gemini-2.5-flash', tier: 'fast', speedTag: 'Fast · Balanced' },
+  { name: 'OR Gemini 2.5 Flash Lite', model: 'google/gemini-2.5-flash-lite', tier: 'fast', speedTag: 'Ultra-Fast' },
+  { name: 'OR GPT-4o Mini', model: 'openai/gpt-4o-mini', tier: 'fast', speedTag: 'Fast · Reliable' },
+  { name: 'OR GPT-4.1 Mini', model: 'openai/gpt-4.1-mini', tier: 'fast', speedTag: 'Fast · Smart' },
+  { name: 'OR GPT-4.1 Nano', model: 'openai/gpt-4.1-nano', tier: 'fast', speedTag: 'Ultra-Fast' },
+  { name: 'OR Claude 3.5 Haiku', model: 'anthropic/claude-3.5-haiku', tier: 'fast', speedTag: 'Fast · Human' },
+  { name: 'OR Claude 3.7 Sonnet', model: 'anthropic/claude-3.7-sonnet', tier: 'fast', speedTag: 'Smart · Crisp' },
+  { name: 'OR DeepSeek V3', model: 'deepseek/deepseek-chat-v3-0324', tier: 'fast', speedTag: 'Fast · Low-Cost' },
+  { name: 'OR DeepSeek R1', model: 'deepseek/deepseek-r1', tier: 'fast', speedTag: 'Reasoning' },
+  { name: 'OR Llama 3.3 70B', model: 'meta-llama/llama-3.3-70b-instruct', tier: 'fast', speedTag: 'Fast · Open' },
+  { name: 'OR Llama 4 Scout', model: 'meta-llama/llama-4-scout', tier: 'fast', speedTag: 'Ultra-Fast' },
+  { name: 'OR Llama 4 Maverick', model: 'meta-llama/llama-4-maverick', tier: 'fast', speedTag: 'Fast · Strong' },
+  { name: 'OR Qwen Turbo', model: 'qwen/qwen-turbo', tier: 'fast', speedTag: 'Ultra-Fast' },
+  { name: 'OR Qwen 2.5 72B', model: 'qwen/qwen-2.5-72b-instruct', tier: 'fast', speedTag: 'Multilingual' },
+  { name: 'OR Mistral Small 3.1', model: 'mistralai/mistral-small-3.1-24b-instruct', tier: 'fast', speedTag: 'Fast · Compact' },
+  { name: 'OR Grok 3 Mini Beta', model: 'x-ai/grok-3-mini-beta', tier: 'fast', speedTag: 'Fast · Witty' },
+];
+
+export const OPENROUTER_FREE_FALLBACK_MODELS: string[] = [
+  'openrouter/free',
+  'meta-llama/llama-3.3-70b-instruct:free',
+  'google/gemma-3-27b-it:free',
+  'deepseek/deepseek-chat-v3-0324:free',
+  'qwen/qwen3-32b:free',
+  'mistralai/mistral-small-3.1-24b-instruct:free',
+  'google/gemma-3-12b-it:free',
+  'nvidia/nemotron-nano-9b-v2:free',
+];
+
+const modelCooldowns = new Map<string, { until: number; reason: string }>();
+
+function cooldownKey(apiKey: string, model: string): string {
+  const keyTag = apiKey.length > 8 ? apiKey.slice(-8) : apiKey;
+  return `${keyTag}::${model.toLowerCase()}`;
+}
+
+function isModelCoolingDown(apiKey: string, model: string): boolean {
+  const entry = modelCooldowns.get(cooldownKey(apiKey, model));
+  if (!entry) return false;
+  if (entry.until <= Date.now()) {
+    modelCooldowns.delete(cooldownKey(apiKey, model));
+    return false;
+  }
+  return true;
+}
+
+function markModelCooldown(apiKey: string, model: string, durationMs: number, reason: string): void {
+  if (modelCooldowns.size > 500) {
+    const now = Date.now();
+    for (const [k, v] of modelCooldowns) {
+      if (v.until <= now) modelCooldowns.delete(k);
+    }
+  }
+  modelCooldowns.set(cooldownKey(apiKey, model), {
+    until: Date.now() + durationMs,
+    reason,
+  });
+}
+
+function parseAffordableMaxTokens(errText: string): number | null {
+  const m =
+    errText.match(/can only afford\s+(\d+)/i) ||
+    errText.match(/afford up to\s+(\d+)\s+tokens/i) ||
+    errText.match(/maximum allowed.*?(\d+)\s+tokens/i);
+  if (!m) return null;
+  const n = Number(m[1]);
+  return Number.isFinite(n) && n > 0 ? n : null;
+}
+
+function isCreditOrQuotaError(status: number, errText: string): boolean {
+  if (status === 402) return true;
+  const lower = errText.toLowerCase();
+  return (
+    lower.includes('credit') ||
+    lower.includes('insufficient') ||
+    lower.includes('can only afford') ||
+    lower.includes('exceeded') ||
+    lower.includes('billing') ||
+    lower.includes('balance')
+  );
+}
+
+function buildOpenRouterModelsToTry(primaryModel: string, defaultModel: string): string[] {
+  const candidates: string[] = [primaryModel, defaultModel];
+  for (const m of [primaryModel, defaultModel]) {
+    const trimmed = m.trim();
+    if (trimmed && trimmed.includes('/') && !trimmed.endsWith(':free') && trimmed !== 'openrouter/free' && trimmed !== 'openrouter/auto') {
+      candidates.push(`${trimmed}:free`);
+    }
+  }
+  candidates.push(...OPENROUTER_FREE_FALLBACK_MODELS);
+  return Array.from(new Set(candidates.filter(Boolean)));
+}
+
+function orderModelsWithCooldownAwareness(apiKey: string, models: string[]): string[] {
+  const healthy: string[] = [];
+  const cooling: string[] = [];
+  for (const m of models) {
+    if (isModelCoolingDown(apiKey, m)) cooling.push(m);
+    else healthy.push(m);
+  }
+  return healthy.length > 0 ? [...healthy, ...cooling] : models;
+}
+
+export async function resolveSharedEncryptedKeyForType(
+  pool: Pool,
+  providerType: string
+): Promise<{ encryptedApiKey: string; plainApiKey: string; sourceName: string } | null> {
+  const res = await pool
+    .query<{ name: string; encrypted_api_key: string }>(
+      `SELECT name, encrypted_api_key
+       FROM ai_providers
+       WHERE provider_type = $1 AND encrypted_api_key <> ''
+       ORDER BY enabled DESC, priority ASC, updated_at DESC NULLS LAST
+       LIMIT 6`,
+      [providerType]
+    )
+    .catch(() => ({ rows: [] as Array<{ name: string; encrypted_api_key: string }> }));
+
+  for (const row of res.rows) {
+    try {
+      const plain = decryptWorkerSecret(row.encrypted_api_key);
+      if (plain) {
+        return { encryptedApiKey: row.encrypted_api_key, plainApiKey: plain, sourceName: row.name };
+      }
+    } catch {
+      // ignore undecryptable legacy row
+    }
+  }
+  const envKey = resolveEnvApiKeyForProvider(providerType);
+  if (envKey) {
+    return {
+      encryptedApiKey: encryptWorkerSecret(envKey),
+      plainApiKey: envKey,
+      sourceName: `${providerType.toUpperCase()} env key`,
+    };
+  }
+  return null;
+}
+
+function resolveApiKeyCandidatesForRow(
+  row: { provider_type: string; encrypted_api_key: string },
+  allRows: Array<{ provider_type: string; encrypted_api_key: string }>
+): string[] {
+  const keys: string[] = [];
+  const seen = new Set<string>();
+  const addKey = (raw: string) => {
+    const trimmed = raw.trim();
+    if (trimmed && !seen.has(trimmed)) {
+      seen.add(trimmed);
+      keys.push(trimmed);
+    }
+  };
+  if (row.encrypted_api_key) {
+    try {
+      addKey(decryptWorkerSecret(row.encrypted_api_key));
+    } catch {
+      // ignore
+    }
+  }
+  for (const other of allRows) {
+    if (other.provider_type !== row.provider_type || !other.encrypted_api_key) continue;
+    try {
+      addKey(decryptWorkerSecret(other.encrypted_api_key));
+    } catch {
+      // ignore
+    }
+  }
+  const envKey = resolveEnvApiKeyForProvider(row.provider_type);
+  if (envKey) addKey(envKey);
+  return keys;
+}
+
 function isPrivateIp(ip: string): boolean {
   if (net.isIPv4(ip)) {
     const p = ip.split('.').map(Number);
@@ -105,6 +302,8 @@ export function resolveEnvApiKeyForProvider(providerType: string): string {
       return cleanEnv('DEEPSEEK_API_KEY');
     case 'gemini':
       return cleanEnv('GEMINI_API_KEY');
+    case 'together':
+      return cleanEnv('TOGETHER_API_KEY');
     default:
       return '';
   }
@@ -201,6 +400,7 @@ export async function testSingleAiProvider(params: {
   model: string;
   reply?: string;
   error?: string;
+  freeFallbackVerified?: boolean;
 }> {
   const startedAt = Date.now();
   await assertSafeAiProviderUrl(params.baseUrl);
@@ -211,8 +411,8 @@ export async function testSingleAiProvider(params: {
   const testPrompt =
     params.prompt?.trim() || 'Confirm you are online and state your model name in one brief sentence.';
 
-  try {
-    const res = await fetch(chatCompletionsUrl, {
+  const callChat = async (model: string, maxTokens: number) =>
+    fetch(chatCompletionsUrl, {
       method: 'POST',
       headers: {
         'Content-Type': 'application/json',
@@ -221,12 +421,23 @@ export async function testSingleAiProvider(params: {
         'X-Title': 'Ultimate Bot',
       },
       body: JSON.stringify({
-        model: params.defaultModel,
+        model,
         messages: [{ role: 'user', content: testPrompt }],
-        max_tokens: 180,
+        max_tokens: maxTokens,
       }),
       signal: AbortSignal.timeout(20_000),
     });
+
+  try {
+    let res = await callChat(params.defaultModel, 64);
+
+    if (res.status === 402) {
+      const errText = await res.clone().text().catch(() => '');
+      const affordable = parseAffordableMaxTokens(errText);
+      if (affordable && affordable >= 20) {
+        res = await callChat(params.defaultModel, Math.min(48, affordable - 4));
+      }
+    }
 
     const latencyMs = Date.now() - startedAt;
     if (!res.ok) {
@@ -240,6 +451,37 @@ export async function testSingleAiProvider(params: {
       } catch {
         // keep raw snippet
       }
+
+      if (res.status === 402 && params.providerType.toLowerCase() === 'openrouter') {
+        const freeProbeModel = params.defaultModel.includes('/') && !params.defaultModel.endsWith(':free')
+          ? `${params.defaultModel}:free`
+          : 'openrouter/free';
+        for (const probeModel of Array.from(new Set([freeProbeModel, 'openrouter/free', 'meta-llama/llama-3.3-70b-instruct:free']))) {
+          try {
+            const freeRes = await callChat(probeModel, 48);
+            if (freeRes.ok) {
+              const freeJson = (await freeRes.json()) as {
+                model?: string;
+                choices?: Array<{ message?: { content?: string } }>;
+              };
+              const freeReply = freeJson.choices?.[0]?.message?.content?.trim();
+              if (freeReply) {
+                return {
+                  ok: false,
+                  status: res.status,
+                  latencyMs: Date.now() - startedAt,
+                  model: params.defaultModel,
+                  freeFallbackVerified: true,
+                  error: `Paid model hit credit limit (HTTP 402), BUT your OpenRouter key STILL WORKS on free models (verified ${freeJson.model || probeModel}). WhatsApp auto-failover is active, or switch this worker to a :free model.`,
+                };
+              }
+            }
+          } catch {
+            // try next free probe
+          }
+        }
+      }
+
       return {
         ok: false,
         status: res.status,
@@ -966,7 +1208,7 @@ async function learnContactInsightsAsync(
           apiKey = '';
         }
       }
-      if (!apiKey) apiKey = resolveEnvApiKeyForProvider(params.provider.provider_type);
+      if (!apiKey) apiKey = await resolveProviderKeyByType(pool, params.provider.provider_type);
       if (apiKey) {
         const normalizedBase = params.provider.base_url.replace(/\/+$/, '');
         const url = normalizedBase.endsWith('/chat/completions')
@@ -976,6 +1218,12 @@ async function learnContactInsightsAsync(
 {"displayName": string|null, "likes": string[], "dislikes": string[], "facts": string[], "personalityNotes": string|null, "relationshipVibe": string|null, "dayMood": "great"|"good"|"neutral"|"stressed"|"rough"|"masked_pain", "emotionalState": string, "maskedPain": boolean, "maskedNote": string|null}
 Keep arrays concise (0-3 short items). Only include clear facts/preferences actually expressed.`;
 
+        const learnModel =
+          params.provider.provider_type === 'openrouter' &&
+          isModelCoolingDown(apiKey, params.provider.default_model)
+            ? 'openrouter/free'
+            : params.provider.default_model;
+
         const res = await fetch(url, {
           method: 'POST',
           headers: {
@@ -983,7 +1231,7 @@ Keep arrays concise (0-3 short items). Only include clear facts/preferences actu
             Authorization: `Bearer ${apiKey}`,
           },
           body: JSON.stringify({
-            model: params.provider.default_model,
+            model: learnModel,
             messages: [
               { role: 'system', content: extractPrompt },
               { role: 'user', content: params.userText.slice(0, 1200) },
@@ -1807,18 +2055,8 @@ export async function generateClientAiReply(
     }
 
     for (const p of candidates) {
-      let apiKey = '';
-      if (p.encrypted_api_key) {
-        try {
-          apiKey = decryptWorkerSecret(p.encrypted_api_key);
-        } catch {
-          apiKey = '';
-        }
-      }
-      if (!apiKey) {
-        apiKey = resolveEnvApiKeyForProvider(p.provider_type);
-      }
-      if (!apiKey) {
+      const apiKeys = resolveApiKeyCandidatesForRow(p, ordered);
+      if (apiKeys.length === 0) {
         failureDetails.push(`${p.name}: missing API key`);
         continue;
       }
@@ -1832,15 +2070,10 @@ export async function generateClientAiReply(
           ? cfg.model_id
           : p.default_model;
 
-      const modelsToTry = Array.from(
-        new Set(
-          [
-            primaryModel,
-            p.default_model,
-            p.provider_type === 'openrouter' ? 'openrouter/auto' : '',
-          ].filter(Boolean)
-        )
-      );
+      const rawModels =
+        p.provider_type === 'openrouter'
+          ? buildOpenRouterModelsToTry(primaryModel, p.default_model)
+          : Array.from(new Set([primaryModel, p.default_model].filter(Boolean)));
 
       const normalizedBase = p.base_url.replace(/\/+$/, '');
       const chatCompletionsUrl = normalizedBase.endsWith('/chat/completions')
@@ -1850,22 +2083,14 @@ export async function generateClientAiReply(
       const desiredMaxTokens =
         cfg.response_length === 'concise' ? 320 : cfg.response_length === 'detailed' ? 950 : 600;
 
-      for (const model of modelsToTry) {
-        try {
-          let res = await fetch(chatCompletionsUrl, {
-            method: 'POST',
-            headers: {
-              'Content-Type': 'application/json',
-              Authorization: `Bearer ${apiKey}`,
-              'HTTP-Referer': publicAppUrl,
-              'X-Title': 'Ultimate Bot',
-            },
-            body: JSON.stringify({ model, messages, max_tokens: desiredMaxTokens }),
-            signal: AbortSignal.timeout(25_000),
-          });
+      for (const apiKey of apiKeys) {
+        const modelsToTry = orderModelsWithCooldownAwareness(apiKey, rawModels);
+        let keyInvalid = false;
 
-          if (hasMedia && (res.status === 400 || res.status === 422)) {
-            res = await fetch(chatCompletionsUrl, {
+        for (const model of modelsToTry) {
+          try {
+            let activeMessages = messages;
+            let res = await fetch(chatCompletionsUrl, {
               method: 'POST',
               headers: {
                 'Content-Type': 'application/json',
@@ -1873,161 +2098,147 @@ export async function generateClientAiReply(
                 'HTTP-Referer': publicAppUrl,
                 'X-Title': 'Ultimate Bot',
               },
-              body: JSON.stringify({ model, messages: textOnlyMessages, max_tokens: desiredMaxTokens }),
+              body: JSON.stringify({ model, messages: activeMessages, max_tokens: desiredMaxTokens }),
               signal: AbortSignal.timeout(25_000),
             });
-          }
 
-          if (res.status === 402) {
-            res = await fetch(chatCompletionsUrl, {
-              method: 'POST',
-              headers: {
-                'Content-Type': 'application/json',
-                Authorization: `Bearer ${apiKey}`,
-                'HTTP-Referer': publicAppUrl,
-                'X-Title': 'Ultimate Bot',
-              },
-              body: JSON.stringify({ model, messages: textOnlyMessages, max_tokens: 220 }),
-              signal: AbortSignal.timeout(25_000),
-            });
-          }
+            if (hasMedia && (res.status === 400 || res.status === 422)) {
+              activeMessages = textOnlyMessages;
+              res = await fetch(chatCompletionsUrl, {
+                method: 'POST',
+                headers: {
+                  'Content-Type': 'application/json',
+                  Authorization: `Bearer ${apiKey}`,
+                  'HTTP-Referer': publicAppUrl,
+                  'X-Title': 'Ultimate Bot',
+                },
+                body: JSON.stringify({ model, messages: textOnlyMessages, max_tokens: desiredMaxTokens }),
+                signal: AbortSignal.timeout(25_000),
+              });
+            }
 
-          if (!res.ok) {
-            const errText = await res.text().catch(() => '');
-            const reason = `HTTP ${res.status}: ${errText.slice(0, 120)}`;
-            failureDetails.push(`${p.name}(${model}): ${reason}`);
-            console.warn(`[Worker AI] Provider ${p.name} (${model}) returned ${reason}`);
-            if (res.status === 401 || res.status === 403) break;
-            continue;
-          }
+            if (res.status === 402) {
+              const err402 = await res.clone().text().catch(() => '');
+              const affordable = parseAffordableMaxTokens(err402);
+              if (affordable && affordable >= 48) {
+                const clampedMax = Math.max(48, Math.min(200, affordable - 16));
+                res = await fetch(chatCompletionsUrl, {
+                  method: 'POST',
+                  headers: {
+                    'Content-Type': 'application/json',
+                    Authorization: `Bearer ${apiKey}`,
+                    'HTTP-Referer': publicAppUrl,
+                    'X-Title': 'Ultimate Bot',
+                  },
+                  body: JSON.stringify({ model, messages: textOnlyMessages, max_tokens: clampedMax }),
+                  signal: AbortSignal.timeout(25_000),
+                });
+              } else if (desiredMaxTokens > 220) {
+                res = await fetch(chatCompletionsUrl, {
+                  method: 'POST',
+                  headers: {
+                    'Content-Type': 'application/json',
+                    Authorization: `Bearer ${apiKey}`,
+                    'HTTP-Referer': publicAppUrl,
+                    'X-Title': 'Ultimate Bot',
+                  },
+                  body: JSON.stringify({ model, messages: textOnlyMessages, max_tokens: 180 }),
+                  signal: AbortSignal.timeout(25_000),
+                });
+              }
+            }
 
-          const json = (await res.json()) as {
-            choices?: Array<{ message?: { content?: unknown }; text?: unknown }>;
-            usage?: { prompt_tokens?: number; completion_tokens?: number; total_tokens?: number };
-          };
-          let reply = extractChoiceText(json.choices?.[0]);
-          if (!reply) {
-            failureDetails.push(`${p.name}(${model}): empty content`);
-            continue;
-          }
+            if (!res.ok) {
+              const errText = await res.text().catch(() => '');
+              const reason = `HTTP ${res.status}: ${errText.slice(0, 140)}`;
+              failureDetails.push(`${p.name}(${model}): ${reason}`);
+              console.warn(`[Worker AI] Provider ${p.name} (${model}) returned ${reason}`);
+              if (res.status === 401 || res.status === 403) {
+                keyInvalid = true;
+                break;
+              }
+              if (isCreditOrQuotaError(res.status, errText)) {
+                markModelCooldown(apiKey, model, 15 * 60_000, 'credit_limit');
+              } else if (res.status === 429) {
+                markModelCooldown(apiKey, model, 45_000, 'rate_limit');
+              } else if (res.status === 404) {
+                markModelCooldown(apiKey, model, 30 * 60_000, 'model_not_found');
+              }
+              continue;
+            }
 
-          if (!isRecapCommand && isSilentModelOutput(reply)) {
-            // Retry once with an explicit anti-silence directive so replies never drop silently
-            const retryMessages = [
-              ...textOnlyMessages,
-              {
-                role: 'system' as const,
-                content:
-                  'CRITICAL OVERRIDE: Answer the user naturally right now as a real person texting on WhatsApp. Never stay silent.',
-              },
-            ];
-            const retryRes = await fetch(chatCompletionsUrl, {
-              method: 'POST',
-              headers: {
-                'Content-Type': 'application/json',
-                Authorization: `Bearer ${apiKey}`,
-                'HTTP-Referer': publicAppUrl,
-                'X-Title': 'Ultimate Bot',
-              },
-              body: JSON.stringify({ model, messages: retryMessages, max_tokens: Math.min(desiredMaxTokens, 450) }),
-              signal: AbortSignal.timeout(20_000),
-            }).catch(() => null);
-            if (retryRes?.ok) {
-              const retryJson = (await retryRes.json().catch(() => null)) as {
-                choices?: Array<{ message?: { content?: unknown }; text?: unknown }>;
-              } | null;
-              const retried = extractChoiceText(retryJson?.choices?.[0]);
-              if (retried && !isSilentModelOutput(retried)) {
-                reply = retried;
+            const json = (await res.json()) as {
+              model?: string;
+              choices?: Array<{ message?: { content?: unknown }; text?: unknown }>;
+              usage?: { prompt_tokens?: number; completion_tokens?: number; total_tokens?: number };
+            };
+            let reply = extractChoiceText(json.choices?.[0]);
+            if (!reply) {
+              failureDetails.push(`${p.name}(${model}): empty content`);
+              continue;
+            }
+
+            if (!isRecapCommand && isSilentModelOutput(reply)) {
+              const retryMessages = [
+                ...textOnlyMessages,
+                {
+                  role: 'system' as const,
+                  content:
+                    'CRITICAL OVERRIDE: Answer the user naturally right now as a real person texting on WhatsApp. Never stay silent.',
+                },
+              ];
+              const retryRes = await fetch(chatCompletionsUrl, {
+                method: 'POST',
+                headers: {
+                  'Content-Type': 'application/json',
+                  Authorization: `Bearer ${apiKey}`,
+                  'HTTP-Referer': publicAppUrl,
+                  'X-Title': 'Ultimate Bot',
+                },
+                body: JSON.stringify({ model, messages: retryMessages, max_tokens: Math.min(desiredMaxTokens, 450) }),
+                signal: AbortSignal.timeout(20_000),
+              }).catch(() => null);
+              if (retryRes?.ok) {
+                const retryJson = (await retryRes.json().catch(() => null)) as {
+                  choices?: Array<{ message?: { content?: unknown }; text?: unknown }>;
+                } | null;
+                const retried = extractChoiceText(retryJson?.choices?.[0]);
+                if (retried && !isSilentModelOutput(retried)) {
+                  reply = retried;
+                } else {
+                  failureDetails.push(`${p.name}(${model}): empty/suppressed output`);
+                  continue;
+                }
               } else {
                 failureDetails.push(`${p.name}(${model}): empty/suppressed output`);
                 continue;
               }
-            } else {
-              failureDetails.push(`${p.name}(${model}): empty/suppressed output`);
-              continue;
             }
-          }
 
-          if (aiMentioned && !reply.includes(publicAppUrl)) {
-            reply = `${reply}\n\nPowered by *${cfg.bot_name}* on Ultimate Bot (${publicAppUrl}).`;
-          }
-          if (cfg.signature && !reply.endsWith(cfg.signature)) {
-            reply = `${reply}\n\n${cfg.signature}`;
-          }
-
-          if (json.usage) {
-            await pool
-              .query(
-                `INSERT INTO ai_usage (user_id, provider_id, model_id, prompt_tokens, completion_tokens, total_tokens)
-                 VALUES ($1, $2, $3, $4, $5, $6)`,
-                [
-                  params.userId,
-                  p.id,
-                  model,
-                  json.usage.prompt_tokens ?? 0,
-                  json.usage.completion_tokens ?? 0,
-                  json.usage.total_tokens ?? 0,
-                ]
-              )
-              .catch(() => {});
-          }
-
-          if (!isGroup && !isRecapCommand) {
-            void learnContactInsightsAsync(pool, {
-              userId: params.userId,
-              sessionId: params.sessionId,
-              remoteJid: params.remoteJid,
-              userText: raw,
-              isFirstContact: history.length === 0,
-              alreadyIncremented: prePersistedInteraction,
-              emotion: emotionAnalysis,
-              behavior: behaviorCfg,
-              provider: p,
-            }).catch(() => {});
-          }
-
-          return reply;
-        } catch (err) {
-          const msg = err instanceof Error ? err.message : String(err);
-          failureDetails.push(`${p.name}(${model}): ${msg.slice(0, 100)}`);
-          console.warn(`[Worker AI] Provider ${p.name} (${model}) error:`, msg);
-          continue;
-        }
-      }
-    }
-  } else {
-    failureDetails.push('No enabled rows in ai_providers');
-  }
-
-  const geminiKey = cleanEnv('GEMINI_API_KEY');
-  if (geminiKey) {
-    try {
-      const res = await fetch('https://generativelanguage.googleapis.com/v1beta/openai/chat/completions', {
-        method: 'POST',
-        headers: {
-          'Content-Type': 'application/json',
-          Authorization: `Bearer ${geminiKey}`,
-        },
-        body: JSON.stringify({ model: 'gemini-2.5-flash', messages, max_tokens: 600 }),
-        signal: AbortSignal.timeout(25_000),
-      });
-      if (res.ok) {
-        const json = (await res.json()) as {
-          choices?: Array<{ message?: { content?: unknown }; text?: unknown }>;
-        };
-        let reply = extractChoiceText(json.choices?.[0]);
-        if (reply) {
-          if (!isRecapCommand && isSilentModelOutput(reply)) {
-            reply = '';
-          }
-          if (reply) {
             if (aiMentioned && !reply.includes(publicAppUrl)) {
               reply = `${reply}\n\nPowered by *${cfg.bot_name}* on Ultimate Bot (${publicAppUrl}).`;
             }
             if (cfg.signature && !reply.endsWith(cfg.signature)) {
               reply = `${reply}\n\n${cfg.signature}`;
             }
+
+            if (json.usage) {
+              await pool
+                .query(
+                  `INSERT INTO ai_usage (user_id, provider_id, model_id, prompt_tokens, completion_tokens, total_tokens)
+                   VALUES ($1, $2, $3, $4, $5, $6)`,
+                  [
+                    params.userId,
+                    p.id,
+                    json.model || model,
+                    json.usage.prompt_tokens ?? 0,
+                    json.usage.completion_tokens ?? 0,
+                    json.usage.total_tokens ?? 0,
+                  ]
+                )
+                .catch(() => {});
+            }
+
             if (!isGroup && !isRecapCommand) {
               void learnContactInsightsAsync(pool, {
                 userId: params.userId,
@@ -2038,16 +2249,75 @@ export async function generateClientAiReply(
                 alreadyIncremented: prePersistedInteraction,
                 emotion: emotionAnalysis,
                 behavior: behaviorCfg,
+                provider: p,
               }).catch(() => {});
             }
+
             return reply;
+          } catch (err) {
+            const msg = err instanceof Error ? err.message : String(err);
+            failureDetails.push(`${p.name}(${model}): ${msg.slice(0, 100)}`);
+            console.warn(`[Worker AI] Provider ${p.name} (${model}) error:`, msg);
+            continue;
           }
         }
-      } else {
-        failureDetails.push(`GEMINI_API_KEY HTTP ${res.status}`);
+        if (keyInvalid) continue;
       }
-    } catch (err) {
-      failureDetails.push(`GEMINI_API_KEY: ${err instanceof Error ? err.message : 'failed'}`);
+    }
+  } else {
+    failureDetails.push('No enabled rows in ai_providers');
+  }
+
+  const geminiKey = cleanEnv('GEMINI_API_KEY');
+  if (geminiKey) {
+    for (const geminiModel of ['gemini-4-hydrogen', 'gemini-3.1-flash-lite']) {
+      try {
+        const res = await fetch('https://generativelanguage.googleapis.com/v1beta/openai/chat/completions', {
+          method: 'POST',
+          headers: {
+            'Content-Type': 'application/json',
+            Authorization: `Bearer ${geminiKey}`,
+          },
+          body: JSON.stringify({ model: geminiModel, messages, max_tokens: 600 }),
+          signal: AbortSignal.timeout(25_000),
+        });
+        if (res.ok) {
+          const json = (await res.json()) as {
+            choices?: Array<{ message?: { content?: unknown }; text?: unknown }>;
+          };
+          let reply = extractChoiceText(json.choices?.[0]);
+          if (reply) {
+            if (!isRecapCommand && isSilentModelOutput(reply)) {
+              reply = '';
+            }
+            if (reply) {
+              if (aiMentioned && !reply.includes(publicAppUrl)) {
+                reply = `${reply}\n\nPowered by *${cfg.bot_name}* on Ultimate Bot (${publicAppUrl}).`;
+              }
+              if (cfg.signature && !reply.endsWith(cfg.signature)) {
+                reply = `${reply}\n\n${cfg.signature}`;
+              }
+              if (!isGroup && !isRecapCommand) {
+                void learnContactInsightsAsync(pool, {
+                  userId: params.userId,
+                  sessionId: params.sessionId,
+                  remoteJid: params.remoteJid,
+                  userText: raw,
+                  isFirstContact: history.length === 0,
+                  alreadyIncremented: prePersistedInteraction,
+                  emotion: emotionAnalysis,
+                  behavior: behaviorCfg,
+                }).catch(() => {});
+              }
+              return reply;
+            }
+          }
+        } else {
+          failureDetails.push(`GEMINI_API_KEY(${geminiModel}) HTTP ${res.status}`);
+        }
+      } catch (err) {
+        failureDetails.push(`GEMINI_API_KEY(${geminiModel}): ${err instanceof Error ? err.message : 'failed'}`);
+      }
     }
   }
 
@@ -2148,7 +2418,7 @@ export async function transcribeAudioBuffer(
     try {
       const cleanMime = mimeType.split(';')[0].trim() || 'audio/ogg';
       const res = await fetch(
-        `https://generativelanguage.googleapis.com/v1beta/models/gemini-2.5-flash:generateContent?key=${encodeURIComponent(geminiKey)}`,
+        `https://generativelanguage.googleapis.com/v1beta/models/gemini-3.5-transcribe:generateContent?key=${encodeURIComponent(geminiKey)}`,
         {
           method: 'POST',
           headers: { 'Content-Type': 'application/json' },
@@ -2253,7 +2523,7 @@ export async function generateOrEditImageBuffer(
   // 1. Gemini native image generation / editing
   const geminiKey = await resolveProviderKeyByType(pool, 'gemini');
   if (geminiKey) {
-    const geminiModels = ['gemini-2.5-flash-image', 'gemini-2.0-flash-exp-image-generation'];
+    const geminiModels = ['gemini-3.1-flash-lite-image', 'gemini-nano-banana-2.1'];
     for (const model of geminiModels) {
       try {
         const parts: Array<Record<string, unknown>> = [{ text: cleanPrompt }];
@@ -2694,86 +2964,125 @@ export async function runBotDryRunTest(
   const messages = [{ role: 'system' as const, content: systemContent }, { role: 'user' as const, content: raw }];
 
   for (const p of candidates) {
-    const model =
+    const primaryModel =
       (preferredProviderId === p.id || (p.provider_type === 'openrouter' && Boolean(cfg.model_id?.includes('/')))) &&
       cfg.model_id &&
       cfg.model_id !== 'auto'
         ? cfg.model_id
         : p.default_model;
-    const t0 = Date.now();
-    let apiKey = '';
-    if (p.encrypted_api_key) {
-      try {
-        apiKey = decryptWorkerSecret(p.encrypted_api_key);
-      } catch {
-        apiKey = '';
-      }
-    }
-    if (!apiKey) {
-      apiKey = resolveEnvApiKeyForProvider(p.provider_type);
-    }
-    if (!apiKey) {
-      attempts.push({ name: p.name, model, ok: false, latencyMs: 0, error: 'Missing API key' });
+
+    const apiKeys = resolveApiKeyCandidatesForRow(p, providersRes.rows);
+    if (apiKeys.length === 0) {
+      attempts.push({ name: p.name, model: primaryModel, ok: false, latencyMs: 0, error: 'Missing API key' });
       continue;
     }
 
-    try {
-      await assertSafeAiProviderUrl(p.base_url);
-      const normalizedBase = p.base_url.trim().replace(/\/+$/, '');
-      const chatCompletionsUrl = normalizedBase.endsWith('/chat/completions')
-        ? normalizedBase
-        : `${normalizedBase}/chat/completions`;
-      const res = await fetch(chatCompletionsUrl, {
-        method: 'POST',
-        headers: {
-          'Content-Type': 'application/json',
-          Authorization: `Bearer ${apiKey}`,
-          'HTTP-Referer': publicAppUrl,
-          'X-Title': 'Ultimate Bot',
-        },
-        body: JSON.stringify({ model, messages, max_tokens: 400 }),
-        signal: AbortSignal.timeout(25_000),
-      });
-      const stepMs = Date.now() - t0;
-      if (!res.ok) {
-        const errText = await res.text().catch(() => '');
-        attempts.push({
-          name: p.name,
-          model,
-          ok: false,
-          latencyMs: stepMs,
-          error: `HTTP ${res.status}: ${errText.slice(0, 140)}`,
-        });
-        continue;
+    const rawModels =
+      p.provider_type === 'openrouter'
+        ? buildOpenRouterModelsToTry(primaryModel, p.default_model)
+        : Array.from(new Set([primaryModel, p.default_model].filter(Boolean)));
+
+    let succeededReply: {
+      reply: string;
+      model: string;
+    } | null = null;
+
+    for (const apiKey of apiKeys) {
+      const modelsToTry = orderModelsWithCooldownAwareness(apiKey, rawModels);
+      for (const model of modelsToTry) {
+        const t0 = Date.now();
+        try {
+          await assertSafeAiProviderUrl(p.base_url);
+          const normalizedBase = p.base_url.trim().replace(/\/+$/, '');
+          const chatCompletionsUrl = normalizedBase.endsWith('/chat/completions')
+            ? normalizedBase
+            : `${normalizedBase}/chat/completions`;
+          let res = await fetch(chatCompletionsUrl, {
+            method: 'POST',
+            headers: {
+              'Content-Type': 'application/json',
+              Authorization: `Bearer ${apiKey}`,
+              'HTTP-Referer': publicAppUrl,
+              'X-Title': 'Ultimate Bot',
+            },
+            body: JSON.stringify({ model, messages, max_tokens: 400 }),
+            signal: AbortSignal.timeout(25_000),
+          });
+          if (res.status === 402) {
+            const err402 = await res.clone().text().catch(() => '');
+            const affordable = parseAffordableMaxTokens(err402);
+            if (affordable && affordable >= 48) {
+              res = await fetch(chatCompletionsUrl, {
+                method: 'POST',
+                headers: {
+                  'Content-Type': 'application/json',
+                  Authorization: `Bearer ${apiKey}`,
+                  'HTTP-Referer': publicAppUrl,
+                  'X-Title': 'Ultimate Bot',
+                },
+                body: JSON.stringify({ model, messages, max_tokens: Math.max(48, Math.min(200, affordable - 16)) }),
+                signal: AbortSignal.timeout(25_000),
+              });
+            }
+          }
+          const stepMs = Date.now() - t0;
+          if (!res.ok) {
+            const errText = await res.text().catch(() => '');
+            if (isCreditOrQuotaError(res.status, errText)) {
+              markModelCooldown(apiKey, model, 15 * 60_000, 'credit_limit');
+            } else if (res.status === 429) {
+              markModelCooldown(apiKey, model, 45_000, 'rate_limit');
+            }
+            attempts.push({
+              name: p.name,
+              model,
+              ok: false,
+              latencyMs: stepMs,
+              error: `HTTP ${res.status}: ${errText.slice(0, 140)}`,
+            });
+            if (res.status === 401 || res.status === 403) break;
+            continue;
+          }
+          const json = (await res.json()) as {
+            model?: string;
+            choices?: Array<{ message?: { content?: unknown }; text?: unknown }>;
+          };
+          let reply = extractChoiceText(json.choices?.[0]);
+          if (!reply) {
+            attempts.push({ name: p.name, model, ok: false, latencyMs: stepMs, error: 'Empty response' });
+            continue;
+          }
+          if (cfg.signature && !reply.endsWith(cfg.signature)) {
+            reply = `${reply}\n\n${cfg.signature}`;
+          }
+          const usedModel = json.model || model;
+          attempts.push({ name: p.name, model: usedModel, ok: true, latencyMs: stepMs });
+          succeededReply = { reply, model: usedModel };
+          break;
+        } catch (err) {
+          attempts.push({
+            name: p.name,
+            model,
+            ok: false,
+            latencyMs: Date.now() - t0,
+            error: err instanceof Error ? err.message : 'Request failed',
+          });
+        }
       }
-      const json = (await res.json()) as { choices?: Array<{ message?: { content?: unknown }; text?: unknown }> };
-      let reply = extractChoiceText(json.choices?.[0]);
-      if (!reply) {
-        attempts.push({ name: p.name, model, ok: false, latencyMs: stepMs, error: 'Empty response' });
-        continue;
-      }
-      if (cfg.signature && !reply.endsWith(cfg.signature)) {
-        reply = `${reply}\n\n${cfg.signature}`;
-      }
-      attempts.push({ name: p.name, model, ok: true, latencyMs: stepMs });
+      if (succeededReply) break;
+    }
+
+    if (succeededReply) {
       return {
         ok: true,
         mode: 'ai',
-        reply,
+        reply: succeededReply.reply,
         providerName: p.name,
-        model,
+        model: succeededReply.model,
         latencyMs: Date.now() - startedAt,
         warning,
         attempts,
       };
-    } catch (err) {
-      attempts.push({
-        name: p.name,
-        model,
-        ok: false,
-        latencyMs: Date.now() - t0,
-        error: err instanceof Error ? err.message : 'Request failed',
-      });
     }
   }
 
