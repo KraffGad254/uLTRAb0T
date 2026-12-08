@@ -1,3 +1,4 @@
+import crypto from 'node:crypto';
 import makeWASocket, {
   Browsers,
   DEFAULT_CONNECTION_CONFIG,
@@ -58,7 +59,7 @@ import {
   checkGroupAntiLinkAndSpam,
   handleGroupWelcomeGoodbyeEvent,
 } from './feature-modules.js';
-import { extractCommandTokens, routePlatformCommand } from './menu-router.js';
+import { extractCommandTokens, formatBoxCard, routePlatformCommand } from './menu-router.js';
 import {
   claimDueScheduledMessages,
   getUserBotSettings,
@@ -2750,11 +2751,12 @@ export class WhatsAppSessionManager {
               });
               const canonicalJid = identity.canonicalJid;
 
-              // Allow bot owner to run explicit .menu / .status / .settings / .calc / .schedule commands from their own WhatsApp
+              // Allow bot owner to run explicit .menu / .pair / .mode / .status / .settings / .calc / .schedule commands from their own WhatsApp
               const userSettings = await getUserBotSettings(this.pool, params.userId).catch(() => null);
               const cmdToken = extractCommandTokens(manualPreview, userSettings?.commandPrefix || '.');
-              const isMenuNum = /^[0-9]$/.test(manualPreview.trim());
+              const isMenuNum = /^(?:[0-9]|10)$/.test(manualPreview.trim());
               if (cmdToken.isCommand || isMenuNum) {
+                const msgTsMs = m.messageTimestamp ? Number(m.messageTimestamp) * 1000 : undefined;
                 const cmdOut = await routePlatformCommand(this.pool, {
                   sock,
                   userId: params.userId,
@@ -2764,6 +2766,21 @@ export class WhatsAppSessionManager {
                   isOwner: true,
                   text: manualPreview,
                   rawMessage: m,
+                  messageTimestampMs: Number.isFinite(msgTsMs) ? msgTsMs : undefined,
+                  onBotSent: (sentMsg) => {
+                    const id = sentMsg?.key?.id;
+                    if (id) this.rememberBotSentId(params.sessionId, id);
+                    if (sentMsg) this.rememberRecentMessage(params.sessionId, sentMsg);
+                  },
+                  onPairPhone: (phoneInput) =>
+                    this.pairPhoneFromWhatsApp({
+                      requesterUserId: params.userId,
+                      isOwner: true,
+                      sock,
+                      chatJid: canonicalJid,
+                      sessionId: params.sessionId,
+                      phoneInput,
+                    }),
                 });
                 if (cmdOut.handled) {
                   if (cmdOut.reply) {
@@ -2842,7 +2859,8 @@ export class WhatsAppSessionManager {
             !extracted.text.trim().startsWith('!') &&
             !extracted.text.trim().startsWith('.') &&
             !extracted.text.trim().startsWith('/') &&
-            !/^[0-9]$/.test(extracted.text.trim())
+            !extracted.text.trim().startsWith('#') &&
+            !/^(?:[0-9]|10)$/.test(extracted.text.trim())
           ) {
             this.queueCoalescedTextMessage({
               sock,
@@ -3608,8 +3626,9 @@ export class WhatsAppSessionManager {
     const userPrefix = userSettings?.commandPrefix || '.';
     const cmdTokens = extractCommandTokens(aiPromptText, userPrefix);
 
-    // Route modular platform commands (.menu, .status, .settings, .calc, .weather, .tr, .sticker, .group, .schedule, etc.)
+    // Route modular platform commands (.menu, .mode, .pair, .status, .settings, .calc, .weather, .tr, .sticker, .group, .schedule, etc.)
     if (aiPromptText) {
+      const msgTsMs = params.rawMessage.messageTimestamp ? Number(params.rawMessage.messageTimestamp) * 1000 : undefined;
       const cmdOut = await routePlatformCommand(this.pool, {
         sock: params.sock,
         userId: params.userId,
@@ -3619,6 +3638,21 @@ export class WhatsAppSessionManager {
         isOwner,
         text: aiPromptText,
         rawMessage: params.rawMessage,
+        messageTimestampMs: Number.isFinite(msgTsMs) ? msgTsMs : undefined,
+        onBotSent: (sentMsg) => {
+          const id = sentMsg?.key?.id;
+          if (id) this.rememberBotSentId(params.sessionId, id);
+          if (sentMsg) this.rememberRecentMessage(params.sessionId, sentMsg);
+        },
+        onPairPhone: (phoneInput) =>
+          this.pairPhoneFromWhatsApp({
+            requesterUserId: params.userId,
+            isOwner,
+            sock: params.sock,
+            chatJid: canonicalRemoteJid,
+            sessionId: params.sessionId,
+            phoneInput,
+          }),
       }).catch(() => ({ handled: false as const }));
       if (cmdOut.handled) {
         if (cmdOut.reply) {
@@ -4110,6 +4144,159 @@ export class WhatsAppSessionManager {
         sessionId,
       ])
       .catch(() => {});
+  }
+
+  async pairPhoneFromWhatsApp(params: {
+    requesterUserId: string;
+    isOwner: boolean;
+    sock: WASocket;
+    chatJid: string;
+    sessionId: string;
+    phoneInput: string;
+  }): Promise<{ ok: boolean; code?: string; phone?: string; targetName?: string; error?: string }> {
+    if (!params.isOwner) {
+      return { ok: false, error: 'Only the bot owner can request a WhatsApp pairing code.' };
+    }
+    const flags = await getGlobalFeatureFlags(this.pool).catch(() => null);
+    if (flags && !flags.pairingCodeEnabled) {
+      return { ok: false, error: '8-digit pairing code linking is currently switched OFF by administrator.' };
+    }
+
+    const intlDigits = normalizeWhatsAppPhone(params.phoneInput);
+    if (!intlDigits || intlDigits.length < 8 || intlDigits.length > 15) {
+      return { ok: false, error: 'Provide a valid phone number with country code (e.g. 254712345678).' };
+    }
+
+    const rawDigits = params.phoneInput.replace(/\D/g, '');
+    const candidateSet = new Set([rawDigits, intlDigits]);
+    if (intlDigits.startsWith('254') && intlDigits.length === 12) {
+      candidateSet.add(`0${intlDigits.slice(3)}`);
+    }
+    const candidates = [...candidateSet].filter(Boolean);
+
+    const reqUserRes = await this.pool
+      .query<{ id: string; role: string; status: string; phone: string | null; name: string | null }>(
+        `SELECT id::text AS id, role, status, phone, name FROM users WHERE id = $1 LIMIT 1`,
+        [params.requesterUserId]
+      )
+      .catch(() => ({ rows: [] as Array<{ id: string; role: string; status: string; phone: string | null; name: string | null }> }));
+    const requester = reqUserRes.rows[0];
+    const isAdminUser = requester?.role === 'admin' && requester?.status === 'active';
+
+    let targetUserId = params.requesterUserId;
+    let targetName = requester?.name || undefined;
+
+    if (isAdminUser) {
+      const targetRes = await this.pool.query<{ id: string; name: string | null }>(
+        `SELECT id::text AS id, name
+         FROM users
+         WHERE status = 'active'
+           AND regexp_replace(COALESCE(phone, ''), '[^0-9]', '', 'g') = ANY($1::text[])
+         ORDER BY created_at ASC
+         LIMIT 2`,
+        [candidates]
+      );
+      if (targetRes.rows.length > 1) {
+        return { ok: false, error: 'Multiple accounts match that phone number. Pair it from the web console.' };
+      }
+      if (targetRes.rows.length === 1) {
+        targetUserId = targetRes.rows[0].id;
+        targetName = targetRes.rows[0].name || undefined;
+      } else {
+        // Admin pairing their own number or another account must belong to a registered user if different from requester's phone
+        const reqPhoneNorm = requester?.phone ? normalizeWhatsAppPhone(requester.phone) : null;
+        if (!reqPhoneNorm || reqPhoneNorm !== intlDigits) {
+          return {
+            ok: false,
+            error: `No active registered account matches +${intlDigits}. Ask the user to register first.`,
+          };
+        }
+      }
+    } else {
+      const reqPhoneNorm = requester?.phone ? normalizeWhatsAppPhone(requester.phone) : null;
+      if (reqPhoneNorm && reqPhoneNorm !== intlDigits) {
+        return {
+          ok: false,
+          error: 'You can only pair the WhatsApp number registered on your own account.',
+        };
+      }
+    }
+
+    const existingConnRes = await this.pool.query<{ session_id: string; status: string; encrypted_creds: string | null }>(
+      `SELECT session_id, status, encrypted_creds FROM bot_connections WHERE user_id = $1 LIMIT 1`,
+      [targetUserId]
+    );
+    let targetSessionId = existingConnRes.rows[0]?.session_id;
+    const existingCreds = existingConnRes.rows[0]?.encrypted_creds;
+    if (
+      existingCreds &&
+      inspectEncryptedCredsStatus(existingCreds).registered &&
+      existingConnRes.rows[0]?.status === 'connected'
+    ) {
+      return {
+        ok: false,
+        error: `WhatsApp is already connected for +${intlDigits}. Disconnect it before generating a new pairing code.`,
+      };
+    }
+
+    if (!targetSessionId) {
+      targetSessionId = `wa_${crypto.randomBytes(6).toString('hex')}_${Date.now().toString(36)}`;
+      await this.pool.query(
+        `INSERT INTO bot_connections (user_id, session_id, phone_number, connection_method, status)
+         VALUES ($1, $2, $3, 'pairing_code', 'disconnected')
+         ON CONFLICT (user_id) DO NOTHING`,
+        [targetUserId, targetSessionId, intlDigits]
+      );
+      const refetch = await this.pool.query<{ session_id: string }>(
+        `SELECT session_id FROM bot_connections WHERE user_id = $1 LIMIT 1`,
+        [targetUserId]
+      );
+      if (refetch.rows[0]?.session_id) targetSessionId = refetch.rows[0].session_id;
+    }
+
+    const progressCard = formatBoxCard({
+      botName: 'ULTIMATE BOT',
+      title: 'PAIR',
+      rows: [
+        ['Status', 'Generating code...'],
+        ['Target', `+${intlDigits}`],
+      ],
+    });
+    const sentProgress = await params.sock.sendMessage(params.chatJid, { text: progressCard }).catch(() => undefined);
+    if (sentProgress?.key?.id) this.rememberBotSentId(params.sessionId, sentProgress.key.id);
+    if (sentProgress) this.rememberRecentMessage(params.sessionId, sentProgress);
+
+    try {
+      const result = await this.startSession({
+        userId: targetUserId,
+        sessionId: targetSessionId,
+        method: 'pairing_code',
+        phoneNumber: intlDigits,
+        freshAuth: true,
+        waitForCodeMs: 15_000,
+      });
+      if (!result.pairingCode) {
+        return {
+          ok: false,
+          phone: intlDigits,
+          targetName,
+          error: 'Timed out waiting for WhatsApp pairing code. Check worker logs or retry.',
+        };
+      }
+      return {
+        ok: true,
+        code: result.pairingCode,
+        phone: intlDigits,
+        targetName,
+      };
+    } catch (err) {
+      return {
+        ok: false,
+        phone: intlDigits,
+        targetName,
+        error: err instanceof Error ? err.message.slice(0, 140) : 'Pairing failed right now.',
+      };
+    }
   }
 
   async syncContactsForSession(params: {

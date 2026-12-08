@@ -1691,6 +1691,14 @@ const sharedPwaScript = `    const $ = (id) => document.getElementById(id);
       const method = settings.method || "GET";
       const timeoutMs = Number(settings.timeoutMs) || 15000;
       const headers = { "Accept": "application/json" };
+      try {
+        const st = sessionStorage.getItem("ub_admin_token");
+        const sd = sessionStorage.getItem("ub_admin_device");
+        if (st && sd) {
+          headers["X-Admin-Token"] = st;
+          headers["X-Admin-Device"] = sd;
+        }
+      } catch {}
       const request = { method, credentials: "same-origin", cache: "no-store", headers };
       if (method !== "GET") {
         headers["Content-Type"] = "application/json";
@@ -1732,6 +1740,10 @@ const sharedPwaScript = `    const $ = (id) => document.getElementById(id);
         throw offlineErr;
       }
       if (response.status === 401 && window.location.pathname !== "/login") {
+        try {
+          sessionStorage.removeItem("ub_admin_token");
+          sessionStorage.removeItem("ub_admin_device");
+        } catch {}
         await clearAuthShellCache();
         window.location.replace("/login");
         throw new Error(data.error || "Admin session expired.");
@@ -1790,7 +1802,7 @@ ${sharedStyles}
               <label for="admin-pin">Worker Admin PIN</label>
               <input name="username" type="text" value="worker-admin" autocomplete="username" hidden aria-hidden="true" tabindex="-1">
               <div class="input-row">
-                <input id="admin-pin" class="pin-input" name="pin" type="password" inputmode="text" minlength="8" maxlength="256" autocomplete="current-password" placeholder="Enter Admin PIN (8+ chars)" required autofocus>
+                <input id="admin-pin" class="pin-input" name="pin" type="password" inputmode="text" minlength="4" maxlength="256" autocomplete="current-password" placeholder="Enter Admin PIN" required autofocus>
                 <button id="toggle-pin" type="button" aria-pressed="false">Show</button>
               </div>
               <p class="field-doc">Verified server-side against <code>WORKER_ADMIN_PIN</code> with rate limiting.</p>
@@ -1876,6 +1888,49 @@ ${sharedPwaScript}
       }
     });
 
+    async function openConsoleAfterAuth(authData) {
+      await clearAuthShellCache();
+      let cookieWorked = false;
+      try {
+        const res = await fetch("/admin/api/session", { credentials: "same-origin", cache: "no-store" });
+        const verify = await res.json().catch(() => ({}));
+        cookieWorked = Boolean(verify && verify.authenticated);
+      } catch {}
+      if (cookieWorked) {
+        try {
+          sessionStorage.removeItem("ub_admin_token");
+          sessionStorage.removeItem("ub_admin_device");
+        } catch {}
+        window.location.replace("/");
+        return;
+      }
+      if (authData && authData.token && authData.deviceToken) {
+        try {
+          sessionStorage.setItem("ub_admin_token", authData.token);
+          sessionStorage.setItem("ub_admin_device", authData.deviceToken);
+        } catch {}
+        const pageRes = await fetch("/", {
+          credentials: "same-origin",
+          cache: "no-store",
+          headers: {
+            "X-Admin-Token": authData.token,
+            "X-Admin-Device": authData.deviceToken,
+          },
+        });
+        if (pageRes.ok) {
+          const html = await pageRes.text();
+          if (html && html.includes("Operations Console")) {
+            window.history.replaceState(null, "", "/");
+            document.open();
+            document.write(html);
+            document.close();
+            return;
+          }
+        }
+      }
+      throw new Error("Signed in, but this browser blocked session storage. Open this URL in a normal browser tab.");
+    }
+
     $("login-form").addEventListener("submit", async function (event) {
       event.preventDefault();
       clearNotice("login-notice");
@@ -1885,10 +1940,10 @@ ${sharedPwaScript}
       }
       setButtonLoading("login-button", true, "Signing in…");
       const pin = $("admin-pin").value;
-      $("admin-pin").value = "";
       try {
-        await api("/admin/api/login", { method: "POST", body: { pin } });
-        window.location.replace("/");
+        const authData = await api("/admin/api/login", { method: "POST", body: { pin } });
+        $("admin-pin").value = "";
+        await openConsoleAfterAuth(authData);
       } catch (error) {
         notice("login-notice", error.message || "Admin access could not be verified.", true);
         setButtonLoading("login-button", false, null, "Sign In & Open Console");
@@ -1904,10 +1959,10 @@ ${sharedPwaScript}
       }
       setButtonLoading("setup-button", true, "Saving PIN…");
       const pin = $("setup-pin").value;
-      $("setup-pin").value = "";
       try {
-        await api("/admin/api/setup-pin", { method: "POST", body: { pin } });
-        window.location.replace("/");
+        const authData = await api("/admin/api/setup-pin", { method: "POST", body: { pin } });
+        $("setup-pin").value = "";
+        await openConsoleAfterAuth(authData);
       } catch (error) {
         notice("login-notice", error.message || "Could not save initial admin PIN.", true);
         setButtonLoading("setup-button", false, null, "Set PIN & Open Console");
@@ -1919,7 +1974,13 @@ ${sharedPwaScript}
       try {
         const data = await api("/admin/api/session");
         if (data.authenticated) {
-          window.location.replace("/");
+          const st = sessionStorage.getItem("ub_admin_token");
+          const sd = sessionStorage.getItem("ub_admin_device");
+          if (st && sd) {
+            await openConsoleAfterAuth({ token: st, deviceToken: sd });
+          } else {
+            window.location.replace("/");
+          }
           return;
         }
         const needsSetup = Boolean(data.needsSetup);
@@ -5970,6 +6031,10 @@ ${sharedPwaScript}
         inMemoryPendingKeys.clear();
       } catch {}
       try { await api("/admin/api/logout", { method: "POST" }); } catch {}
+      try {
+        sessionStorage.removeItem("ub_admin_token");
+        sessionStorage.removeItem("ub_admin_device");
+      } catch {}
       window.location.replace("/login");
     });
 

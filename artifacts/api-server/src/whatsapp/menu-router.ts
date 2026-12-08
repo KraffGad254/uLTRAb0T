@@ -1,35 +1,209 @@
 import type { Pool } from 'pg';
-import type { WAMessage, WASocket } from '@whiskeysockets/baileys';
+import { proto, type WAMessage, type WAMessageKey, type WASocket } from '@whiskeysockets/baileys';
 import {
   clearContactMemoryByJid,
+  createReminder,
   getBehaviorConfig,
   getContactProfile,
+  parseReminderCommand,
+  sanitizeShortText,
 } from './behavior-store.js';
 import {
+  checkWhatsAppNumberStatus,
+  computeShipCompatibility,
+  createStickerReply,
   evaluateMathExpression,
+  fetchAndSendProfilePic,
+  fetchFunPrompt,
   fetchWeatherReport,
+  formatFancyTextReply,
+  formatWorldTimeReport,
+  generateQrImageReply,
   handleGroupCommand,
   handleScheduleCommand,
+  lookupDictionaryWord,
+  sendNativeWhatsAppPoll,
+  toMathBold,
+  toSmallCaps,
   translateText,
-  createStickerReply,
 } from './feature-modules.js';
+import { getGlobalFeatureFlags } from './feature-flags.js';
 import {
   formatIdentityDisplay,
   listUserContacts,
+  normalizePhoneJid,
+  resolveOutboundTarget,
   syncGroupDirectory,
 } from './identity-resolver.js';
+import { resolvePublicAppUrl } from './neon-auth-state.js';
 import { handleStatusCommand } from './status-service.js';
 import {
+  DEFAULT_OWNER_NAME,
   getUserBotSettings,
   listScheduledMessages,
   updateUserBotSettings,
 } from './user-settings.js';
-import { getGlobalFeatureFlags } from './feature-flags.js';
+import { WORKER_VERSION } from './worker-meta.js';
 
 interface MenuSessionState {
-  category: number; // 0 = main menu, 1..9 = category view
+  category: number; // 0 = main menu, 1..10 = category view
   expiresAt: number;
 }
+
+export interface MenuCategoryDef {
+  id: number;
+  title: string;
+  sectionCode: string;
+  aliases: string[];
+  description: string;
+  commands: string[];
+}
+
+export interface MenuRenderContext {
+  prefix: string;
+  botMode: 'public' | 'private';
+  menuStyle: 1 | 2;
+  botName: string;
+  ownerName: string;
+  latencyMs: number;
+  uptimeSec: number;
+  appUrl: string;
+}
+
+export const MENU_CATEGORIES: MenuCategoryDef[] = [
+  {
+    id: 1,
+    title: 'OWNER',
+    sectionCode: 'OWNER-CMDS',
+    aliases: ['ownermenu', 'owner-cmds', 'ownercmds'],
+    description: 'Bot mode, WhatsApp pairing, prefix & privacy',
+    commands: [
+      'mode',
+      'pair',
+      'setmenu',
+      'setprefix',
+      'setbotname',
+      'setownername',
+      'alwaysonline',
+      'block',
+      'unblock',
+      'del',
+      'forward',
+      'antidelete',
+      'ai',
+      'set',
+      'settings',
+      'contacts',
+    ],
+  },
+  {
+    id: 2,
+    title: 'AI',
+    sectionCode: 'AI-CMDS',
+    aliases: ['aimenu', 'ai-cmds', 'aicmds'],
+    description: 'Human persona, memory, web search & chat recap',
+    commands: ['persona', 'vibe', 'memory', 'forget', 'recap', 'search'],
+  },
+  {
+    id: 3,
+    title: 'STATUS',
+    sectionCode: 'STATUS-CMDS',
+    aliases: ['statusmenu', 'status-cmds', 'statuscmds'],
+    description: 'View, save & auto-monitor WhatsApp statuses',
+    commands: ['status', 'savestatus', 'autostatusview'],
+  },
+  {
+    id: 4,
+    title: 'ADMIN',
+    sectionCode: 'ADMIN-CMDS',
+    aliases: ['adminmenu', 'groupmenu', 'admin-cmds', 'group-cmds'],
+    description: 'Moderation, mentions, invites, lock & roles',
+    commands: [
+      'group',
+      'groupinfo',
+      'tagall',
+      'hidetag',
+      'mute',
+      'unmute',
+      'link',
+      'revoke',
+      'getgdesc',
+      'setgname',
+      'setgdesc',
+      'kick',
+      'promote',
+      'demote',
+      'warn',
+      'resetwarn',
+    ],
+  },
+  {
+    id: 5,
+    title: 'AUTOMATION',
+    sectionCode: 'AUTO-CMDS',
+    aliases: ['automationmenu', 'automenu', 'auto-cmds'],
+    description: 'Welcome, goodbye, anti-link & anti-spam guards',
+    commands: ['welcome', 'goodbye', 'antilink', 'antispam'],
+  },
+  {
+    id: 6,
+    title: 'MEDIA',
+    sectionCode: 'MEDIA-CMDS',
+    aliases: ['mediamenu', 'media-cmds', 'mediacmds'],
+    description: 'AI images, photo edits, stickers & link fetcher',
+    commands: ['img', 'edit', 'sticker', 'dl'],
+  },
+  {
+    id: 7,
+    title: 'SCHEDULING',
+    sectionCode: 'SCHEDULE-CMDS',
+    aliases: ['schedulemenu', 'remindermenu', 'schedule-cmds'],
+    description: 'Timed reminders & recurring scheduled messages',
+    commands: ['remind', 'schedule', 'schedules'],
+  },
+  {
+    id: 8,
+    title: 'GENERAL',
+    sectionCode: 'GENERAL-CMDS',
+    aliases: ['generalmenu', 'whatsappmenu', 'wamenu', 'general-cmds'],
+    description: 'Diagnostics, JIDs, profile pics, pins & WA lookup',
+    commands: [
+      'menu',
+      'allmenu',
+      'ping',
+      'alive',
+      'uptime',
+      'botinfo',
+      'owner',
+      'jid',
+      'lid',
+      'checkwa',
+      'wame',
+      'getpp',
+      'pinmsg',
+      'unpinmsg',
+      'help',
+    ],
+  },
+  {
+    id: 9,
+    title: 'TOOLS',
+    sectionCode: 'TOOLS-CMDS',
+    aliases: ['utilmenu', 'toolsmenu', 'utilitiesmenu', 'tools-cmds'],
+    description: 'Calculator, weather, translator, QR, polls & fonts',
+    commands: ['calc', 'weather', 'tr', 'qr', 'poll', 'fancy', 'define', 'time'],
+  },
+  {
+    id: 10,
+    title: 'FUN',
+    sectionCode: 'FUN-CMDS',
+    aliases: ['funmenu', 'gamesmenu', 'fun-cmds'],
+    description: 'Jokes, quotes, trivia facts, truth/dare & match meter',
+    commands: ['joke', 'quote', 'fact', 'truth', 'dare', 'wyr', 'compliment', 'ship'],
+  },
+];
+
+export const TOTAL_REAL_COMMANDS = MENU_CATEGORIES.reduce((sum, c) => sum + c.commands.length, 0);
 
 const activeMenus = new Map<string, MenuSessionState>();
 const MENU_TTL_MS = 3 * 60 * 1000;
@@ -38,131 +212,328 @@ function menuKey(sessionId: string, chatJid: string, senderJid: string): string 
   return `${sessionId}::${chatJid}::${senderJid}`;
 }
 
-export function renderMainMenu(prefix: string): string {
+export function formatBotUptime(uptimeSec: number): string {
+  const s = Math.max(0, Math.floor(uptimeSec));
+  const days = Math.floor(s / 86400);
+  const hours = Math.floor((s % 86400) / 3600);
+  const mins = Math.floor((s % 3600) / 60);
+  const secs = s % 60;
+  const parts: string[] = [];
+  if (days > 0) parts.push(`${days}d`);
+  if (hours > 0 || days > 0) parts.push(`${hours}h`);
+  parts.push(`${mins}m`, `${secs}s`);
+  return parts.join(' ');
+}
+
+function defaultContext(prefixOrCtx?: string | Partial<MenuRenderContext>): MenuRenderContext {
+  if (typeof prefixOrCtx === 'string' || prefixOrCtx === undefined) {
+    return {
+      prefix: prefixOrCtx || '.',
+      botMode: 'public',
+      menuStyle: 2,
+      botName: 'ULTIMATE BOT',
+      ownerName: DEFAULT_OWNER_NAME,
+      latencyMs: 12,
+      uptimeSec: Math.floor(process.uptime()),
+      appUrl: 'https://ultimatebot.vercel.app',
+    };
+  }
+  return {
+    prefix: prefixOrCtx.prefix || '.',
+    botMode: prefixOrCtx.botMode || 'public',
+    menuStyle: prefixOrCtx.menuStyle === 1 ? 1 : 2,
+    botName: prefixOrCtx.botName || 'ULTIMATE BOT',
+    ownerName: prefixOrCtx.ownerName || DEFAULT_OWNER_NAME,
+    latencyMs: Number.isFinite(prefixOrCtx.latencyMs) ? Math.max(1, Math.round(prefixOrCtx.latencyMs!)) : 12,
+    uptimeSec: Number.isFinite(prefixOrCtx.uptimeSec) ? Math.max(0, Math.round(prefixOrCtx.uptimeSec!)) : Math.floor(process.uptime()),
+    appUrl: prefixOrCtx.appUrl || 'https://ultimatebot.vercel.app',
+  };
+}
+
+function smallCapsBrand(botName: string): string {
+  const slug = botName
+    .trim()
+    .replace(/\s+/g, '-')
+    .slice(0, 26);
+  return toSmallCaps(slug || 'ultimate-bot');
+}
+
+function formatFooter(appUrl: string): string {
   return [
-    '*ULTIMATE BOT*',
-    '',
-    '1. AI Assistant',
-    '2. Status Viewer',
-    '3. Media Tools',
-    '4. Group Management',
-    '5. Automation',
-    '6. Scheduling',
-    '7. Utilities',
-    '8. Bot Settings',
-    '9. Help',
-    '',
-    `Reply with *1-9* to explore a category, or run *${prefix}help* for direct commands.`,
+    '╭━─━─━❮ ⚡ BOT LINK ⚡ ❯━─━',
+    `> » ${appUrl}`,
+    `╰━ ${toMathBold('Faster')} • ${toMathBold('Reliable')} • ${toMathBold('Safe')}`,
   ].join('\n');
 }
 
-export function renderCategoryMenu(category: number, prefix: string): string {
-  const p = prefix;
-  switch (category) {
+export function formatBoxCard(params: {
+  botName: string;
+  title: string;
+  rows: Array<[string, string]>;
+  appUrl?: string;
+}): string {
+  const lines = [
+    `╭━━━━❲〘 \`${smallCapsBrand(params.botName)}\` 〙❳━━━`,
+    `> ╭━━━❪ ${toMathBold(params.title.toUpperCase())} ❫━━━─`,
+    ...params.rows.map(([k, v]) => `> ┃ *${k}:* ${v}`),
+    '> ╰━',
+    '╰━━━━━━━❮ ◈ ❯━━━━━━',
+  ];
+  if (params.appUrl) {
+    lines.push('', formatFooter(params.appUrl));
+  }
+  return lines.join('\n');
+}
+
+export function formatCmdSection(sectionCode: string, cmds: string[]): string {
+  return [
+    `╭━━⟦ \`${toMathBold(sectionCode)}\` ⟧`,
+    '> ╭━',
+    ...cmds.map((c) => `> ├⊷ ${c}`),
+    '> ╰━',
+    '╰━━',
+  ].join('\n');
+}
+
+function renderHeroHeader(ctx: MenuRenderContext, title = 'MENU'): string {
+  const modeLabel = ctx.botMode === 'private' ? '🔒 Private' : '🌍 Public';
+  if (ctx.menuStyle === 1) {
+    return [
+      `*${ctx.botName.toUpperCase()} — ${title}*`,
+      `• *Prefix:* [ ${ctx.prefix} ] · *Mode:* ${modeLabel}`,
+      `• *Platform:* ${toMathBold('Ultimate Tech')} ⓒ · *Style:* ${ctx.menuStyle}`,
+      `• *Latency:* ${ctx.latencyMs} ms · *Uptime:* ${formatBotUptime(ctx.uptimeSec)}`,
+      `• *Version:* v${WORKER_VERSION} · *Commands:* ${TOTAL_REAL_COMMANDS}`,
+      `• *Owner:* ${ctx.ownerName}`,
+    ].join('\n');
+  }
+  return formatBoxCard({
+    botName: ctx.botName,
+    title,
+    rows: [
+      ['Prefix', `[ ${ctx.prefix} ]`],
+      ['Mode', modeLabel],
+      ['Platform', `${toMathBold('Ultimate Tech')} ⓒ`],
+      ['Menustyle', String(ctx.menuStyle)],
+      ['Latency', `${ctx.latencyMs} ms`],
+      ['Uptime', formatBotUptime(ctx.uptimeSec)],
+      ['Version', `v${WORKER_VERSION}`],
+      ['Commands', String(TOTAL_REAL_COMMANDS)],
+      ['Owner', ctx.ownerName],
+    ],
+  });
+}
+
+export function renderMainMenu(prefixOrCtx?: string | Partial<MenuRenderContext>): string {
+  const ctx = defaultContext(prefixOrCtx);
+  const p = ctx.prefix;
+  const header = renderHeroHeader(ctx, 'MENU');
+
+  if (ctx.menuStyle === 1) {
+    const lines = MENU_CATEGORIES.map(
+      (c) => `${c.id}. *${c.title}* (${c.commands.length}) — *${p}${c.aliases[0]}* — ${c.description}`
+    );
+    return [
+      header,
+      '',
+      ...lines,
+      '',
+      `Reply *1-${MENU_CATEGORIES.length}* for a section, or run *${p}allmenu* to view all ${TOTAL_REAL_COMMANDS} commands.`,
+      `_${ctx.appUrl}_`,
+    ].join('\n');
+  }
+
+  const indexSection = [
+    `╭━━⟦ \`${toMathBold('CATEGORIES')}\` ⟧`,
+    '> ╭━',
+    ...MENU_CATEGORIES.map(
+      (c) => `> ├⊷ *${c.id}.* ${toMathBold(c.title)} [${c.commands.length}] → ${p}${c.aliases[0]}`
+    ),
+    '> ╰━',
+    '╰━━',
+  ].join('\n');
+
+  const quickTips = [
+    `╭━━⟦ \`${toMathBold('QUICK-ACCESS')}\` ⟧`,
+    '> ╭━',
+    `> ├⊷ Reply *1-${MENU_CATEGORIES.length}* to open any folder`,
+    `> ├⊷ *${p}allmenu* — Show all ${TOTAL_REAL_COMMANDS} commands`,
+    `> ├⊷ *${p}mode public|private* — Access mode`,
+    `> ├⊷ *${p}pair <phone>* — Link WhatsApp code`,
+    `> ├⊷ *${p}setmenu 1|2* — Switch menu layout`,
+    '> ╰━',
+    '╰━━',
+  ].join('\n');
+
+  return [header, '', indexSection, '', quickTips, '', formatFooter(ctx.appUrl)].join('\n');
+}
+
+export function renderCategoryMenu(
+  category: number,
+  prefixOrCtx?: string | Partial<MenuRenderContext>
+): string {
+  const ctx = defaultContext(prefixOrCtx);
+  const p = ctx.prefix;
+  const cat = MENU_CATEGORIES.find((c) => c.id === category);
+  if (!cat) return renderMainMenu(ctx);
+
+  const detailedLines = getCategoryDetailedLines(cat.id, p);
+
+  if (ctx.menuStyle === 1) {
+    return [
+      `*${cat.id}. ${cat.title} MENU (${cat.commands.length})*`,
+      `_${cat.description}_`,
+      '',
+      ...detailedLines,
+      '',
+      `Reply *0* for Main Menu or run *${p}allmenu*.`,
+    ].join('\n');
+  }
+
+  const header = formatBoxCard({
+    botName: ctx.botName,
+    title: `${cat.title} MENU`,
+    rows: [
+      ['Category', `${cat.id}/${MENU_CATEGORIES.length}`],
+      ['Commands', String(cat.commands.length)],
+      ['Prefix', `[ ${p} ]`],
+      ['Owner', ctx.ownerName],
+    ],
+  });
+
+  const listBlock = formatCmdSection(cat.sectionCode, cat.commands);
+  const guideBlock = [
+    `╭━━⟦ \`${toMathBold('USAGE-GUIDE')}\` ⟧`,
+    '> ╭━',
+    ...detailedLines.map((line) => `> ├⊷ ${line}`),
+    '> ╰━',
+    '╰━━',
+  ].join('\n');
+
+  return [
+    header,
+    '',
+    listBlock,
+    '',
+    guideBlock,
+    '',
+    `Reply *0* for Main Menu · *${p}allmenu* for every command.`,
+    '',
+    formatFooter(ctx.appUrl),
+  ].join('\n');
+}
+
+export function renderAllMenu(prefixOrCtx?: string | Partial<MenuRenderContext>): string {
+  const ctx = defaultContext(prefixOrCtx);
+  const header = renderHeroHeader(ctx, 'ALL MENU');
+
+  if (ctx.menuStyle === 1) {
+    const blocks = MENU_CATEGORIES.map((c) => `*${c.id}. ${c.title}:* ${c.commands.map((cmd) => `${ctx.prefix}${cmd}`).join(', ')}`);
+    return [header, '', ...blocks, '', `_${ctx.appUrl}_`].join('\n');
+  }
+
+  const sections = MENU_CATEGORIES.map((c) => formatCmdSection(c.sectionCode, c.commands));
+  return [header, '', ...sections, '', formatFooter(ctx.appUrl)].join('\n\n');
+}
+
+function getCategoryDetailedLines(catId: number, p: string): string[] {
+  switch (catId) {
     case 1:
       return [
-        '*1. AI Assistant*',
-        `• *${p}persona* — Active personality & voice`,
-        `• *${p}vibe* — Mood analysis & flirting setting`,
-        `• *${p}memory* — View what the bot remembers here`,
-        `• *${p}forget* — Clear this chat's memory profile`,
-        `• *${p}recap* — Summarize recent messages`,
-        `• *${p}search <query>* — Live web search`,
-        `• *${p}ai on|off* — Toggle AI replies (owner)`,
-        '',
-        'Reply *0* for Main Menu.',
-      ].join('\n');
+        `*${p}mode public|private* — Switch who can run commands`,
+        `*${p}pair 2547...* — Generate 8-digit WhatsApp pairing code`,
+        `*${p}setmenu 1|2* — Switch menu design (1=compact, 2=boxed)`,
+        `*${p}setprefix .* — Change command prefix (. ! / #)`,
+        `*${p}setbotname <name>* — Rename your bot in menus`,
+        `*${p}setownername <name>* — Change Owner label`,
+        `*${p}alwaysonline on|off* — Set online presence`,
+        `*${p}block* / *${p}unblock* — Reply, tag, or pass phone`,
+        `*${p}del* — Delete replied bot/user message`,
+        `*${p}forward 2547...* — Forward replied text safely`,
+        `*${p}antidelete on|off* — Recover deleted chats & media`,
+        `*${p}ai on|off* — Toggle AI assistant replies`,
+        `*${p}settings* — Inspect full bot configuration`,
+        `*${p}contacts [sync|name]* — Synced directory & LIDs`,
+      ];
     case 2:
       return [
-        '*2. Status Viewer*',
-        `• *${p}status* — Overview & recent count`,
-        `• *${p}status list [image|video|text]* — View active statuses`,
-        `• *${p}status dl <number>* — Save status media to your chat`,
-        `• *${p}status watch <name|phone>* — Monitor contact`,
-        `• *${p}status unwatch <name|phone>* — Exclude contact`,
-        `• *${p}status all* — Monitor all eligible contacts`,
-        `• *${p}status downloads on|off* — Auto-download to owner chat`,
-        `• *${p}status settings* — Full status preferences`,
-        '',
-        'Reply *0* for Main Menu.',
-      ].join('\n');
+        `*${p}persona* — Active AI personality & voice`,
+        `*${p}vibe* — Mood, persona & flirt settings`,
+        `*${p}memory* — Inspect saved facts for this chat`,
+        `*${p}forget* — Clear saved memory for this chat`,
+        `*${p}recap* — Summarize recent messages`,
+        `*${p}search <query>* — Live web search`,
+      ];
     case 3:
       return [
-        '*3. Media Tools*',
-        `• *${p}img <prompt>* — Generate an AI image`,
-        `• *${p}edit <instruction>* — Edit attached/replied image`,
-        `• *${p}sticker* — Convert attached/replied image to sticker`,
-        `• *${p}dl <url>* — Inspect & extract download links`,
-        `• Send a voice note with *"voice reply"* for audio reply`,
-        '',
-        'Reply *0* for Main Menu.',
-      ].join('\n');
+        `*${p}status* — Status overview & counts`,
+        `*${p}status list [image|video|text]* — Active statuses`,
+        `*${p}status dl <number>* / *${p}savestatus* — Save status`,
+        `*${p}status watch <name|phone>* — Monitor contact`,
+        `*${p}autostatusview on|off* — Auto-forward new statuses`,
+        `*${p}status settings* — Full status configuration`,
+      ];
     case 4:
       return [
-        '*4. Group Management*',
-        `• *${p}group* — Group info & active protections`,
-        `• *${p}tagall [message]* — Mention all participants`,
-        `• *${p}link* / *${p}revoke* — Group invite link controls`,
-        `• *${p}kick @user* — Remove participant`,
-        `• *${p}promote @user* / *${p}demote @user* — Admin roles`,
-        `• *${p}warn @user* / *${p}resetwarn @user* — Warnings`,
-        '',
-        'Reply *0* for Main Menu.',
-      ].join('\n');
+        `*${p}group* / *${p}groupinfo* — Group stats & active guards`,
+        `*${p}tagall [msg]* / *${p}hidetag [msg]* — Group mentions`,
+        `*${p}mute* / *${p}unmute* — Lock/open messaging to admins`,
+        `*${p}link* / *${p}revoke* — Fetch or reset invite link`,
+        `*${p}getgdesc* / *${p}setgname* / *${p}setgdesc* — Info tools`,
+        `*${p}kick @user* / *${p}promote @user* / *${p}demote @user*`,
+        `*${p}warn @user* / *${p}resetwarn @user* — Strike warnings`,
+      ];
     case 5:
       return [
-        '*5. Automation*',
-        `• *${p}welcome on|off [message]* — Join greetings`,
-        `• *${p}goodbye on|off [message]* — Leave greetings`,
-        `• *${p}antilink on|off* — Block unauthorized links`,
-        `• *${p}antispam on|off* — Flood detection & warnings`,
-        `• *${p}antidelete on|off* — Recover deleted messages & media`,
-        `• *${p}contacts [search]* — View resolved contacts & LIDs`,
-        '',
-        'Reply *0* for Main Menu.',
-      ].join('\n');
+        `*${p}welcome on|off [msg]* — Join greeting message`,
+        `*${p}goodbye on|off [msg]* — Leave greeting message`,
+        `*${p}antilink on|off* — Delete unauthorized links + warn`,
+        `*${p}antispam on|off* — Flood protection + warnings`,
+      ];
     case 6:
       return [
-        '*6. Scheduling*',
-        `• *${p}remind 20m <note>* — Quick chat reminder`,
-        `• *${p}remind at 18:30 <note>* — Clock-time reminder`,
-        `• *${p}schedule 2h +2547... | <msg>* — Scheduled message`,
-        `• *${p}schedules* — List pending scheduled messages`,
-        '',
-        'Reply *0* for Main Menu.',
-      ].join('\n');
+        `*${p}img <prompt>* — Generate an AI image`,
+        `*${p}edit <instruction>* — Edit attached/replied photo`,
+        `*${p}sticker* — Convert attached/replied photo to sticker`,
+        `*${p}dl <url>* — Inspect & extract download links`,
+      ];
     case 7:
       return [
-        '*7. Utilities*',
-        `• *${p}calc <expression>* — Fast calculator`,
-        `• *${p}weather <city>* — Live weather forecast`,
-        `• *${p}tr <lang> <text>* — Translate text`,
-        '',
-        'Reply *0* for Main Menu.',
-      ].join('\n');
+        `*${p}remind 20m <note>* — Quick chat reminder`,
+        `*${p}schedule 2h +2547... | <msg>* — Timed WhatsApp send`,
+        `*${p}schedules* — List pending scheduled messages`,
+      ];
     case 8:
       return [
-        '*8. Bot Settings (Owner Only)*',
-        `• *${p}settings* — View current configuration`,
-        `• *${p}set prefix .* — Set preferred prefix (. ! / #)`,
-        `• *${p}set autoreply on|off* — Pause or resume auto-replies`,
-        `• *${p}set style concise|natural|detailed*`,
-        `• *${p}set flirt off|subtle|playful|romantic*`,
-        `• *${p}set lang <language>*`,
-        '',
-        'Reply *0* for Main Menu.',
-      ].join('\n');
+        `*${p}menu* / *${p}allmenu* — Open interactive menu`,
+        `*${p}ping* / *${p}alive* / *${p}uptime* — Speed & health check`,
+        `*${p}botinfo* / *${p}owner* — Bot specs & owner contact`,
+        `*${p}jid* / *${p}lid* — Current chat & replied user JID/LID`,
+        `*${p}checkwa 2547...* — Verify if number is on WhatsApp`,
+        `*${p}wame [phone]* — Direct wa.me chat link`,
+        `*${p}getpp [@user|phone]* — Fetch visible profile photo`,
+        `*${p}pinmsg* / *${p}unpinmsg* — Pin or unpin replied message`,
+      ];
     case 9:
       return [
-        '*9. Help & Support*',
-        `• Use *${p}menu* anytime to open the category navigator.`,
-        `• Settings changes apply only to your own WhatsApp bot.`,
-        `• Manage advanced settings, contacts, and statuses in your Ultimate Bot dashboard.`,
-        '',
-        'Reply *0* for Main Menu.',
-      ].join('\n');
+        `*${p}calc <expr>* — Safe math expression evaluator`,
+        `*${p}weather <city>* — Live Open-Meteo weather forecast`,
+        `*${p}tr <lang> <text>* — Translate into any language`,
+        `*${p}qr <text|url>* — Generate crisp PNG QR code`,
+        `*${p}poll Question | Opt1 | Opt2* — Native WhatsApp poll`,
+        `*${p}fancy <text>* — Stylish Unicode fonts`,
+        `*${p}define <word>* — English dictionary lookup`,
+        `*${p}time [city|tz]* — World clock timezone lookup`,
+      ];
+    case 10:
+      return [
+        `*${p}joke* / *${p}quote* / *${p}fact* — Fresh daily prompts`,
+        `*${p}truth* / *${p}dare* / *${p}wyr* — Group & DM icebreakers`,
+        `*${p}compliment* — Warm human-sounding hype`,
+        `*${p}ship Name1 & Name2* — Playful match meter`,
+      ];
     default:
-      return renderMainMenu(prefix);
+      return [];
   }
 }
 
@@ -173,7 +544,7 @@ export function extractCommandTokens(
   const trimmed = rawText.trim();
   if (!trimmed) return { isCommand: false, command: '', argsText: '', usedPrefix: '' };
 
-  const prefixes = Array.from(new Set([userPrefix, '.', '!', '/'].filter(Boolean)));
+  const prefixes = Array.from(new Set([userPrefix, '.', '!', '/', '#'].filter(Boolean)));
   const matchedPrefix = prefixes.find((p) => trimmed.startsWith(p));
   if (!matchedPrefix) {
     return { isCommand: false, command: '', argsText: '', usedPrefix: '' };
@@ -193,6 +564,36 @@ export function extractCommandTokens(
   return { isCommand: true, command, argsText, usedPrefix: matchedPrefix };
 }
 
+function resolveTargetFromMessage(
+  rawMessage: WAMessage,
+  argsText: string
+): string | null {
+  const ctx =
+    rawMessage.message?.extendedTextMessage?.contextInfo ||
+    rawMessage.message?.imageMessage?.contextInfo ||
+    rawMessage.message?.videoMessage?.contextInfo;
+  const mentioned = ctx?.mentionedJid?.[0];
+  if (mentioned) return mentioned;
+  if (ctx?.participant) return ctx.participant;
+  const typed = argsText.trim() ? normalizePhoneJid(argsText.trim()) : null;
+  if (typed) return typed;
+  return null;
+}
+
+function resolveQuotedKey(rawMessage: WAMessage, chatJid: string): WAMessageKey | null {
+  const ctx =
+    rawMessage.message?.extendedTextMessage?.contextInfo ||
+    rawMessage.message?.imageMessage?.contextInfo ||
+    rawMessage.message?.videoMessage?.contextInfo;
+  if (!ctx?.stanzaId) return null;
+  return {
+    remoteJid: chatJid,
+    id: ctx.stanzaId,
+    fromMe: false,
+    ...(ctx.participant ? { participant: ctx.participant } : {}),
+  };
+}
+
 export async function routePlatformCommand(
   pool: Pool,
   params: {
@@ -204,16 +605,55 @@ export async function routePlatformCommand(
     isOwner: boolean;
     text: string;
     rawMessage: WAMessage;
+    onBotSent?: (sent: WAMessage | undefined) => void;
+    onPairPhone?: (phoneInput: string) => Promise<{
+      ok: boolean;
+      code?: string;
+      phone?: string;
+      targetName?: string;
+      error?: string;
+    }>;
+    botName?: string;
+    appUrl?: string;
+    messageTimestampMs?: number;
   }
 ): Promise<{ handled: boolean; reply?: string }> {
-  const [settings, globalFlags] = await Promise.all([
+  const [settings, globalFlags, personaRes, appUrl] = await Promise.all([
     getUserBotSettings(pool, params.userId),
     getGlobalFeatureFlags(pool),
+    pool
+      .query<{ bot_name: string }>(`SELECT bot_name FROM bot_personalities WHERE user_id = $1 LIMIT 1`, [params.userId])
+      .catch(() => ({ rows: [] as Array<{ bot_name: string }> })),
+    params.appUrl ? Promise.resolve(params.appUrl) : resolvePublicAppUrl(pool),
   ]);
+
   if (globalFlags.maintenanceMode && !params.isOwner) {
     return { handled: false };
   }
+
+  // Private mode locks bot commands to the owner only; conversational AI still replies normally
+  if (settings.botMode === 'private' && !params.isOwner) {
+    return { handled: false };
+  }
+
   const p = settings.commandPrefix || '.';
+  const botName = params.botName || personaRes.rows[0]?.bot_name || 'ULTIMATE BOT';
+  const ownerName = settings.ownerName || DEFAULT_OWNER_NAME;
+  const latencyMs = params.messageTimestampMs
+    ? Math.max(4, Math.min(2500, Date.now() - params.messageTimestampMs))
+    : 12;
+
+  const ctx: MenuRenderContext = {
+    prefix: p,
+    botMode: settings.botMode,
+    menuStyle: settings.menuStyle,
+    botName,
+    ownerName,
+    latencyMs,
+    uptimeSec: Math.floor(process.uptime()),
+    appUrl,
+  };
+
   const trimmed = params.text.trim();
   const key = menuKey(params.sessionId, params.chatJid, params.senderJid);
 
@@ -223,9 +663,9 @@ export async function routePlatformCommand(
     activeMenus.delete(key);
   }
 
-  // Handle stateful numeric reply after .menu
+  // Handle stateful numeric reply after .menu (0 = Main Menu, 1..10 = Category)
   const activeMenu = activeMenus.get(key);
-  if (activeMenu && /^(?:[0-9])$/.test(trimmed)) {
+  if (activeMenu && /^(?:[0-9]|10)$/.test(trimmed)) {
     if (!globalFlags.interactiveMenuEnabled) {
       activeMenus.delete(key);
       return { handled: false };
@@ -234,31 +674,456 @@ export async function routePlatformCommand(
     activeMenu.expiresAt = Date.now() + MENU_TTL_MS;
     if (choice === 0) {
       activeMenu.category = 0;
-      return { handled: true, reply: renderMainMenu(p) };
+      return { handled: true, reply: renderMainMenu(ctx) };
     }
-    if (choice >= 1 && choice <= 9) {
+    if (choice >= 1 && choice <= MENU_CATEGORIES.length) {
       activeMenu.category = choice;
-      return { handled: true, reply: renderCategoryMenu(choice, p) };
+      return { handled: true, reply: renderCategoryMenu(choice, ctx) };
     }
   }
 
   const { isCommand, command, argsText } = extractCommandTokens(trimmed, p);
   if (!isCommand) return { handled: false };
 
-  if (command === 'menu') {
+  // ── 1. Navigation & Menu Commands ──
+  if (command === 'menu' || command === 'help' || command === 'listmenu') {
     if (!globalFlags.interactiveMenuEnabled) {
       return { handled: true, reply: 'Interactive menu is currently disabled by administrator.' };
     }
-    if (/^[1-9]$/.test(argsText)) {
-      const cat = Number(argsText);
+    const argLower = argsText.toLowerCase();
+    if (argLower === 'all' || argLower === 'full') {
+      return { handled: true, reply: renderAllMenu(ctx) };
+    }
+    if (/^(?:[1-9]|10)$/.test(argLower)) {
+      const cat = Number(argLower);
       activeMenus.set(key, { category: cat, expiresAt: Date.now() + MENU_TTL_MS });
-      return { handled: true, reply: renderCategoryMenu(cat, p) };
+      return { handled: true, reply: renderCategoryMenu(cat, ctx) };
+    }
+    const matchedCat = MENU_CATEGORIES.find(
+      (c) => c.title.toLowerCase() === argLower || c.aliases.includes(`${argLower}menu`) || c.aliases.includes(argLower)
+    );
+    if (matchedCat) {
+      activeMenus.set(key, { category: matchedCat.id, expiresAt: Date.now() + MENU_TTL_MS });
+      return { handled: true, reply: renderCategoryMenu(matchedCat.id, ctx) };
     }
     activeMenus.set(key, { category: 0, expiresAt: Date.now() + MENU_TTL_MS });
-    return { handled: true, reply: renderMainMenu(p) };
+    return { handled: true, reply: renderMainMenu(ctx) };
   }
 
-  if (command === 'status') {
+  if (command === 'allmenu' || command === 'fullmenu') {
+    if (!globalFlags.interactiveMenuEnabled) {
+      return { handled: true, reply: 'Interactive menu is currently disabled by administrator.' };
+    }
+    return { handled: true, reply: renderAllMenu(ctx) };
+  }
+
+  const subCat = MENU_CATEGORIES.find((c) => c.aliases.includes(command));
+  if (subCat) {
+    if (!globalFlags.interactiveMenuEnabled) {
+      return { handled: true, reply: 'Interactive menu is currently disabled by administrator.' };
+    }
+    activeMenus.set(key, { category: subCat.id, expiresAt: Date.now() + MENU_TTL_MS });
+    return { handled: true, reply: renderCategoryMenu(subCat.id, ctx) };
+  }
+
+  // ── 2. General / Diagnostics / WhatsApp Native Tools ──
+  if (command === 'ping') {
+    const start = Date.now();
+    const uptime = formatBotUptime(ctx.uptimeSec);
+    const speed = Math.max(latencyMs, Date.now() - start + 4);
+    return {
+      handled: true,
+      reply: formatBoxCard({
+        botName,
+        title: 'PING',
+        rows: [
+          ['Speed', `${speed} ms`],
+          ['Mode', ctx.botMode === 'private' ? '🔒 Private' : '🌍 Public'],
+          ['Uptime', uptime],
+          ['Owner', ownerName],
+        ],
+      }),
+    };
+  }
+
+  if (command === 'alive' || command === 'uptime' || command === 'botinfo') {
+    return {
+      handled: true,
+      reply: formatBoxCard({
+        botName,
+        title: command === 'uptime' ? 'UPTIME' : 'BOTINFO',
+        rows: [
+          ['Status', '🟢 Online & Active'],
+          ['Version', `v${WORKER_VERSION}`],
+          ['Mode', ctx.botMode === 'private' ? '🔒 Private' : '🌍 Public'],
+          ['Menustyle', String(ctx.menuStyle)],
+          ['Uptime', formatBotUptime(ctx.uptimeSec)],
+          ['Commands', String(TOTAL_REAL_COMMANDS)],
+          ['Owner', ownerName],
+        ],
+        appUrl,
+      }),
+    };
+  }
+
+  if (command === 'owner') {
+    return {
+      handled: true,
+      reply: formatBoxCard({
+        botName,
+        title: 'OWNER',
+        rows: [
+          ['Owner', ownerName],
+          ['Bot', botName],
+          ['Mode', ctx.botMode === 'private' ? '🔒 Private' : '🌍 Public'],
+          ['Dashboard', appUrl],
+        ],
+        appUrl,
+      }),
+    };
+  }
+
+  if (command === 'jid' || command === 'getjid') {
+    const target = resolveTargetFromMessage(params.rawMessage, argsText);
+    return {
+      handled: true,
+      reply: formatBoxCard({
+        botName,
+        title: 'JID',
+        rows: [
+          ['Chat JID', `\`${params.chatJid}\``],
+          ['Your JID', `\`${params.senderJid}\``],
+          ...(target ? ([['Target JID', `\`${target}\``]] as Array<[string, string]>) : []),
+        ],
+      }),
+    };
+  }
+
+  if (command === 'lid') {
+    const target = resolveTargetFromMessage(params.rawMessage, argsText) || params.senderJid;
+    const ownLid = params.sock.user?.lid || 'Unavailable';
+    return {
+      handled: true,
+      reply: formatBoxCard({
+        botName,
+        title: 'LID',
+        rows: [
+          ['Sender / Target', `\`${target}\``],
+          ['Bot LID', `\`${ownLid}\``],
+        ],
+      }),
+    };
+  }
+
+  if (command === 'checkwa') {
+    const reply = await checkWhatsAppNumberStatus({
+      sock: params.sock,
+      phoneInput: argsText,
+      prefix: p,
+    });
+    return { handled: true, reply };
+  }
+
+  if (command === 'wame') {
+    const rawDigits = (argsText || params.senderJid.split('@')[0]).replace(/\D/g, '');
+    const intl = rawDigits.startsWith('0') && rawDigits.length <= 10 ? `254${rawDigits.slice(1)}` : rawDigits;
+    if (intl.length < 8) {
+      return { handled: true, reply: `Usage: *${p}wame 254712345678*` };
+    }
+    return {
+      handled: true,
+      reply: `🔗 *Direct WhatsApp Link:*\nhttps://wa.me/${intl}`,
+    };
+  }
+
+  if (command === 'getpp') {
+    const target = resolveTargetFromMessage(params.rawMessage, argsText) || params.chatJid;
+    const res = await fetchAndSendProfilePic({
+      sock: params.sock,
+      chatJid: params.chatJid,
+      targetJid: target,
+      rawMessage: params.rawMessage,
+      onBotSent: params.onBotSent,
+    });
+    return { handled: true, reply: res.ok ? undefined : res.error };
+  }
+
+  if (command === 'pinmsg' || command === 'unpinmsg') {
+    const quotedKey = resolveQuotedKey(params.rawMessage, params.chatJid);
+    if (!quotedKey?.id) {
+      return { handled: true, reply: `Reply to a message with *${p}${command}* to ${command === 'pinmsg' ? 'pin' : 'unpin'} it.` };
+    }
+    try {
+      await params.sock.sendMessage(params.chatJid, {
+        pin: quotedKey,
+        type: command === 'pinmsg' ? proto.PinInChat.Type.PIN_FOR_ALL : proto.PinInChat.Type.UNPIN_FOR_ALL,
+        time: 86400,
+      });
+      return {
+        handled: true,
+        reply: command === 'pinmsg' ? '📌 Message pinned in chat (24h).' : '📌 Message unpinned.',
+      };
+    } catch {
+      return { handled: true, reply: 'Could not pin/unpin that message (check group admin permissions).' };
+    }
+  }
+
+  // ── 3. Owner Configuration & Control Commands ──
+  if (command === 'mode' || command === 'botmode') {
+    if (!params.isOwner) {
+      return { handled: true, reply: 'Only the bot owner can switch bot mode.' };
+    }
+    const modeArg = argsText.toLowerCase();
+    if (modeArg !== 'public' && modeArg !== 'private') {
+      return {
+        handled: true,
+        reply: formatBoxCard({
+          botName,
+          title: 'BOTMODE',
+          rows: [
+            ['Current Mode', settings.botMode === 'private' ? '🔒 Private' : '🌍 Public'],
+            ['Usage', `${p}mode public  |  ${p}mode private`],
+          ],
+          appUrl,
+        }),
+      };
+    }
+    await updateUserBotSettings(pool, params.userId, { botMode: modeArg });
+    return {
+      handled: true,
+      reply: formatBoxCard({
+        botName,
+        title: 'BOTMODE',
+        rows: [
+          ['Bot Mode', `Set to ${modeArg === 'private' ? '🔒 Private' : '🌍 Public'}`],
+          ['Access', modeArg === 'private' ? 'Owner commands only' : 'Everyone can use public tools'],
+          ['Owner', ownerName],
+        ],
+        appUrl,
+      }),
+    };
+  }
+
+  if (command === 'setmenu' || command === 'setmenustyle' || command === 'menustyle') {
+    if (!params.isOwner) {
+      return { handled: true, reply: 'Only the bot owner can change the menu style.' };
+    }
+    const num = Number(argsText.trim());
+    if (num !== 1 && num !== 2) {
+      return {
+        handled: true,
+        reply: `Current menu style: *${settings.menuStyle}*.\nUsage: *${p}setmenu 1* (compact) or *${p}setmenu 2* (boxed).`,
+      };
+    }
+    await updateUserBotSettings(pool, params.userId, { menuStyle: num });
+    return {
+      handled: true,
+      reply: formatBoxCard({
+        botName,
+        title: 'MENUSTYLE',
+        rows: [
+          ['Style', String(num)],
+          ['Layout', num === 2 ? 'Stylized Boxed' : 'Compact Clean'],
+        ],
+        appUrl,
+      }),
+    };
+  }
+
+  if (command === 'setprefix') {
+    if (!params.isOwner) {
+      return { handled: true, reply: 'Only the bot owner can change the command prefix.' };
+    }
+    const val = argsText.trim();
+    const upd = await updateUserBotSettings(pool, params.userId, { commandPrefix: val });
+    if (!upd.ok) return { handled: true, reply: `❌ ${upd.error}` };
+    return {
+      handled: true,
+      reply: formatBoxCard({
+        botName,
+        title: 'PREFIX',
+        rows: [
+          ['Command Prefix', `[ ${upd.settings.commandPrefix} ]`],
+          ['Example', `${upd.settings.commandPrefix}menu`],
+        ],
+      }),
+    };
+  }
+
+  if (command === 'setbotname') {
+    if (!params.isOwner) {
+      return { handled: true, reply: 'Only the bot owner can rename the bot.' };
+    }
+    const nextName = sanitizeShortText(argsText, 40);
+    if (!nextName) return { handled: true, reply: `Usage: *${p}setbotname Ultimate Bot*` };
+    await pool
+      .query(
+        `UPDATE bot_personalities SET bot_name = $1, updated_at = NOW() WHERE user_id = $2`,
+        [nextName, params.userId]
+      )
+      .catch(() => {});
+    return {
+      handled: true,
+      reply: formatBoxCard({
+        botName: nextName,
+        title: 'BOTNAME',
+        rows: [
+          ['Bot Name', nextName],
+          ['Preview', `\`${smallCapsBrand(nextName)}\``],
+        ],
+      }),
+    };
+  }
+
+  if (command === 'setownername') {
+    if (!params.isOwner) {
+      return { handled: true, reply: 'Only the bot owner can set the Owner name.' };
+    }
+    const nextOwner = sanitizeShortText(argsText, 50);
+    if (!nextOwner) return { handled: true, reply: `Usage: *${p}setownername khamic inc*` };
+    await updateUserBotSettings(pool, params.userId, { ownerName: nextOwner });
+    return {
+      handled: true,
+      reply: formatBoxCard({
+        botName,
+        title: 'OWNERNAME',
+        rows: [['Owner Name', nextOwner]],
+      }),
+    };
+  }
+
+  if (command === 'alwaysonline') {
+    if (!params.isOwner) {
+      return { handled: true, reply: 'Only the bot owner can toggle online presence.' };
+    }
+    const mode = argsText.trim().toLowerCase();
+    if (mode !== 'on' && mode !== 'off') {
+      return { handled: true, reply: `Usage: *${p}alwaysonline on* or *${p}alwaysonline off*` };
+    }
+    await params.sock.sendPresenceUpdate(mode === 'on' ? 'available' : 'unavailable').catch(() => {});
+    return {
+      handled: true,
+      reply: formatBoxCard({
+        botName,
+        title: 'PRESENCE',
+        rows: [['Presence State', mode === 'on' ? '🟢 Available (Online)' : '⚪ Unavailable']],
+      }),
+    };
+  }
+
+  if (command === 'block' || command === 'unblock') {
+    if (!params.isOwner) {
+      return { handled: true, reply: 'Only the bot owner can block or unblock contacts.' };
+    }
+    const target = resolveTargetFromMessage(params.rawMessage, argsText);
+    if (!target) {
+      return { handled: true, reply: `Reply to a contact, tag them, or pass a number: *${p}${command} 2547...*` };
+    }
+    try {
+      await params.sock.updateBlockStatus(target, command === 'block' ? 'block' : 'unblock');
+      return {
+        handled: true,
+        reply: command === 'block' ? `🚫 Blocked *${target.split('@')[0]}*.` : `✅ Unblocked *${target.split('@')[0]}*.`,
+      };
+    } catch {
+      return { handled: true, reply: `Could not ${command} that contact right now.` };
+    }
+  }
+
+  if (command === 'del' || command === 'delete') {
+    if (!params.isOwner) {
+      return { handled: true, reply: 'Only the bot owner can delete messages with this command.' };
+    }
+    const quotedKey = resolveQuotedKey(params.rawMessage, params.chatJid);
+    if (!quotedKey?.id) {
+      return { handled: true, reply: `Reply to the message you want to delete and send *${p}del*.` };
+    }
+    try {
+      await params.sock.sendMessage(params.chatJid, { delete: quotedKey });
+      return { handled: true };
+    } catch {
+      return { handled: true, reply: 'Could not delete that message (ensure bot is admin for others’ messages in groups).' };
+    }
+  }
+
+  if (command === 'forward') {
+    if (!params.isOwner) {
+      return { handled: true, reply: 'Only the bot owner can forward messages.' };
+    }
+    const quotedText =
+      params.rawMessage.message?.extendedTextMessage?.contextInfo?.quotedMessage?.conversation ||
+      params.rawMessage.message?.extendedTextMessage?.contextInfo?.quotedMessage?.extendedTextMessage?.text ||
+      params.rawMessage.message?.extendedTextMessage?.contextInfo?.quotedMessage?.imageMessage?.caption ||
+      '';
+    const targetPhone = argsText.trim();
+    if (!quotedText || !targetPhone) {
+      return { handled: true, reply: `Reply to a message with *${p}forward 254712345678*` };
+    }
+    try {
+      const target = await resolveOutboundTarget(pool, params.userId, targetPhone, params.sock);
+      const sent = await params.sock.sendMessage(target.targetJid, { text: quotedText });
+      params.onBotSent?.(sent);
+      return { handled: true, reply: `📤 Forwarded message to *${target.targetJid.split('@')[0]}*.` };
+    } catch {
+      return { handled: true, reply: 'Could not resolve destination number to forward.' };
+    }
+  }
+
+  if (command === 'pair') {
+    if (!params.isOwner) {
+      return { handled: true, reply: 'Only the bot owner can link a WhatsApp session.' };
+    }
+    const cleanPhone = argsText.replace(/[^\d+]/g, '');
+    if (cleanPhone.replace(/\D/g, '').length < 8) {
+      return {
+        handled: true,
+        reply: formatBoxCard({
+          botName,
+          title: 'PAIR',
+          rows: [
+            ['Usage', `${p}pair 254712345678`],
+            ['Note', 'Enter country code + phone digits'],
+          ],
+          appUrl,
+        }),
+      };
+    }
+    if (!params.onPairPhone) {
+      return { handled: true, reply: `WhatsApp pairing is available in the web dashboard: ${appUrl}` };
+    }
+    const pairResult = await params.onPairPhone(cleanPhone);
+    if (!pairResult.ok) {
+      return {
+        handled: true,
+        reply: formatBoxCard({
+          botName,
+          title: 'PAIR',
+          rows: [
+            ['Status', '❌ Could Not Generate Code'],
+            ['Reason', pairResult.error || 'Pairing unavailable right now'],
+          ],
+          appUrl,
+        }),
+      };
+    }
+    return {
+      handled: true,
+      reply: formatBoxCard({
+        botName,
+        title: 'PAIR',
+        rows: [
+          ['Status', '✅ Pairing Code Ready'],
+          ['Target', `+${pairResult.phone || cleanPhone.replace(/\D/g, '')}`],
+          ...(pairResult.targetName ? ([['Account', pairResult.targetName]] as Array<[string, string]>) : []),
+          ['Code', `\`${pairResult.code}\``],
+          ['Steps', 'WhatsApp → Linked Devices → Link with phone number'],
+        ],
+        appUrl,
+      }),
+    };
+  }
+
+  if (command === 'status' || command === 'savestatus' || command === 'autostatusview') {
     if (!globalFlags.statusViewerEnabled) {
       return { handled: true, reply: 'Status Viewer is currently disabled by administrator.' };
     }
@@ -268,33 +1133,48 @@ export async function routePlatformCommand(
     if (!params.isOwner) {
       return { handled: true, reply: 'Status Viewer is private to the bot owner.' };
     }
+    const mappedArgs =
+      command === 'savestatus'
+        ? argsText.trim()
+          ? `dl ${argsText.trim()}`
+          : 'dl 1'
+        : command === 'autostatusview'
+          ? `downloads ${argsText.trim() || 'on'}`
+          : argsText;
     const reply = await handleStatusCommand(pool, {
       sock: params.sock,
       userId: params.userId,
       sessionId: params.sessionId,
-      argsText,
+      argsText: mappedArgs,
       prefix: p,
     });
     return { handled: true, reply };
   }
 
-  if (command === 'settings') {
+  if (command === 'settings' || command === 'getsettings') {
     if (!params.isOwner) {
       return { handled: true, reply: 'Only the bot owner can inspect or change Bot Settings.' };
     }
     return {
       handled: true,
-      reply: [
-        '*Bot Settings*',
-        `• Prefix: *${settings.commandPrefix}*`,
-        `• AI Replies: ${settings.aiEnabled ? 'ON' : 'OFF'} · Auto-Reply: ${settings.autoReplyEnabled ? 'ON' : 'OFF'}`,
-        `• Response Style: ${settings.responseStyle} · Language: ${settings.language}`,
-        `• Persona: ${settings.personaVibe} (${settings.personaGender}${settings.personaAge ? `, ${settings.personaAge}` : ''}) · Flirt: ${settings.flirtLevel}`,
-        `• Memory: ${settings.memoryEnabled ? 'ON' : 'OFF'}`,
-        `• Status Viewer: ${settings.statusViewerEnabled ? 'ON' : 'OFF'} · Group Tools: ${settings.groupManagementEnabled ? 'ON' : 'OFF'}`,
-        `• Welcome: ${settings.welcomeEnabled ? 'ON' : 'OFF'} · Goodbye: ${settings.goodbyeEnabled ? 'ON' : 'OFF'}`,
-        `• Anti-Link: ${settings.antiLinkEnabled ? 'ON' : 'OFF'} · Anti-Spam: ${settings.antiSpamEnabled ? 'ON' : 'OFF'} · Anti-Delete: ${settings.antiDeleteEnabled ? 'ON' : 'OFF'}`,
-      ].join('\n'),
+      reply: formatBoxCard({
+        botName,
+        title: 'SETTINGS',
+        rows: [
+          ['Prefix', `[ ${settings.commandPrefix} ]`],
+          ['Mode', settings.botMode === 'private' ? '🔒 Private' : '🌍 Public'],
+          ['Menustyle', String(settings.menuStyle)],
+          ['Owner', ownerName],
+          ['AI Replies', settings.aiEnabled ? 'ON' : 'OFF'],
+          ['Style / Lang', `${settings.responseStyle} · ${settings.language}`],
+          ['Persona', `${settings.personaVibe} (${settings.personaGender}) · Flirt: ${settings.flirtLevel}`],
+          ['Memory', settings.memoryEnabled ? 'ON' : 'OFF'],
+          ['Status Viewer', settings.statusViewerEnabled ? 'ON' : 'OFF'],
+          ['Anti-Delete', settings.antiDeleteEnabled ? 'ON' : 'OFF'],
+          ['Group Guards', `Welcome ${settings.welcomeEnabled ? 'ON' : 'OFF'} · AntiLink ${settings.antiLinkEnabled ? 'ON' : 'OFF'} · AntiSpam ${settings.antiSpamEnabled ? 'ON' : 'OFF'}`],
+        ],
+        appUrl,
+      }),
     };
   }
 
@@ -306,16 +1186,27 @@ export async function routePlatformCommand(
     if (mode !== 'on' && mode !== 'off') {
       return {
         handled: true,
-        reply: `Anti-Delete is currently *${settings.antiDeleteEnabled ? 'ON' : 'OFF'}*.\nUsage: *${p}antidelete on* or *${p}antidelete off*`,
+        reply: formatBoxCard({
+          botName,
+          title: 'ANTIDELETE',
+          rows: [
+            ['Current', settings.antiDeleteEnabled ? '🛡️ ON' : '⚪ OFF'],
+            ['Usage', `${p}antidelete on  |  ${p}antidelete off`],
+          ],
+        }),
       };
     }
     await updateUserBotSettings(pool, params.userId, { antiDeleteEnabled: mode === 'on' });
     return {
       handled: true,
-      reply:
-        mode === 'on'
-          ? '🗑️✅ *Anti-Delete turned ON.* Deleted messages and eligible media will be recovered to your private chat.'
-          : '🗑️ *Anti-Delete turned OFF.*',
+      reply: formatBoxCard({
+        botName,
+        title: 'ANTIDELETE',
+        rows: [
+          ['Status', mode === 'on' ? '🛡️ Turned ON' : '⚪ Turned OFF'],
+          ['Scope', 'Deleted text & media recovery to owner chat'],
+        ],
+      }),
     };
   }
 
@@ -336,11 +1227,17 @@ export async function routePlatformCommand(
     const field = (fieldRaw || '').toLowerCase();
     const val = valParts.join(' ').trim();
     if (!field || !val) {
-      return { handled: true, reply: `Usage: *${p}set <prefix|autoreply|style|flirt|lang|memory|status|antidelete> <value>*` };
+      return {
+        handled: true,
+        reply: `Usage: *${p}set <prefix|mode|menustyle|ownername|style|flirt|lang|memory|status|antidelete> <value>*`,
+      };
     }
 
     let patch: Record<string, unknown> | null = null;
     if (field === 'prefix') patch = { commandPrefix: val };
+    else if (field === 'mode' || field === 'botmode') patch = { botMode: val.toLowerCase() };
+    else if (field === 'menustyle' || field === 'menu') patch = { menuStyle: Number(val) };
+    else if (field === 'ownername' || field === 'owner') patch = { ownerName: val };
     else if (field === 'autoreply') patch = { autoReplyEnabled: val.toLowerCase() === 'on' };
     else if (field === 'style') patch = { responseStyle: val.toLowerCase() };
     else if (field === 'flirt') patch = { flirtLevel: val.toLowerCase() };
@@ -351,7 +1248,7 @@ export async function routePlatformCommand(
     else if (field === 'antidelete') patch = { antiDeleteEnabled: val.toLowerCase() === 'on' };
 
     if (!patch) {
-      return { handled: true, reply: `Unsupported setting "${field}". Run *${p}menu 8* for valid options.` };
+      return { handled: true, reply: `Unsupported setting "${field}". Run *${p}ownermenu* for valid options.` };
     }
     const upd = await updateUserBotSettings(pool, params.userId, patch);
     if (!upd.ok) return { handled: true, reply: `❌ ${upd.error}` };
@@ -399,6 +1296,7 @@ export async function routePlatformCommand(
     };
   }
 
+  // ── 4. Utilities & Tools ──
   if (command === 'calc') {
     if (!globalFlags.utilitiesEnabled) return { handled: true, reply: 'Utilities are currently disabled by administrator.' };
     if (!settings.utilitiesEnabled) return { handled: true, reply: 'Utilities are disabled in Bot Settings.' };
@@ -421,6 +1319,45 @@ export async function routePlatformCommand(
     return { handled: true, reply: out };
   }
 
+  if (command === 'qr') {
+    if (!globalFlags.utilitiesEnabled) return { handled: true, reply: 'Utilities are currently disabled by administrator.' };
+    if (!settings.utilitiesEnabled) return { handled: true, reply: 'Utilities are disabled in Bot Settings.' };
+    const res = await generateQrImageReply({
+      sock: params.sock,
+      chatJid: params.chatJid,
+      text: argsText,
+      rawMessage: params.rawMessage,
+      prefix: p,
+      onBotSent: params.onBotSent,
+    });
+    return { handled: true, reply: res.ok ? undefined : res.error };
+  }
+
+  if (command === 'poll') {
+    const res = await sendNativeWhatsAppPoll({
+      sock: params.sock,
+      chatJid: params.chatJid,
+      argsText,
+      prefix: p,
+      onBotSent: params.onBotSent,
+    });
+    return { handled: true, reply: res.ok ? undefined : res.error };
+  }
+
+  if (command === 'fancy') {
+    return { handled: true, reply: formatFancyTextReply(argsText, p) };
+  }
+
+  if (command === 'define') {
+    if (!globalFlags.utilitiesEnabled) return { handled: true, reply: 'Utilities are currently disabled by administrator.' };
+    if (!settings.utilitiesEnabled) return { handled: true, reply: 'Utilities are disabled in Bot Settings.' };
+    return { handled: true, reply: await lookupDictionaryWord(argsText, p) };
+  }
+
+  if (command === 'time') {
+    return { handled: true, reply: formatWorldTimeReport(argsText) };
+  }
+
   if (command === 'sticker') {
     if (!globalFlags.mediaToolsEnabled) return { handled: true, reply: 'Media Tools are currently disabled by administrator.' };
     if (!settings.mediaToolsEnabled) return { handled: true, reply: 'Media Tools are disabled in Bot Settings.' };
@@ -431,6 +1368,29 @@ export async function routePlatformCommand(
       rawMessage: params.rawMessage,
     });
     return { handled: true, reply: res.ok ? undefined : res.error };
+  }
+
+  // ── 5. Scheduling & Reminders ──
+  if (command === 'remind') {
+    if (!globalFlags.schedulingEnabled || !settings.schedulingEnabled) {
+      return { handled: true, reply: 'Scheduling & reminders are currently disabled.' };
+    }
+    const parsed = parseReminderCommand(`${p}remind ${argsText}`.trim(), p);
+    if (!parsed.matched) {
+      return { handled: true, reply: `Usage: *${p}remind 20m check the oven* or *${p}remind at 18:30 call Sam*` };
+    }
+    if (!parsed.ok) return { handled: true, reply: parsed.error };
+    await createReminder(pool, {
+      userId: params.userId,
+      sessionId: params.sessionId,
+      remoteJid: params.chatJid,
+      reminderText: parsed.reminderText,
+      triggerAt: parsed.triggerAt,
+    });
+    return {
+      handled: true,
+      reply: `⏰ Reminder set for *${parsed.humanWhen}* (${parsed.triggerAt.toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })} UTC): "${parsed.reminderText}"`,
+    };
   }
 
   if (command === 'schedule' || command === 'schedules') {
@@ -445,10 +1405,36 @@ export async function routePlatformCommand(
     return { handled: true, reply };
   }
 
+  // ── 6. Group Administration & Automation ──
   if (
-    ['group', 'groupinfo', 'tagall', 'kick', 'remove', 'promote', 'demote', 'link', 'revoke', 'warn', 'resetwarn', 'welcome', 'goodbye', 'antilink', 'antispam'].includes(
-      command
-    )
+    [
+      'group',
+      'groupinfo',
+      'tagall',
+      'hidetag',
+      'mute',
+      'close',
+      'unmute',
+      'open',
+      'link',
+      'grouplink',
+      'revoke',
+      'revokelink',
+      'getgdesc',
+      'getgroupdesc',
+      'setgname',
+      'setgdesc',
+      'kick',
+      'remove',
+      'promote',
+      'demote',
+      'warn',
+      'resetwarn',
+      'welcome',
+      'goodbye',
+      'antilink',
+      'antispam',
+    ].includes(command)
   ) {
     const reply = await handleGroupCommand(pool, {
       sock: params.sock,
@@ -461,10 +1447,30 @@ export async function routePlatformCommand(
       command,
       argsText,
       prefix: p,
+      onBotSent: params.onBotSent,
     });
     return { handled: true, reply: reply || undefined };
   }
 
+  // ── 7. Fun & Social Commands ──
+  if (
+    command === 'joke' ||
+    command === 'quote' ||
+    command === 'fact' ||
+    command === 'truth' ||
+    command === 'dare' ||
+    command === 'wyr' ||
+    command === 'compliment'
+  ) {
+    return { handled: true, reply: await fetchFunPrompt(command) };
+  }
+
+  if (command === 'ship') {
+    const fallback = params.rawMessage.pushName || params.senderJid.split('@')[0] || 'You';
+    return { handled: true, reply: computeShipCompatibility(argsText, fallback, p) };
+  }
+
+  // ── 8. AI Memory & Persona Inspection ──
   if (command === 'memory') {
     if (!globalFlags.memoryAndEmotionEnabled) {
       return { handled: true, reply: 'Contact memory & emotion profiling is currently disabled by administrator.' };
@@ -474,7 +1480,7 @@ export async function routePlatformCommand(
     return {
       handled: true,
       reply: [
-        `*Chat Memory*`,
+        '*Chat Memory*',
         `• Mood: ${prof.dayMood} (${prof.moodConfidence}%)`,
         prof.emotionalState ? `• Emotional read: ${prof.emotionalState}` : null,
         prof.likes.length ? `• Likes: ${prof.likes.join(', ')}` : null,

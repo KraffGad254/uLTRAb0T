@@ -85,12 +85,10 @@ function extractDeviceFamily(req: IncomingMessage): string {
         : /safari\//.test(ua)
           ? 'safari'
           : 'client';
-  const chMobile = firstHeader(req.headers['sec-ch-ua-mobile']) || '';
-  return `${os}:${browser}:${chMobile}`;
+  return `${os}:${browser}`;
 }
 
-function readVerifiedDeviceId(req: IncomingMessage): string | null {
-  const raw = readCookie(req, DEVICE_COOKIE_NAME);
+function verifyDeviceTokenValue(raw: string | null | undefined): string | null {
   if (!raw) return null;
   const [deviceId, sig, ...extra] = raw.split('.');
   if (extra.length || !/^[A-Za-z0-9_-]{20,48}$/.test(deviceId ?? '') || !/^[a-f0-9]{64}$/.test(sig ?? '')) {
@@ -102,6 +100,13 @@ function readVerifiedDeviceId(req: IncomingMessage): string | null {
     return null;
   }
   return deviceId;
+}
+
+function readVerifiedDeviceId(req: IncomingMessage): string | null {
+  return (
+    verifyDeviceTokenValue(readCookie(req, DEVICE_COOKIE_NAME)) ||
+    verifyDeviceTokenValue(firstHeader(req.headers['x-admin-device']))
+  );
 }
 
 export function computeRequestDeviceHash(req: IncomingMessage, deviceIdOverride?: string): string | null {
@@ -116,7 +121,7 @@ function parseAdminCookieParts(req: IncomingMessage): {
   signature: string;
   expiresAt: number;
 } | null {
-  const value = readCookie(req, COOKIE_NAME);
+  const value = readCookie(req, COOKIE_NAME) || firstHeader(req.headers['x-admin-token']) || null;
   if (!value) return null;
   const [issuedAt, nonce, signature, ...extra] = value.split('.');
   if (
@@ -189,6 +194,26 @@ export async function ensureAdminSessionTable(pool: Pool): Promise<void> {
 export async function loadPersistedAdminSessions(pool: Pool): Promise<number> {
   try {
     await ensureAdminSessionTable(pool);
+    // Load persisted first-run setup PIN if no WORKER_ADMIN_PIN env is set
+    if (!claimedPinRecord && cleanEnv('WORKER_ADMIN_PIN').length < 4) {
+      const pinRes = await pool
+        .query<{ value: unknown }>(`SELECT value FROM system_settings WHERE key = 'worker_claimed_admin_pin' LIMIT 1`)
+        .catch(() => ({ rows: [] as Array<{ value: unknown }> }));
+      const rawPin = pinRes.rows[0]?.value;
+      const obj =
+        rawPin && typeof rawPin === 'object' && !Array.isArray(rawPin)
+          ? (rawPin as Record<string, unknown>)
+          : typeof rawPin === 'string'
+            ? (JSON.parse(rawPin) as Record<string, unknown>)
+            : null;
+      if (obj && typeof obj.salt === 'string' && typeof obj.hashHex === 'string' && obj.hashHex.length === 128) {
+        claimedPinRecord = {
+          salt: obj.salt,
+          hash: Buffer.from(obj.hashHex, 'hex'),
+        };
+      }
+    }
+
     await pool
       .query(`DELETE FROM admin_device_sessions WHERE revoked = true OR expires_at <= NOW()`)
       .catch(() => {});
@@ -225,11 +250,11 @@ export async function loadPersistedAdminSessions(pool: Pool): Promise<number> {
 }
 
 export function adminPinConfigured(): boolean {
-  return cleanEnv('WORKER_ADMIN_PIN').length >= 8 || claimedPinRecord !== null;
+  return cleanEnv('WORKER_ADMIN_PIN').length >= 4 || claimedPinRecord !== null;
 }
 
 export function needsInitialPinSetup(): boolean {
-  return cleanEnv('WORKER_ADMIN_PIN').length < 8 && claimedPinRecord === null;
+  return cleanEnv('WORKER_ADMIN_PIN').length < 4 && claimedPinRecord === null;
 }
 
 export function claimInitialAdminPin(pin: unknown): 'ok' | 'already_configured' | 'invalid_format' {
@@ -243,9 +268,27 @@ export function claimInitialAdminPin(pin: unknown): 'ok' | 'already_configured' 
   return 'ok';
 }
 
+export async function claimInitialAdminPinAsync(
+  pool: Pool,
+  pin: unknown
+): Promise<'ok' | 'already_configured' | 'invalid_format'> {
+  const status = claimInitialAdminPin(pin);
+  if (status === 'ok' && claimedPinRecord) {
+    await pool
+      .query(
+        `INSERT INTO system_settings (key, value, updated_at)
+         VALUES ('worker_claimed_admin_pin', $1::jsonb, NOW())
+         ON CONFLICT (key) DO NOTHING`,
+        [JSON.stringify({ salt: claimedPinRecord.salt, hashHex: claimedPinRecord.hash.toString('hex') })]
+      )
+      .catch(() => {});
+  }
+  return status;
+}
+
 export function verifyAdminPin(pin: unknown, req: IncomingMessage): 'ok' | 'invalid' | 'locked' | 'unconfigured' {
   const expectedPin = cleanEnv('WORKER_ADMIN_PIN');
-  if (expectedPin.length < 8 && !claimedPinRecord) return 'unconfigured';
+  if (expectedPin.length < 4 && !claimedPinRecord) return 'unconfigured';
 
   const key = clientKey(req);
   const now = Date.now();
@@ -257,13 +300,16 @@ export function verifyAdminPin(pin: unknown, req: IncomingMessage): 'ok' | 'inva
   }
 
   const candidate = typeof pin === 'string' ? pin.slice(0, 512) : '';
+  const trimmedCandidate = candidate.trim();
   let matched = false;
-  if (expectedPin.length >= 8) {
-    const candidateHash = crypto.createHash('sha256').update(candidate).digest();
+  if (expectedPin.length >= 4) {
     const expectedHash = crypto.createHash('sha256').update(expectedPin).digest();
-    matched = crypto.timingSafeEqual(candidateHash, expectedHash);
+    const rawHash = crypto.createHash('sha256').update(candidate).digest();
+    const trimHash = crypto.createHash('sha256').update(trimmedCandidate).digest();
+    matched =
+      crypto.timingSafeEqual(rawHash, expectedHash) || crypto.timingSafeEqual(trimHash, expectedHash);
   } else if (claimedPinRecord) {
-    const candidateDerived = crypto.scryptSync(candidate.trim(), claimedPinRecord.salt, 64);
+    const candidateDerived = crypto.scryptSync(trimmedCandidate, claimedPinRecord.salt, 64);
     matched =
       candidateDerived.length === claimedPinRecord.hash.length &&
       crypto.timingSafeEqual(candidateDerived, claimedPinRecord.hash);
@@ -296,6 +342,7 @@ function isHttpsRequest(req: IncomingMessage): boolean {
   if (forwardedProto) return forwardedProto === 'https';
   const origin = firstHeader(req.headers.origin).toLowerCase();
   if (origin.startsWith('https://')) return true;
+  if (origin.startsWith('http://')) return false;
   const host = firstHeader(req.headers.host).toLowerCase();
   if (host.startsWith('localhost') || host.startsWith('127.0.0.1')) return false;
   return process.env.NODE_ENV === 'production';
@@ -309,7 +356,7 @@ export async function issueAdminSession(
   req: IncomingMessage,
   res: ServerResponse,
   pool?: Pool
-): Promise<void> {
+): Promise<{ token: string; deviceToken: string }> {
   const issuedAtMs = Date.now();
   const issuedAt = String(issuedAtMs);
   const nonce = crypto.randomBytes(18).toString('base64url');
@@ -330,9 +377,10 @@ export async function issueAdminSession(
   }
 
   const flags = sessionCookieFlags(req);
+  const sessionToken = `${issuedAt}.${nonce}.${signature}`;
   const deviceCookieVal = `${deviceId}.${signDeviceToken(deviceId)}`;
   res.setHeader('Set-Cookie', [
-    `${COOKIE_NAME}=${issuedAt}.${nonce}.${signature}; Path=/; Max-Age=${SESSION_SECONDS}; ${flags}`,
+    `${COOKIE_NAME}=${sessionToken}; Path=/; Max-Age=${SESSION_SECONDS}; ${flags}`,
     `${DEVICE_COOKIE_NAME}=${deviceCookieVal}; Path=/; Max-Age=${SESSION_SECONDS}; ${flags}`,
   ]);
 
@@ -353,6 +401,7 @@ export async function issueAdminSession(
       // In-memory session already active; ignore if Neon is momentarily offline
     }
   }
+  return { token: sessionToken, deviceToken: deviceCookieVal };
 }
 
 export function hasAdminSession(req: IncomingMessage): boolean {
@@ -384,8 +433,8 @@ export async function hasAdminSessionAsync(req: IncomingMessage, pool?: Pool): P
     if (!row || row.revoked) return false;
     const dbExpiresAt = new Date(row.expires_at).getTime();
     if (!Number.isFinite(dbExpiresAt) || dbExpiresAt <= Date.now()) return false;
-    const expectedIssuedAt = String(new Date(row.issued_at).getTime());
-    if (expectedIssuedAt !== parts.issuedAt) return false;
+    const dbIssuedAt = new Date(row.issued_at).getTime();
+    if (!Number.isFinite(dbIssuedAt) || Math.abs(dbIssuedAt - Number(parts.issuedAt)) > 2000) return false;
     if (!verifySignatureAndDevice(req, parts, row.device_hash)) return false;
 
     activeSessions.set(parts.nonce, {
@@ -425,19 +474,36 @@ export async function clearAdminSession(
 
 export function isAdminMutationRequest(req: IncomingMessage): boolean {
   const contentType = (req.headers['content-type'] ?? '').toLowerCase();
-  const origin = req.headers.origin;
+  if (req.headers['x-admin-request'] !== '1' || !contentType.startsWith('application/json')) {
+    return false;
+  }
+
+  const secFetchSite = firstHeader(req.headers['sec-fetch-site']).toLowerCase();
+  if (secFetchSite === 'cross-site') return false;
+  if (secFetchSite === 'same-origin') return true;
+
+  const origin = firstHeader(req.headers.origin);
   const forwardedHost = firstHeader(req.headers['x-forwarded-host']);
-  const requestHost = forwardedHost || firstHeader(req.headers.host);
-  if (!origin || !requestHost || req.headers['x-admin-request'] !== '1') return false;
+  const directHost = firstHeader(req.headers.host);
+  const requestHost = forwardedHost || directHost;
+  if (!origin || !requestHost) return false;
 
   try {
     const parsedOrigin = new URL(origin);
-    const secureOriginRequired = isHttpsRequest(req);
-    return (
-      parsedOrigin.host.toLowerCase() === requestHost.toLowerCase() &&
-      (!secureOriginRequired || parsedOrigin.protocol === 'https:') &&
-      contentType.startsWith('application/json')
-    );
+    const originHostLower = parsedOrigin.host.toLowerCase();
+    const hostCandidates = [forwardedHost, directHost].filter(Boolean).map((h) => h.toLowerCase());
+    if (hostCandidates.some((h) => h === originHostLower || h.split(':')[0] === parsedOrigin.hostname.toLowerCase())) {
+      return true;
+    }
+    // Reverse proxies (Nginx / Cloud Run / Vercel) often rewrite Host to loopback 127.0.0.1 / localhost without forwarding X-Forwarded-Host
+    const directHostName = directHost.toLowerCase().split(':')[0];
+    if (
+      (directHostName === '127.0.0.1' || directHostName === 'localhost' || directHostName === '::1') &&
+      (parsedOrigin.protocol === 'https:' || parsedOrigin.protocol === 'http:')
+    ) {
+      return true;
+    }
+    return false;
   } catch {
     return false;
   }

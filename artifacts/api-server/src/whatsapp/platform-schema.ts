@@ -122,6 +122,9 @@ export async function ensurePlatformTables(pool: Pool): Promise<void> {
         CREATE TABLE IF NOT EXISTS bot_user_settings (
           user_id TEXT PRIMARY KEY,
           command_prefix TEXT NOT NULL DEFAULT '.',
+          bot_mode TEXT NOT NULL DEFAULT 'public',
+          menu_style INTEGER NOT NULL DEFAULT 2,
+          owner_name TEXT DEFAULT 'khamic inc',
           ai_enabled BOOLEAN NOT NULL DEFAULT true,
           auto_reply_enabled BOOLEAN NOT NULL DEFAULT true,
           ai_model TEXT,
@@ -190,6 +193,18 @@ export async function ensurePlatformTables(pool: Pool): Promise<void> {
         .catch(() => {});
       await pool
         .query(`ALTER TABLE bot_user_settings ADD COLUMN IF NOT EXISTS anti_delete_enabled BOOLEAN NOT NULL DEFAULT true`)
+        .catch(() => {});
+      await pool
+        .query(`ALTER TABLE bot_user_settings ADD COLUMN IF NOT EXISTS bot_mode TEXT NOT NULL DEFAULT 'public'`)
+        .catch(() => {});
+      await pool
+        .query(`ALTER TABLE bot_user_settings ADD COLUMN IF NOT EXISTS menu_style INTEGER NOT NULL DEFAULT 2`)
+        .catch(() => {});
+      await pool
+        .query(`ALTER TABLE bot_user_settings ADD COLUMN IF NOT EXISTS owner_name TEXT DEFAULT 'khamic inc'`)
+        .catch(() => {});
+      await pool
+        .query(`ALTER TABLE bot_user_settings ALTER COLUMN owner_name SET DEFAULT 'khamic inc'`)
         .catch(() => {});
 
       schemaEnsured = true;

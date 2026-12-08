@@ -6,6 +6,9 @@ import { publishWorkerEvent } from './ws-hub.js';
 export interface UserBotSettings {
   userId: string;
   commandPrefix: string;
+  botMode: 'public' | 'private';
+  menuStyle: 1 | 2;
+  ownerName: string | null;
   aiEnabled: boolean;
   autoReplyEnabled: boolean;
   aiModel: string | null;
@@ -47,8 +50,13 @@ export interface ScheduledMessageRecord {
   sentAt: string | null;
 }
 
+export const DEFAULT_OWNER_NAME = 'khamic inc';
+
 const DEFAULT_SETTINGS_BASE: Omit<UserBotSettings, 'userId' | 'updatedAt'> = {
   commandPrefix: '.',
+  botMode: 'public',
+  menuStyle: 2,
+  ownerName: DEFAULT_OWNER_NAME,
   aiEnabled: true,
   autoReplyEnabled: true,
   aiModel: null,
@@ -84,6 +92,14 @@ function mapSettingsRow(userId: string, row?: Record<string, unknown>, personaRo
   const prefixRaw = String(row?.command_prefix || personaRow?.command_prefix || DEFAULT_SETTINGS_BASE.commandPrefix).trim();
   const commandPrefix = VALID_PREFIXES.has(prefixRaw) ? prefixRaw : '.';
 
+  const modeRaw = String(row?.bot_mode || 'public').trim().toLowerCase();
+  const botMode: 'public' | 'private' = modeRaw === 'private' ? 'private' : 'public';
+
+  const menuStyleRaw = Number(row?.menu_style ?? 2);
+  const menuStyle: 1 | 2 = menuStyleRaw === 1 ? 1 : 2;
+
+  const ownerName = row?.owner_name ? sanitizeShortText(row.owner_name, 60) || DEFAULT_OWNER_NAME : DEFAULT_OWNER_NAME;
+
   const styleRaw = String(row?.response_style || 'natural');
   const responseStyle = VALID_STYLES.has(styleRaw) ? (styleRaw as UserBotSettings['responseStyle']) : 'natural';
 
@@ -102,6 +118,9 @@ function mapSettingsRow(userId: string, row?: Record<string, unknown>, personaRo
   return {
     userId,
     commandPrefix,
+    botMode,
+    menuStyle,
+    ownerName,
     aiEnabled: row?.ai_enabled !== undefined ? Boolean(row.ai_enabled) : true,
     autoReplyEnabled:
       row?.auto_reply_enabled !== undefined
@@ -158,17 +177,20 @@ export async function getUserBotSettings(pool: Pool, userId: string): Promise<Us
     await pool
       .query(
         `INSERT INTO bot_user_settings (
-           user_id, command_prefix, ai_enabled, auto_reply_enabled, ai_model, language,
+           user_id, command_prefix, bot_mode, menu_style, owner_name, ai_enabled, auto_reply_enabled, ai_model, language,
            response_style, flirt_level, persona_gender, persona_age, persona_vibe, memory_enabled,
            group_management_enabled, welcome_enabled, welcome_message, goodbye_enabled, goodbye_message,
            anti_link_enabled, anti_spam_enabled, anti_delete_enabled, max_warnings, status_viewer_enabled, media_tools_enabled,
            scheduling_enabled, utilities_enabled
          )
-         VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16, $17, $18, $19, $20, $21, $22, $23, $24, $25)
+         VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16, $17, $18, $19, $20, $21, $22, $23, $24, $25, $26, $27, $28)
          ON CONFLICT (user_id) DO NOTHING`,
         [
           userId,
           initial.commandPrefix,
+          initial.botMode,
+          initial.menuStyle,
+          initial.ownerName,
           initial.aiEnabled,
           initial.autoReplyEnabled,
           initial.aiModel,
@@ -215,6 +237,23 @@ export async function updateUserBotSettings(
       return { ok: false, error: 'Command prefix must be one of: . ! / #' };
     }
     next.commandPrefix = p;
+  }
+  if (patch.botMode !== undefined) {
+    const m = String(patch.botMode).trim().toLowerCase();
+    if (m !== 'public' && m !== 'private') {
+      return { ok: false, error: 'botMode must be public or private.' };
+    }
+    next.botMode = m;
+  }
+  if (patch.menuStyle !== undefined) {
+    const ms = Number(patch.menuStyle);
+    if (ms !== 1 && ms !== 2) {
+      return { ok: false, error: 'menuStyle must be 1 or 2.' };
+    }
+    next.menuStyle = ms;
+  }
+  if (patch.ownerName !== undefined) {
+    next.ownerName = patch.ownerName ? sanitizeShortText(patch.ownerName, 60) || DEFAULT_OWNER_NAME : DEFAULT_OWNER_NAME;
   }
   if (patch.aiEnabled !== undefined) next.aiEnabled = Boolean(patch.aiEnabled);
   if (patch.autoReplyEnabled !== undefined) next.autoReplyEnabled = Boolean(patch.autoReplyEnabled);
@@ -286,15 +325,18 @@ export async function updateUserBotSettings(
 
   const res = await pool.query<Record<string, unknown>>(
     `INSERT INTO bot_user_settings (
-       user_id, command_prefix, ai_enabled, auto_reply_enabled, ai_model, language,
+       user_id, command_prefix, bot_mode, menu_style, owner_name, ai_enabled, auto_reply_enabled, ai_model, language,
        response_style, flirt_level, persona_gender, persona_age, persona_vibe, memory_enabled,
        group_management_enabled, welcome_enabled, welcome_message, goodbye_enabled, goodbye_message,
        anti_link_enabled, anti_spam_enabled, anti_delete_enabled, max_warnings, status_viewer_enabled, media_tools_enabled,
        scheduling_enabled, utilities_enabled, updated_at
      )
-     VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,$17,$18,$19,$20,$21,$22,$23,$24,$25,NOW())
+     VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,$17,$18,$19,$20,$21,$22,$23,$24,$25,$26,$27,$28,NOW())
      ON CONFLICT (user_id) DO UPDATE SET
        command_prefix = EXCLUDED.command_prefix,
+       bot_mode = EXCLUDED.bot_mode,
+       menu_style = EXCLUDED.menu_style,
+       owner_name = EXCLUDED.owner_name,
        ai_enabled = EXCLUDED.ai_enabled,
        auto_reply_enabled = EXCLUDED.auto_reply_enabled,
        ai_model = EXCLUDED.ai_model,
@@ -323,6 +365,9 @@ export async function updateUserBotSettings(
     [
       userId,
       next.commandPrefix,
+      next.botMode,
+      next.menuStyle,
+      next.ownerName,
       next.aiEnabled,
       next.autoReplyEnabled,
       next.aiModel,

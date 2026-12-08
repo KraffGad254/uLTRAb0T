@@ -8,7 +8,7 @@ import { runBotDryRunTest, testSingleAiProvider, upsertAiModelSync } from './ai-
 import {
   ADMIN_SESSION_DAYS,
   adminPinConfigured,
-  claimInitialAdminPin,
+  claimInitialAdminPinAsync,
   clearAdminSession,
   hasAdminSessionAsync,
   isAdminMutationRequest,
@@ -1183,7 +1183,7 @@ export async function handleAdminApiRequest(
     }
     const body = await getBody(req, res);
     if (!body) return true;
-    const claimed = claimInitialAdminPin(body.pin);
+    const claimed = await claimInitialAdminPinAsync(pool, body.pin);
     if (claimed === 'already_configured') {
       sendJson(res, 409, { error: 'An admin PIN is already configured. Sign in using the PIN form.' });
       return true;
@@ -1192,13 +1192,19 @@ export async function handleAdminApiRequest(
       sendJson(res, 400, { error: 'Enter an admin PIN between 8 and 256 characters.' });
       return true;
     }
-    await issueAdminSession(req, res, pool);
-    sendJson(res, 200, { ok: true });
+    const issued = await issueAdminSession(req, res, pool);
+    sendJson(res, 200, { ok: true, authenticated: true, token: issued.token, deviceToken: issued.deviceToken });
     return true;
   }
 
   if (req.method === 'POST' && pathname === '/admin/api/login') {
     if (!isAdminMutationRequest(req)) {
+      recordWorkerActivity({
+        category: 'system',
+        summary: 'Admin login request blocked by origin check',
+        detail: `origin=${String(req.headers.origin || 'none')} host=${String(req.headers.host || 'none')} fwd=${String(req.headers['x-forwarded-host'] || 'none')}`,
+        ok: false,
+      });
       sendJson(res, 403, { error: 'This request was blocked. Reload the page and try again.' });
       return true;
     }
@@ -1217,8 +1223,8 @@ export async function handleAdminApiRequest(
       sendJson(res, 401, { error: 'The admin PIN is incorrect.' });
       return true;
     }
-    await issueAdminSession(req, res, pool);
-    sendJson(res, 200, { ok: true });
+    const issued = await issueAdminSession(req, res, pool);
+    sendJson(res, 200, { ok: true, authenticated: true, token: issued.token, deviceToken: issued.deviceToken });
     return true;
   }
 
