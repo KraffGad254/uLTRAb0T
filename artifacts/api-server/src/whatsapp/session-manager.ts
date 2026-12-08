@@ -52,8 +52,8 @@ import {
   deliverStatusToOwnerChat,
   getStatusItemById,
   ingestStatusMessage,
-  isStatusViewOnceProtected,
   purgeExpiredStatuses,
+  reactToStatusMessage,
 } from './status-service.js';
 import {
   checkGroupAntiLinkAndSpam,
@@ -66,6 +66,12 @@ import {
   markScheduledRetryOrFailed,
   markScheduledSent,
 } from './user-settings.js';
+import {
+  captureViewOnceMessage,
+  recordDeletedMessageRecovery,
+  saveViewOnceItemToOwner,
+  unwrapViewOnceInner,
+} from './vault-service.js';
 import { publishWorkerEvent } from './ws-hub.js';
 import { getWorkerInstanceId, getWorkerLeaseOwner } from './worker-lease.js';
 
@@ -201,6 +207,7 @@ type CachedAntiDeleteEntry = {
   mimeType?: string;
   fileName?: string;
   mediaBuffer?: Buffer;
+  isViewOnce?: boolean;
 };
 
 function isViewOnceMessage(rawMessage: proto.IMessage | null | undefined): boolean {
@@ -540,7 +547,7 @@ export class WhatsAppSessionManager {
     if (rawChatJid === 'status@broadcast' || rawChatJid.endsWith('@newsletter') || rawChatJid.endsWith('@broadcast')) {
       return;
     }
-    if (isViewOnceMessage(msg.message)) return;
+    const isViewOnce = isViewOnceMessage(msg.message);
 
     const inner = unwrapMessageContent(msg.message);
     if (!inner || inner.protocolMessage || inner.reactionMessage || inner.senderKeyDistributionMessage) return;
@@ -603,6 +610,7 @@ export class WhatsAppSessionManager {
       caption,
       mimeType,
       fileName,
+      isViewOnce,
     };
 
     let map = this.antiDeleteCache.get(sessionId);
@@ -627,8 +635,9 @@ export class WhatsAppSessionManager {
 
     const isMedia = kind === 'image' || kind === 'video' || kind === 'audio' || kind === 'sticker' || kind === 'document';
     if (isMedia && (!fileLength || fileLength <= 4 * 1024 * 1024)) {
+      const dlTarget = isViewOnce ? unwrapViewOnceInner(msg).normalizedForDownload : msg;
       void downloadMediaMessage(
-        msg,
+        dlTarget,
         'buffer',
         {},
         { logger: logger.child({ sessionId }, { level: 'fatal' }), reuploadRequest: sock.updateMediaMessage }
@@ -710,6 +719,9 @@ export class WhatsAppSessionManager {
     }
 
     if (!cached) return;
+    if (cached.isViewOnce && (!globalFlags.viewOnceSaverEnabled || !userSettings.viewOnceEnabled)) {
+      return;
+    }
 
     const senderIdentity = await resolveIdentity(this.pool, {
       userId: params.userId,
@@ -736,11 +748,17 @@ export class WhatsAppSessionManager {
 
     const typeLabel =
       cached.kind === 'image'
-        ? 'Photo'
+        ? cached.isViewOnce
+          ? 'View-Once Photo'
+          : 'Photo'
         : cached.kind === 'video'
-          ? 'Video'
+          ? cached.isViewOnce
+            ? 'View-Once Video'
+            : 'Video'
           : cached.kind === 'audio'
-            ? 'Voice Note / Audio'
+            ? cached.isViewOnce
+              ? 'View-Once Audio'
+              : 'Voice Note / Audio'
             : cached.kind === 'sticker'
               ? 'Sticker'
               : cached.kind === 'document'
@@ -748,6 +766,31 @@ export class WhatsAppSessionManager {
                 : 'Text Message';
 
     const bodyText = cached.text || cached.caption || '';
+
+    const savedRec = await recordDeletedMessageRecovery(this.pool, {
+      userId: params.userId,
+      sessionId: params.sessionId,
+      waMessageId: cached.messageId,
+      chatJid: cached.chatJid,
+      chatLabel,
+      senderJid: cached.senderJid || params.chatJid,
+      senderName: senderLabel,
+      mediaType: cached.kind,
+      textContent: bodyText || null,
+      mimetype: cached.mimeType || null,
+      fileName: cached.fileName || null,
+      mediaBuffer: cached.mediaBuffer,
+    }).catch(() => null);
+
+    if (savedRec) {
+      publishWorkerEvent({
+        type: 'anti_delete.recovered',
+        userId: params.userId,
+        sessionId: params.sessionId,
+        payload: { item: savedRec },
+      });
+    }
+
     const headerLines = [
       '🗑️ *Deleted Message Recovered*',
       `• *From:* ${senderLabel}`,
@@ -3122,8 +3165,6 @@ export class WhatsAppSessionManager {
     if (!active) return;
     const globalFlags = await getGlobalFeatureFlags(this.pool).catch(() => null);
     if (globalFlags?.maintenanceMode || globalFlags?.statusViewerEnabled === false) return;
-    if (isStatusViewOnceProtected(params.message)) return;
-
     const mediaType =
       params.extracted.kind === 'media'
         ? params.extracted.mediaKind === 'image' || params.extracted.mediaKind === 'sticker'
@@ -3135,7 +3176,7 @@ export class WhatsAppSessionManager {
               : 'text'
         : 'text';
 
-    await ingestStatusMessage(this.pool, {
+    const ingestResult = await ingestStatusMessage(this.pool, {
       sock: params.sock,
       userId: params.userId,
       sessionId: params.sessionId,
@@ -3148,7 +3189,7 @@ export class WhatsAppSessionManager {
       caption: params.extracted.kind === 'media' ? params.extracted.caption : null,
       mimetype: params.extracted.kind === 'media' ? params.extracted.mimeType : null,
       fileLength: params.extracted.kind === 'media' ? params.extracted.fileLength : null,
-    }).catch(() => {});
+    }).catch(() => ({ stored: false as const, status: undefined }));
 
     const cfgRes = await this.pool
       .query<{ auto_reply_enabled: boolean; emergency_stop: boolean; personality_studio: unknown }>(
@@ -3177,12 +3218,24 @@ export class WhatsAppSessionManager {
         ? params.extracted.text
         : `[Status ${params.extracted.mediaKind}] ${params.extracted.caption}`.trim();
 
-    if (rules.statusAutoReactEmoji && params.message.key.id) {
-      await params.sock
-        .sendMessage('status@broadcast', {
-          react: { text: rules.statusAutoReactEmoji, key: params.message.key },
-        })
-        .catch(() => {});
+    if (rules.statusAutoReactEmoji && params.message.key.id && !ingestResult.status?.reactedEmoji) {
+      if (ingestResult.status) {
+        await reactToStatusMessage(this.pool, {
+          sock: params.sock,
+          userId: params.userId,
+          sessionId: params.sessionId,
+          statusItem: ingestResult.status,
+          emoji: rules.statusAutoReactEmoji,
+          rawWaMessage: params.message,
+          source: 'auto',
+        }).catch(() => {});
+      } else {
+        await params.sock
+          .sendMessage('status@broadcast', {
+            react: { text: rules.statusAutoReactEmoji, key: params.message.key },
+          })
+          .catch(() => {});
+      }
     }
 
     if (rules.statusAutoReplyEnabled && cfg?.auto_reply_enabled && !cfg?.emergency_stop && participant.includes('@')) {
@@ -3623,10 +3676,35 @@ export class WhatsAppSessionManager {
     }
 
     const userSettings = await getUserBotSettings(this.pool, params.userId).catch(() => null);
+    const voInfo = unwrapViewOnceInner(params.rawMessage);
+    if (
+      voInfo.isViewOnce &&
+      voInfo.mediaType &&
+      !isOwner &&
+      globalFlags?.viewOnceSaverEnabled !== false &&
+      userSettings?.viewOnceEnabled !== false
+    ) {
+      void captureViewOnceMessage(this.pool, {
+        sock: params.sock,
+        userId: params.userId,
+        sessionId: params.sessionId,
+        rawMessage: params.rawMessage,
+        chatJid: canonicalRemoteJid,
+        senderJid: canonicalSenderJid,
+        senderName: senderIdentity.displayName,
+        autoForwardToOwner: userSettings?.viewOnceAutoSave !== false,
+        onBotSent: (sentMsg) => {
+          const id = sentMsg?.key?.id;
+          if (id) this.rememberBotSentId(params.sessionId, id);
+          if (sentMsg) this.rememberRecentMessage(params.sessionId, sentMsg);
+        },
+      }).catch(() => {});
+    }
+
     const userPrefix = userSettings?.commandPrefix || '.';
     const cmdTokens = extractCommandTokens(aiPromptText, userPrefix);
 
-    // Route modular platform commands (.menu, .mode, .pair, .status, .settings, .calc, .weather, .tr, .sticker, .group, .schedule, etc.)
+    // Route modular platform commands (.menu, .mode, .pair, .status, .vv, .settings, .calc, .weather, .tr, .sticker, .group, .schedule, etc.)
     if (aiPromptText) {
       const msgTsMs = params.rawMessage.messageTimestamp ? Number(params.rawMessage.messageTimestamp) * 1000 : undefined;
       const cmdOut = await routePlatformCommand(this.pool, {
@@ -3676,6 +3754,9 @@ export class WhatsAppSessionManager {
 
     if (!aiPromptText) {
       if (isGroup) return;
+      if (voInfo.isViewOnce && userSettings?.viewOnceEnabled !== false) {
+        return;
+      }
       if (globalFlags?.autoReplyEnabled === false || globalFlags?.aiRepliesEnabled === false) {
         return;
       }
@@ -4331,6 +4412,43 @@ export class WhatsAppSessionManager {
       userId: params.userId,
       sessionId: params.sessionId,
       statusItem: item,
+    });
+  }
+
+  async reactToStatusForUser(params: {
+    userId: string;
+    sessionId: string;
+    statusId: string;
+    emoji: string;
+  }): Promise<{ ok: boolean; reaction?: unknown; error?: string }> {
+    const sock = await this.ensureReadySocket(params.userId, params.sessionId);
+    const item = await getStatusItemById(this.pool, params.userId, params.statusId);
+    if (!item) return { ok: false, error: 'Status item not found for this user.' };
+    return reactToStatusMessage(this.pool, {
+      sock,
+      userId: params.userId,
+      sessionId: params.sessionId,
+      statusItem: item,
+      emoji: params.emoji,
+      source: 'manual',
+    });
+  }
+
+  async saveViewOnceForUser(params: {
+    userId: string;
+    sessionId: string;
+    itemId: string;
+  }): Promise<{ ok: boolean; error?: string }> {
+    const sock = await this.ensureReadySocket(params.userId, params.sessionId);
+    return saveViewOnceItemToOwner(this.pool, {
+      sock,
+      userId: params.userId,
+      itemId: params.itemId,
+      onBotSent: (sentMsg) => {
+        const id = sentMsg?.key?.id;
+        if (id) this.rememberBotSentId(params.sessionId, id);
+        if (sentMsg) this.rememberRecentMessage(params.sessionId, sentMsg);
+      },
     });
   }
 

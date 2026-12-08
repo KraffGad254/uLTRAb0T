@@ -40,6 +40,7 @@ import {
 import {
   getStatusPreferences,
   listStatuses,
+  listStatusReactions,
   saveStatusPreferences,
   type StatusMediaType,
 } from './status-service.js';
@@ -49,6 +50,7 @@ import {
   listScheduledMessages,
   updateUserBotSettings,
 } from './user-settings.js';
+import { listDeletedMessages, listViewOnceItems } from './vault-service.js';
 import { getWsStats, publishWorkerEvent } from './ws-hub.js';
 
 const MAX_BODY_BYTES = 64 * 1024;
@@ -1392,6 +1394,33 @@ export async function handleAdminApiRequest(
       return true;
     }
 
+    if (req.method === 'GET' && pathname === '/admin/api/statuses/reactions') {
+      await ensurePlatformTables(pool).catch(() => {});
+      const u = new URL(req.url || '/', 'http://localhost');
+      const userId = u.searchParams.get('userId')?.trim() || undefined;
+      const out = await listStatusReactions(pool, { userId, limit: 50 });
+      sendJson(res, 200, out);
+      return true;
+    }
+
+    if (req.method === 'GET' && pathname === '/admin/api/view-once') {
+      await ensurePlatformTables(pool).catch(() => {});
+      const u = new URL(req.url || '/', 'http://localhost');
+      const userId = u.searchParams.get('userId')?.trim() || undefined;
+      const out = await listViewOnceItems(pool, { userId, limit: 40, includeMedia: true });
+      sendJson(res, 200, out);
+      return true;
+    }
+
+    if (req.method === 'GET' && pathname === '/admin/api/anti-delete') {
+      await ensurePlatformTables(pool).catch(() => {});
+      const u = new URL(req.url || '/', 'http://localhost');
+      const userId = u.searchParams.get('userId')?.trim() || undefined;
+      const out = await listDeletedMessages(pool, { userId, limit: 40, includeMedia: true });
+      sendJson(res, 200, out);
+      return true;
+    }
+
     if (req.method === 'GET' && pathname === '/admin/api/queues') {
       await ensurePlatformTables(pool).catch(() => {});
       const [jobsRes, failedRes, scheduled] = await Promise.all([
@@ -1489,6 +1518,8 @@ export async function handleAdminApiRequest(
       '/admin/api/contacts/watch',
       '/admin/api/statuses/download',
       '/admin/api/statuses/preferences',
+      '/admin/api/statuses/react',
+      '/admin/api/view-once/save',
       '/admin/api/queues/retry',
       '/admin/api/queues/cancel',
       '/admin/api/settings/save',
@@ -1642,6 +1673,35 @@ export async function handleAdminApiRequest(
           return true;
         }
         sendJson(res, 200, { ok: true, preferences: saved.preferences });
+      } else if (pathname === '/admin/api/statuses/react') {
+        const userId = typeof body.userId === 'string' ? body.userId.trim() : '';
+        const sessionId = typeof body.sessionId === 'string' ? body.sessionId.trim() : '';
+        const statusId = typeof body.statusId === 'string' ? body.statusId.trim() : '';
+        const emoji = typeof body.emoji === 'string' ? body.emoji.trim() : '';
+        if (!userId || !sessionId || !statusId || !emoji) {
+          sendJson(res, 400, { error: 'userId, sessionId, statusId, and emoji are required.' });
+          return true;
+        }
+        const out = await manager.reactToStatusForUser({ userId, sessionId, statusId, emoji });
+        if (!out.ok) {
+          sendJson(res, 400, { error: out.error || 'Could not send status reaction.' });
+          return true;
+        }
+        sendJson(res, 200, { ok: true, reaction: out.reaction });
+      } else if (pathname === '/admin/api/view-once/save') {
+        const userId = typeof body.userId === 'string' ? body.userId.trim() : '';
+        const sessionId = typeof body.sessionId === 'string' ? body.sessionId.trim() : '';
+        const itemId = typeof body.itemId === 'string' ? body.itemId.trim() : '';
+        if (!userId || !sessionId || !itemId) {
+          sendJson(res, 400, { error: 'userId, sessionId, and itemId are required.' });
+          return true;
+        }
+        const out = await manager.saveViewOnceForUser({ userId, sessionId, itemId });
+        if (!out.ok) {
+          sendJson(res, 400, { error: out.error || 'Could not send view-once media.' });
+          return true;
+        }
+        sendJson(res, 200, { ok: true });
       } else if (pathname === '/admin/api/queues/retry') {
         const kind = typeof body.kind === 'string' ? body.kind.trim() : '';
         const id = typeof body.id === 'string' ? body.id.trim() : '';

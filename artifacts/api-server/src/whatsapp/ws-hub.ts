@@ -12,6 +12,9 @@ export type WorkerWsEventType =
   | 'message.status'
   | 'contact.updated'
   | 'status.received'
+  | 'status.reacted'
+  | 'view_once.captured'
+  | 'anti_delete.recovered'
   | 'queue.updated'
   | 'settings.updated'
   | 'activity.logged';

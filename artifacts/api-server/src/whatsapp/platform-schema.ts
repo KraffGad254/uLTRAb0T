@@ -70,6 +70,10 @@ export async function ensurePlatformTables(pool: Pool): Promise<void> {
         CREATE TABLE IF NOT EXISTS whatsapp_status_preferences (
           user_id TEXT PRIMARY KEY,
           enabled BOOLEAN NOT NULL DEFAULT true,
+          auto_view_status BOOLEAN NOT NULL DEFAULT true,
+          auto_react_status BOOLEAN NOT NULL DEFAULT false,
+          status_reaction_emojis JSONB NOT NULL DEFAULT '["❤️","🔥","😍","👏"]'::jsonb,
+          status_reaction_mode TEXT NOT NULL DEFAULT 'rotate',
           monitor_mode TEXT NOT NULL DEFAULT 'all',
           auto_download_to_owner BOOLEAN NOT NULL DEFAULT false,
           notify_on_status BOOLEAN NOT NULL DEFAULT false,
@@ -100,6 +104,10 @@ export async function ensurePlatformTables(pool: Pool): Promise<void> {
           file_length INTEGER,
           media_preview_b64 TEXT,
           raw_message_json JSONB,
+          viewed_by_bot BOOLEAN NOT NULL DEFAULT false,
+          viewed_at TIMESTAMPTZ,
+          reacted_emoji TEXT,
+          reacted_at TIMESTAMPTZ,
           downloaded_to_owner BOOLEAN NOT NULL DEFAULT false,
           notified_owner BOOLEAN NOT NULL DEFAULT false,
           posted_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
@@ -116,6 +124,74 @@ export async function ensurePlatformTables(pool: Pool): Promise<void> {
       await pool.query(`
         CREATE INDEX IF NOT EXISTS idx_wa_status_items_expires
         ON whatsapp_status_items (expires_at ASC)
+      `);
+
+      await pool.query(`
+        CREATE TABLE IF NOT EXISTS whatsapp_status_reactions (
+          id TEXT PRIMARY KEY,
+          user_id TEXT NOT NULL,
+          session_id TEXT NOT NULL,
+          status_item_id TEXT,
+          status_wa_id TEXT NOT NULL,
+          sender_jid TEXT NOT NULL,
+          sender_name TEXT,
+          emoji TEXT NOT NULL,
+          source TEXT NOT NULL DEFAULT 'auto',
+          status_preview TEXT,
+          created_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+        )
+      `);
+      await pool.query(`
+        CREATE INDEX IF NOT EXISTS idx_wa_status_reactions_user_created
+        ON whatsapp_status_reactions (user_id, created_at DESC)
+      `);
+
+      await pool.query(`
+        CREATE TABLE IF NOT EXISTS whatsapp_view_once_items (
+          id TEXT PRIMARY KEY,
+          user_id TEXT NOT NULL,
+          session_id TEXT NOT NULL,
+          wa_message_id TEXT NOT NULL,
+          chat_jid TEXT NOT NULL,
+          sender_jid TEXT NOT NULL,
+          sender_name TEXT,
+          media_type TEXT NOT NULL,
+          caption TEXT,
+          mimetype TEXT,
+          file_length INTEGER,
+          media_data_b64 TEXT,
+          forwarded_to_owner BOOLEAN NOT NULL DEFAULT false,
+          captured_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+          UNIQUE (session_id, wa_message_id)
+        )
+      `);
+      await pool.query(`
+        CREATE INDEX IF NOT EXISTS idx_wa_view_once_user_captured
+        ON whatsapp_view_once_items (user_id, captured_at DESC)
+      `);
+
+      await pool.query(`
+        CREATE TABLE IF NOT EXISTS whatsapp_deleted_messages (
+          id TEXT PRIMARY KEY,
+          user_id TEXT NOT NULL,
+          session_id TEXT NOT NULL,
+          wa_message_id TEXT NOT NULL,
+          chat_jid TEXT NOT NULL,
+          chat_label TEXT,
+          sender_jid TEXT NOT NULL,
+          sender_name TEXT,
+          media_type TEXT NOT NULL DEFAULT 'text',
+          text_content TEXT,
+          mimetype TEXT,
+          file_name TEXT,
+          media_data_b64 TEXT,
+          deleted_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+          UNIQUE (session_id, wa_message_id)
+        )
+      `);
+      await pool.query(`
+        CREATE INDEX IF NOT EXISTS idx_wa_deleted_msgs_user_deleted
+        ON whatsapp_deleted_messages (user_id, deleted_at DESC)
       `);
 
       await pool.query(`
@@ -143,6 +219,8 @@ export async function ensurePlatformTables(pool: Pool): Promise<void> {
           anti_link_enabled BOOLEAN NOT NULL DEFAULT false,
           anti_spam_enabled BOOLEAN NOT NULL DEFAULT false,
           anti_delete_enabled BOOLEAN NOT NULL DEFAULT true,
+          view_once_enabled BOOLEAN NOT NULL DEFAULT true,
+          view_once_auto_save BOOLEAN NOT NULL DEFAULT true,
           max_warnings INTEGER NOT NULL DEFAULT 3,
           status_viewer_enabled BOOLEAN NOT NULL DEFAULT true,
           media_tools_enabled BOOLEAN NOT NULL DEFAULT true,
@@ -195,6 +273,12 @@ export async function ensurePlatformTables(pool: Pool): Promise<void> {
         .query(`ALTER TABLE bot_user_settings ADD COLUMN IF NOT EXISTS anti_delete_enabled BOOLEAN NOT NULL DEFAULT true`)
         .catch(() => {});
       await pool
+        .query(`ALTER TABLE bot_user_settings ADD COLUMN IF NOT EXISTS view_once_enabled BOOLEAN NOT NULL DEFAULT true`)
+        .catch(() => {});
+      await pool
+        .query(`ALTER TABLE bot_user_settings ADD COLUMN IF NOT EXISTS view_once_auto_save BOOLEAN NOT NULL DEFAULT true`)
+        .catch(() => {});
+      await pool
         .query(`ALTER TABLE bot_user_settings ADD COLUMN IF NOT EXISTS bot_mode TEXT NOT NULL DEFAULT 'public'`)
         .catch(() => {});
       await pool
@@ -205,6 +289,30 @@ export async function ensurePlatformTables(pool: Pool): Promise<void> {
         .catch(() => {});
       await pool
         .query(`ALTER TABLE bot_user_settings ALTER COLUMN owner_name SET DEFAULT 'khamic inc'`)
+        .catch(() => {});
+      await pool
+        .query(`ALTER TABLE whatsapp_status_preferences ADD COLUMN IF NOT EXISTS auto_view_status BOOLEAN NOT NULL DEFAULT true`)
+        .catch(() => {});
+      await pool
+        .query(`ALTER TABLE whatsapp_status_preferences ADD COLUMN IF NOT EXISTS auto_react_status BOOLEAN NOT NULL DEFAULT false`)
+        .catch(() => {});
+      await pool
+        .query(`ALTER TABLE whatsapp_status_preferences ADD COLUMN IF NOT EXISTS status_reaction_emojis JSONB NOT NULL DEFAULT '["❤️","🔥","😍","👏"]'::jsonb`)
+        .catch(() => {});
+      await pool
+        .query(`ALTER TABLE whatsapp_status_preferences ADD COLUMN IF NOT EXISTS status_reaction_mode TEXT NOT NULL DEFAULT 'rotate'`)
+        .catch(() => {});
+      await pool
+        .query(`ALTER TABLE whatsapp_status_items ADD COLUMN IF NOT EXISTS viewed_by_bot BOOLEAN NOT NULL DEFAULT false`)
+        .catch(() => {});
+      await pool
+        .query(`ALTER TABLE whatsapp_status_items ADD COLUMN IF NOT EXISTS viewed_at TIMESTAMPTZ`)
+        .catch(() => {});
+      await pool
+        .query(`ALTER TABLE whatsapp_status_items ADD COLUMN IF NOT EXISTS reacted_emoji TEXT`)
+        .catch(() => {});
+      await pool
+        .query(`ALTER TABLE whatsapp_status_items ADD COLUMN IF NOT EXISTS reacted_at TIMESTAMPTZ`)
         .catch(() => {});
 
       schemaEnsured = true;

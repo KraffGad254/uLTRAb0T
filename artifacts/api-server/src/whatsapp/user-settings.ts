@@ -27,6 +27,8 @@ export interface UserBotSettings {
   antiLinkEnabled: boolean;
   antiSpamEnabled: boolean;
   antiDeleteEnabled: boolean;
+  viewOnceEnabled: boolean;
+  viewOnceAutoSave: boolean;
   maxWarnings: number;
   statusViewerEnabled: boolean;
   mediaToolsEnabled: boolean;
@@ -75,6 +77,8 @@ const DEFAULT_SETTINGS_BASE: Omit<UserBotSettings, 'userId' | 'updatedAt'> = {
   antiLinkEnabled: false,
   antiSpamEnabled: false,
   antiDeleteEnabled: true,
+  viewOnceEnabled: true,
+  viewOnceAutoSave: true,
   maxWarnings: 3,
   statusViewerEnabled: true,
   mediaToolsEnabled: true,
@@ -150,6 +154,8 @@ function mapSettingsRow(userId: string, row?: Record<string, unknown>, personaRo
     antiLinkEnabled: row?.anti_link_enabled !== undefined ? Boolean(row.anti_link_enabled) : false,
     antiSpamEnabled: row?.anti_spam_enabled !== undefined ? Boolean(row.anti_spam_enabled) : false,
     antiDeleteEnabled: row?.anti_delete_enabled !== undefined ? Boolean(row.anti_delete_enabled) : true,
+    viewOnceEnabled: row?.view_once_enabled !== undefined ? Boolean(row.view_once_enabled) : true,
+    viewOnceAutoSave: row?.view_once_auto_save !== undefined ? Boolean(row.view_once_auto_save) : true,
     maxWarnings,
     statusViewerEnabled: row?.status_viewer_enabled !== undefined ? Boolean(row.status_viewer_enabled) : true,
     mediaToolsEnabled: row?.media_tools_enabled !== undefined ? Boolean(row.media_tools_enabled) : true,
@@ -180,10 +186,10 @@ export async function getUserBotSettings(pool: Pool, userId: string): Promise<Us
            user_id, command_prefix, bot_mode, menu_style, owner_name, ai_enabled, auto_reply_enabled, ai_model, language,
            response_style, flirt_level, persona_gender, persona_age, persona_vibe, memory_enabled,
            group_management_enabled, welcome_enabled, welcome_message, goodbye_enabled, goodbye_message,
-           anti_link_enabled, anti_spam_enabled, anti_delete_enabled, max_warnings, status_viewer_enabled, media_tools_enabled,
-           scheduling_enabled, utilities_enabled
+           anti_link_enabled, anti_spam_enabled, anti_delete_enabled, view_once_enabled, view_once_auto_save,
+           max_warnings, status_viewer_enabled, media_tools_enabled, scheduling_enabled, utilities_enabled
          )
-         VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16, $17, $18, $19, $20, $21, $22, $23, $24, $25, $26, $27, $28)
+         VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16, $17, $18, $19, $20, $21, $22, $23, $24, $25, $26, $27, $28, $29, $30)
          ON CONFLICT (user_id) DO NOTHING`,
         [
           userId,
@@ -209,6 +215,8 @@ export async function getUserBotSettings(pool: Pool, userId: string): Promise<Us
           initial.antiLinkEnabled,
           initial.antiSpamEnabled,
           initial.antiDeleteEnabled,
+          initial.viewOnceEnabled,
+          initial.viewOnceAutoSave,
           initial.maxWarnings,
           initial.statusViewerEnabled,
           initial.mediaToolsEnabled,
@@ -311,6 +319,8 @@ export async function updateUserBotSettings(
   if (patch.antiLinkEnabled !== undefined) next.antiLinkEnabled = Boolean(patch.antiLinkEnabled);
   if (patch.antiSpamEnabled !== undefined) next.antiSpamEnabled = Boolean(patch.antiSpamEnabled);
   if (patch.antiDeleteEnabled !== undefined) next.antiDeleteEnabled = Boolean(patch.antiDeleteEnabled);
+  if (patch.viewOnceEnabled !== undefined) next.viewOnceEnabled = Boolean(patch.viewOnceEnabled);
+  if (patch.viewOnceAutoSave !== undefined) next.viewOnceAutoSave = Boolean(patch.viewOnceAutoSave);
   if (patch.maxWarnings !== undefined) {
     const w = Number(patch.maxWarnings);
     if (!Number.isInteger(w) || w < 1 || w > 10) {
@@ -328,10 +338,10 @@ export async function updateUserBotSettings(
        user_id, command_prefix, bot_mode, menu_style, owner_name, ai_enabled, auto_reply_enabled, ai_model, language,
        response_style, flirt_level, persona_gender, persona_age, persona_vibe, memory_enabled,
        group_management_enabled, welcome_enabled, welcome_message, goodbye_enabled, goodbye_message,
-       anti_link_enabled, anti_spam_enabled, anti_delete_enabled, max_warnings, status_viewer_enabled, media_tools_enabled,
-       scheduling_enabled, utilities_enabled, updated_at
+       anti_link_enabled, anti_spam_enabled, anti_delete_enabled, view_once_enabled, view_once_auto_save,
+       max_warnings, status_viewer_enabled, media_tools_enabled, scheduling_enabled, utilities_enabled, updated_at
      )
-     VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,$17,$18,$19,$20,$21,$22,$23,$24,$25,$26,$27,$28,NOW())
+     VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,$17,$18,$19,$20,$21,$22,$23,$24,$25,$26,$27,$28,$29,$30,NOW())
      ON CONFLICT (user_id) DO UPDATE SET
        command_prefix = EXCLUDED.command_prefix,
        bot_mode = EXCLUDED.bot_mode,
@@ -355,6 +365,8 @@ export async function updateUserBotSettings(
        anti_link_enabled = EXCLUDED.anti_link_enabled,
        anti_spam_enabled = EXCLUDED.anti_spam_enabled,
        anti_delete_enabled = EXCLUDED.anti_delete_enabled,
+       view_once_enabled = EXCLUDED.view_once_enabled,
+       view_once_auto_save = EXCLUDED.view_once_auto_save,
        max_warnings = EXCLUDED.max_warnings,
        status_viewer_enabled = EXCLUDED.status_viewer_enabled,
        media_tools_enabled = EXCLUDED.media_tools_enabled,
@@ -386,6 +398,8 @@ export async function updateUserBotSettings(
       next.antiLinkEnabled,
       next.antiSpamEnabled,
       next.antiDeleteEnabled,
+      next.viewOnceEnabled,
+      next.viewOnceAutoSave,
       next.maxWarnings,
       next.statusViewerEnabled,
       next.mediaToolsEnabled,

@@ -31,6 +31,7 @@ import {
 import {
   getStatusPreferences,
   listStatuses,
+  listStatusReactions,
   saveStatusPreferences,
   type StatusMediaType,
 } from './status-service.js';
@@ -41,6 +42,7 @@ import {
   listScheduledMessages,
   updateUserBotSettings,
 } from './user-settings.js';
+import { listDeletedMessages, listViewOnceItems } from './vault-service.js';
 import { getWsStats, handleWorkerWebSocketUpgrade, publishWorkerEvent } from './ws-hub.js';
 import {
   acquireOrRenewWorkerLease,
@@ -542,6 +544,11 @@ const server = http.createServer(async (req, res) => {
   const isStatusesList = pathname === '/internal/whatsapp/statuses/list';
   const isStatusesDownload = pathname === '/internal/whatsapp/statuses/download';
   const isStatusesPrefs = pathname === '/internal/whatsapp/statuses/preferences';
+  const isStatusesReact = pathname === '/internal/whatsapp/statuses/react';
+  const isStatusesReactions = pathname === '/internal/whatsapp/statuses/reactions';
+  const isViewOnceList = pathname === '/internal/whatsapp/view-once/list';
+  const isViewOnceSave = pathname === '/internal/whatsapp/view-once/save';
+  const isAntiDeleteList = pathname === '/internal/whatsapp/anti-delete/list';
   const isUserSettings = pathname === '/internal/whatsapp/settings';
   const isSchedules = pathname === '/internal/whatsapp/schedules';
   const isRetries = pathname === '/internal/whatsapp/retries';
@@ -575,6 +582,11 @@ const server = http.createServer(async (req, res) => {
     isStatusesList ||
     isStatusesDownload ||
     isStatusesPrefs ||
+    isStatusesReact ||
+    isStatusesReactions ||
+    isViewOnceList ||
+    isViewOnceSave ||
+    isAntiDeleteList ||
     isUserSettings ||
     isSchedules ||
     isRetries ||
@@ -719,6 +731,9 @@ const server = http.createServer(async (req, res) => {
         isContactsUpdate ||
         isStatusesList ||
         isStatusesPrefs ||
+        isStatusesReactions ||
+        isViewOnceList ||
+        isAntiDeleteList ||
         isUserSettings ||
         isSchedules ||
         isRetries ||
@@ -878,6 +893,79 @@ const server = http.createServer(async (req, res) => {
       }
       const preferences = await getStatusPreferences(pool, userId);
       sendJson(res, 200, { ok: true, preferences });
+      return;
+    }
+
+    if (isStatusesReact) {
+      const statusId = typeof body.statusId === 'string' ? body.statusId.trim() : '';
+      const emoji = typeof body.emoji === 'string' ? body.emoji.trim() : '';
+      if (!statusId || !emoji) {
+        sendJson(res, 400, { error: 'statusId and emoji are required' });
+        return;
+      }
+      const out = await manager.reactToStatusForUser({ userId, sessionId, statusId, emoji });
+      if (!out.ok) {
+        sendJson(res, 400, { error: out.error || 'Could not send status reaction' });
+        return;
+      }
+      sendJson(res, 200, { ok: true, reaction: out.reaction });
+      return;
+    }
+
+    if (isStatusesReactions) {
+      const out = await listStatusReactions(pool, {
+        userId,
+        limit: typeof body.limit === 'number' ? body.limit : undefined,
+        offset: typeof body.offset === 'number' ? body.offset : undefined,
+      });
+      sendJson(res, 200, { ok: true, ...out });
+      return;
+    }
+
+    if (isViewOnceList) {
+      const flags = await getGlobalFeatureFlags(pool).catch(() => null);
+      if (flags && !flags.viewOnceSaverEnabled) {
+        sendJson(res, 403, { error: 'View-Once Saver is currently disabled by administrator' });
+        return;
+      }
+      const out = await listViewOnceItems(pool, {
+        userId,
+        limit: typeof body.limit === 'number' ? body.limit : undefined,
+        offset: typeof body.offset === 'number' ? body.offset : undefined,
+        includeMedia: body.includeMedia !== false,
+      });
+      sendJson(res, 200, { ok: true, ...out });
+      return;
+    }
+
+    if (isViewOnceSave) {
+      const flags = await getGlobalFeatureFlags(pool).catch(() => null);
+      if (flags && !flags.viewOnceSaverEnabled) {
+        sendJson(res, 403, { error: 'View-Once Saver is currently disabled by administrator' });
+        return;
+      }
+      const itemId = typeof body.itemId === 'string' ? body.itemId.trim() : '';
+      if (!itemId) {
+        sendJson(res, 400, { error: 'itemId is required' });
+        return;
+      }
+      const out = await manager.saveViewOnceForUser({ userId, sessionId, itemId });
+      if (!out.ok) {
+        sendJson(res, 400, { error: out.error || 'Could not save view-once media' });
+        return;
+      }
+      sendJson(res, 200, { ok: true });
+      return;
+    }
+
+    if (isAntiDeleteList) {
+      const out = await listDeletedMessages(pool, {
+        userId,
+        limit: typeof body.limit === 'number' ? body.limit : undefined,
+        offset: typeof body.offset === 'number' ? body.offset : undefined,
+        includeMedia: body.includeMedia !== false,
+      });
+      sendJson(res, 200, { ok: true, ...out });
       return;
     }
 

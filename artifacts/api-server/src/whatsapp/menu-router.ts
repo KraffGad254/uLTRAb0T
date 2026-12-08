@@ -1,5 +1,7 @@
 import type { Pool } from 'pg';
-import { proto, type WAMessage, type WAMessageKey, type WASocket } from '@whiskeysockets/baileys';
+import pino from 'pino';
+import { downloadMediaMessage, proto, type WAMessage, type WAMessageKey, type WASocket } from '@whiskeysockets/baileys';
+import { resolveLogLevel } from '../lib/logger.js';
 import {
   clearContactMemoryByJid,
   createReminder,
@@ -36,13 +38,20 @@ import {
   syncGroupDirectory,
 } from './identity-resolver.js';
 import { resolvePublicAppUrl } from './neon-auth-state.js';
-import { handleStatusCommand } from './status-service.js';
+import { handleStatusCommand, saveStatusPreferences } from './status-service.js';
 import {
   DEFAULT_OWNER_NAME,
   getUserBotSettings,
   listScheduledMessages,
   updateUserBotSettings,
 } from './user-settings.js';
+import {
+  getOwnerSelfJidForSock,
+  listViewOnceItems,
+  saveViewOnceItemToOwner,
+  sendMediaBufferToChat,
+  unwrapViewOnceInner,
+} from './vault-service.js';
 import { WORKER_VERSION } from './worker-meta.js';
 
 interface MenuSessionState {
@@ -109,8 +118,8 @@ export const MENU_CATEGORIES: MenuCategoryDef[] = [
     title: 'STATUS',
     sectionCode: 'STATUS-CMDS',
     aliases: ['statusmenu', 'status-cmds', 'statuscmds'],
-    description: 'View, save & auto-monitor WhatsApp statuses',
-    commands: ['status', 'savestatus', 'autostatusview'],
+    description: 'View, react to & save WhatsApp statuses',
+    commands: ['status', 'savestatus', 'autoview', 'autoreact', 'autostatusview'],
   },
   {
     id: 4,
@@ -150,8 +159,8 @@ export const MENU_CATEGORIES: MenuCategoryDef[] = [
     title: 'MEDIA',
     sectionCode: 'MEDIA-CMDS',
     aliases: ['mediamenu', 'media-cmds', 'mediacmds'],
-    description: 'AI images, photo edits, stickers & link fetcher',
-    commands: ['img', 'edit', 'sticker', 'dl'],
+    description: 'AI images, view-once saver, stickers & links',
+    commands: ['img', 'edit', 'sticker', 'dl', 'vv', 'viewonce'],
   },
   {
     id: 7,
@@ -467,11 +476,14 @@ function getCategoryDetailedLines(catId: number, p: string): string[] {
     case 3:
       return [
         `*${p}status* — Status overview & counts`,
+        `*${p}autoview on|off* — Toggle viewing contacts' statuses`,
+        `*${p}autoreact on|off* — Toggle auto emoji reactions`,
+        `*${p}status emojis ❤️ 🔥 😍* — Set 1 emoji or list`,
+        `*${p}status reactions* — View your recent reactions`,
         `*${p}status list [image|video|text]* — Active statuses`,
         `*${p}status dl <number>* / *${p}savestatus* — Save status`,
         `*${p}status watch <name|phone>* — Monitor contact`,
         `*${p}autostatusview on|off* — Auto-forward new statuses`,
-        `*${p}status settings* — Full status configuration`,
       ];
     case 4:
       return [
@@ -492,6 +504,8 @@ function getCategoryDetailedLines(catId: number, p: string): string[] {
       ];
     case 6:
       return [
+        `*${p}vv* / *${p}viewonce* — Save replied or captured view-once media`,
+        `*${p}vv list* / *${p}vv save <#>* — Browse or re-send saved view-once`,
         `*${p}img <prompt>* — Generate an AI image`,
         `*${p}edit <instruction>* — Edit attached/replied photo`,
         `*${p}sticker* — Convert attached/replied photo to sticker`,
@@ -1123,7 +1137,7 @@ export async function routePlatformCommand(
     };
   }
 
-  if (command === 'status' || command === 'savestatus' || command === 'autostatusview') {
+  if (command === 'status' || command === 'savestatus' || command === 'autostatusview' || command === 'autoview' || command === 'autoreact') {
     if (!globalFlags.statusViewerEnabled) {
       return { handled: true, reply: 'Status Viewer is currently disabled by administrator.' };
     }
@@ -1133,6 +1147,32 @@ export async function routePlatformCommand(
     if (!params.isOwner) {
       return { handled: true, reply: 'Status Viewer is private to the bot owner.' };
     }
+    if (command === 'autoview') {
+      const mode = argsText.trim().toLowerCase();
+      if (mode !== 'on' && mode !== 'off') {
+        return { handled: true, reply: `Usage: *${p}autoview on* or *${p}autoview off*` };
+      }
+      await saveStatusPreferences(pool, params.userId, { autoViewStatus: mode === 'on', ...(mode === 'on' ? { enabled: true } : {}) });
+      return { handled: true, reply: `✅ Status Auto-View turned *${mode.toUpperCase()}*.` };
+    }
+    if (command === 'autoreact') {
+      const mode = argsText.trim().toLowerCase();
+      if (mode === 'on' || mode === 'off') {
+        await saveStatusPreferences(pool, params.userId, { autoReactStatus: mode === 'on', ...(mode === 'on' ? { enabled: true } : {}) });
+        return { handled: true, reply: `✅ Status Auto Emoji Reactions turned *${mode.toUpperCase()}*.` };
+      }
+      if (argsText.trim()) {
+        const saved = await saveStatusPreferences(pool, params.userId, {
+          autoReactStatus: true,
+          enabled: true,
+          statusReactionEmojis: argsText.trim(),
+        });
+        if (!saved.ok) return { handled: true, reply: `❌ ${saved.error}` };
+        return { handled: true, reply: `✅ Status Auto-React ON with emojis: ${saved.preferences.statusReactionEmojis.join(' ')}` };
+      }
+      return { handled: true, reply: `Usage: *${p}autoreact on|off* or *${p}autoreact ❤️ 🔥 😍*` };
+    }
+
     const mappedArgs =
       command === 'savestatus'
         ? argsText.trim()
@@ -1149,6 +1189,148 @@ export async function routePlatformCommand(
       prefix: p,
     });
     return { handled: true, reply };
+  }
+
+  if (command === 'vv' || command === 'viewonce') {
+    if (!globalFlags.viewOnceSaverEnabled) {
+      return { handled: true, reply: 'View-Once Saver is currently disabled by administrator.' };
+    }
+    if (!params.isOwner) {
+      return { handled: true, reply: 'View-Once Saver is private to the bot owner.' };
+    }
+    const cleanArgs = argsText.trim();
+    const [subRaw, ...restParts] = cleanArgs.split(/\s+/).filter(Boolean);
+    const sub = (subRaw || '').toLowerCase();
+    const rest = restParts.join(' ').trim();
+
+    if (sub === 'on' || sub === 'off') {
+      await updateUserBotSettings(pool, params.userId, { viewOnceEnabled: sub === 'on' });
+      return { handled: true, reply: `✅ View-Once Saver turned *${sub.toUpperCase()}*.` };
+    }
+    if (sub === 'autosave') {
+      if (rest.toLowerCase() !== 'on' && rest.toLowerCase() !== 'off') {
+        return { handled: true, reply: `Usage: *${p}vv autosave on* or *${p}vv autosave off*` };
+      }
+      await updateUserBotSettings(pool, params.userId, { viewOnceAutoSave: rest.toLowerCase() === 'on' });
+      return { handled: true, reply: `✅ View-Once Auto-Save to owner chat turned *${rest.toUpperCase()}*.` };
+    }
+    if (sub === 'list') {
+      const { items, total } = await listViewOnceItems(pool, { userId: params.userId, limit: 12, includeMedia: false });
+      if (items.length === 0) {
+        return { handled: true, reply: `No view-once media captured yet. Send *${p}vv on* or reply *${p}vv* to any view-once message.` };
+      }
+      const lines = items.map((it, idx) => {
+        const agoMin = Math.max(1, Math.floor((Date.now() - Date.parse(it.capturedAt)) / 60_000));
+        const when = agoMin < 60 ? `${agoMin}m ago` : `${Math.floor(agoMin / 60)}h ago`;
+        return `${idx + 1}. *${it.senderName || it.senderJid}* [${it.mediaType.toUpperCase()}] (${when})${it.caption ? ` — "${it.caption.slice(0, 40)}"` : ''}`;
+      });
+      return {
+        handled: true,
+        reply: `*View-Once Vault (${total} saved)*\n${lines.join('\n')}\n\nSend *${p}vv save 1* to receive it in WhatsApp.`,
+      };
+    }
+    if (sub === 'save') {
+      const idx = Number(rest);
+      const { items } = await listViewOnceItems(pool, { userId: params.userId, limit: 20, includeMedia: false });
+      const target =
+        Number.isInteger(idx) && idx >= 1 && idx <= items.length
+          ? items[idx - 1]
+          : items.find((x) => x.id === rest);
+      if (!target) {
+        return { handled: true, reply: `Item not found. Run *${p}vv list* and send *${p}vv save 1*.` };
+      }
+      const out = await saveViewOnceItemToOwner(pool, {
+        sock: params.sock,
+        userId: params.userId,
+        itemId: target.id,
+        onBotSent: params.onBotSent,
+      });
+      return {
+        handled: true,
+        reply: out.ok
+          ? `✅ Sent view-once ${target.mediaType} from *${target.senderName || target.senderJid}* to your chat.`
+          : `❌ ${out.error || 'Could not save view-once item.'}`,
+      };
+    }
+
+    const ctx = params.rawMessage.message?.extendedTextMessage?.contextInfo;
+    if (ctx?.quotedMessage) {
+      const quotedMsg: WAMessage = {
+        key: {
+          remoteJid: params.chatJid,
+          id: ctx.stanzaId || '',
+          fromMe: false,
+          participant: ctx.participant || undefined,
+        },
+        message: ctx.quotedMessage,
+      };
+      const vo = unwrapViewOnceInner(quotedMsg);
+      if (vo.mediaType) {
+        try {
+          const vvLogger = pino({ level: resolveLogLevel() }).child({ userId: params.userId }, { level: 'fatal' });
+          const buf = await downloadMediaMessage(
+            vo.normalizedForDownload,
+            'buffer',
+            {},
+            { logger: vvLogger, reuploadRequest: params.sock.updateMediaMessage }
+          );
+          if (buf && buf.length > 0) {
+            const targetJid = sub === 'here' ? params.chatJid : getOwnerSelfJidForSock(params.sock) || params.chatJid;
+            const ok = await sendMediaBufferToChat({
+              sock: params.sock,
+              targetJid,
+              mediaType: vo.mediaType,
+              buffer: buf,
+              mimetype: vo.mimetype,
+              caption: `👁️‍🗨️ *View-Once Unwrapped*${vo.caption ? `\n${vo.caption}` : ''}`,
+              onBotSent: params.onBotSent,
+            });
+            if (ok) {
+              return { handled: true, reply: targetJid === params.chatJid ? undefined : '✅ View-once media sent to your private chat.' };
+            }
+          }
+        } catch {
+          // fall through to DB lookup by stanzaId
+        }
+      }
+      if (ctx.stanzaId) {
+        const dbMatch = await pool
+          .query<{ id: string }>(
+            `SELECT id::text AS id FROM whatsapp_view_once_items WHERE user_id = $1 AND wa_message_id = $2 LIMIT 1`,
+            [params.userId, ctx.stanzaId]
+          )
+          .catch(() => ({ rows: [] as Array<{ id: string }> }));
+        if (dbMatch.rows[0]?.id) {
+          const out = await saveViewOnceItemToOwner(pool, {
+            sock: params.sock,
+            userId: params.userId,
+            itemId: dbMatch.rows[0].id,
+            targetJid: sub === 'here' ? params.chatJid : undefined,
+            onBotSent: params.onBotSent,
+          });
+          if (out.ok) {
+            return { handled: true, reply: sub === 'here' ? undefined : '✅ Saved view-once media sent to your private chat.' };
+          }
+        }
+      }
+      return { handled: true, reply: 'Could not extract view-once media from that replied message (check *.vv list* if already saved).' };
+    }
+
+    const { total } = await listViewOnceItems(pool, { userId: params.userId, limit: 1, includeMedia: false });
+    return {
+      handled: true,
+      reply: formatBoxCard({
+        botName,
+        title: 'VIEW-ONCE VAULT',
+        rows: [
+          ['Status', settings.viewOnceEnabled ? '👁️‍🗨️ ON' : '⚪ OFF'],
+          ['Auto-Save', settings.viewOnceAutoSave ? 'ON (to your chat)' : 'Vault Only'],
+          ['Captured', `${total} item(s)`],
+          ['Commands', `${p}vv on|off · ${p}vv list · ${p}vv save 1 · reply ${p}vv`],
+        ],
+        appUrl,
+      }),
+    };
   }
 
   if (command === 'settings' || command === 'getsettings') {
@@ -1170,6 +1352,7 @@ export async function routePlatformCommand(
           ['Persona', `${settings.personaVibe} (${settings.personaGender}) · Flirt: ${settings.flirtLevel}`],
           ['Memory', settings.memoryEnabled ? 'ON' : 'OFF'],
           ['Status Viewer', settings.statusViewerEnabled ? 'ON' : 'OFF'],
+          ['View-Once', settings.viewOnceEnabled ? (settings.viewOnceAutoSave ? 'ON (Auto-Save)' : 'ON') : 'OFF'],
           ['Anti-Delete', settings.antiDeleteEnabled ? 'ON' : 'OFF'],
           ['Group Guards', `Welcome ${settings.welcomeEnabled ? 'ON' : 'OFF'} · AntiLink ${settings.antiLinkEnabled ? 'ON' : 'OFF'} · AntiSpam ${settings.antiSpamEnabled ? 'ON' : 'OFF'}`],
         ],
@@ -1229,7 +1412,7 @@ export async function routePlatformCommand(
     if (!field || !val) {
       return {
         handled: true,
-        reply: `Usage: *${p}set <prefix|mode|menustyle|ownername|style|flirt|lang|memory|status|antidelete> <value>*`,
+        reply: `Usage: *${p}set <prefix|mode|menustyle|ownername|style|flirt|lang|memory|status|viewonce|antidelete> <value>*`,
       };
     }
 
@@ -1244,6 +1427,8 @@ export async function routePlatformCommand(
     else if (field === 'lang' || field === 'language') patch = { language: val };
     else if (field === 'memory') patch = { memoryEnabled: val.toLowerCase() === 'on' };
     else if (field === 'status') patch = { statusViewerEnabled: val.toLowerCase() === 'on' };
+    else if (field === 'viewonce' || field === 'vv') patch = { viewOnceEnabled: val.toLowerCase() === 'on' };
+    else if (field === 'viewonceautosave') patch = { viewOnceAutoSave: val.toLowerCase() === 'on' };
     else if (field === 'groups') patch = { groupManagementEnabled: val.toLowerCase() === 'on' };
     else if (field === 'antidelete') patch = { antiDeleteEnabled: val.toLowerCase() === 'on' };
 

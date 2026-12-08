@@ -2794,8 +2794,8 @@ ${sharedStyles}
           <div class="panel" aria-label="Status monitoring preferences">
             <div class="panel-head">
               <div>
-                <h2>Status Viewer Settings</h2>
-                <p class="panel-copy">Privacy-safe status monitor (never saves view-once photos or videos). Matches your <code>.status</code> WhatsApp commands.</p>
+                <h2>Status Viewer &amp; Auto-Reaction Settings</h2>
+                <p class="panel-copy">Choose per user whether contacts' statuses are marked as viewed, automatically reacted to with emojis, or saved to your own chat. Matches your <code>.status</code>, <code>.autoview</code>, and <code>.autoreact</code> commands.</p>
               </div>
               <span id="status-prefs-meta" class="meta-inline">All contacts</span>
             </div>
@@ -2811,12 +2811,31 @@ ${sharedStyles}
                   </select>
                 </div>
                 <div class="field">
-                  <label>Saving &amp; Alerts</label>
+                  <label>Viewing &amp; Saving</label>
                   <div class="kv-list" style="gap:6px">
-                    <label class="checkline"><input id="sp-enabled" type="checkbox" checked> Turn ON Status Viewer</label>
+                    <label class="checkline"><input id="sp-enabled" type="checkbox" checked> Turn ON Status Monitor</label>
+                    <label class="checkline"><input id="sp-autoview" type="checkbox" checked> Mark Contacts' Statuses as Viewed (<code>.autoview</code>)</label>
                     <label class="checkline"><input id="sp-autodownload" type="checkbox"> Automatically send new statuses to my own chat</label>
                     <label class="checkline"><input id="sp-notify" type="checkbox"> Send me a WhatsApp alert when someone posts a status</label>
                   </div>
+                </div>
+                <div class="field">
+                  <label>Auto Emoji Reactions</label>
+                  <div class="kv-list" style="gap:8px">
+                    <label class="checkline"><input id="sp-autoreact" type="checkbox"> Automatically react to statuses with emojis (<code>.autoreact</code>)</label>
+                    <div>
+                      <label for="sp-react-emojis" style="font-size:12px">Single Emoji or Emoji List (comma or space separated)</label>
+                      <input id="sp-react-emojis" maxlength="140" placeholder="❤️, 🔥, 😍, 👏">
+                    </div>
+                  </div>
+                </div>
+                <div class="field">
+                  <label for="sp-react-mode">How Emoji Is Picked</label>
+                  <select id="sp-react-mode">
+                    <option value="rotate">Rotate Through List (One After Another)</option>
+                    <option value="random">Random From List</option>
+                    <option value="single">Always First Emoji</option>
+                  </select>
                 </div>
                 <div class="field full">
                   <label>Types to Save</label>
@@ -2875,7 +2894,7 @@ ${sharedStyles}
             <div class="panel-head">
               <div>
                 <h2>Recent Status Updates (Last 24h)</h2>
-                <p class="panel-copy">Statuses posted by your contacts in the last 24 hours.</p>
+                <p class="panel-copy">Statuses posted by your contacts in the last 24 hours. React with an emoji or save directly to WhatsApp.</p>
               </div>
               <span id="statuses-count-meta" class="meta-inline">0 active</span>
             </div>
@@ -2895,14 +2914,76 @@ ${sharedStyles}
                 <thead>
                   <tr>
                     <th>Sender</th>
-                    <th>Type</th>
+                    <th>Type &amp; State</th>
                     <th>Caption / Text</th>
                     <th>Posted</th>
-                    <th class="th-right">Action</th>
+                    <th class="th-right">React &amp; Save</th>
                   </tr>
                 </thead>
                 <tbody id="statuses-tbody">
                   <tr><td colspan="5" style="text-align:center;padding:24px;color:var(--text-muted)">No recent statuses saved yet.</td></tr>
+                </tbody>
+              </table>
+            </div>
+          </div>
+
+          <div class="panel" aria-label="My status reactions list">
+            <div class="panel-head">
+              <div>
+                <h2>My Status Reactions History</h2>
+                <p class="panel-copy">All automatic and manual emoji reactions sent from this user's WhatsApp bot to different contacts' statuses.</p>
+              </div>
+              <span id="status-reactions-meta" class="meta-inline">0 reactions</span>
+            </div>
+            <div class="table-wrap">
+              <table>
+                <thead>
+                  <tr>
+                    <th>Contact</th>
+                    <th>Emoji</th>
+                    <th>Mode</th>
+                    <th>Status Preview</th>
+                    <th>Time</th>
+                  </tr>
+                </thead>
+                <tbody id="status-reactions-tbody">
+                  <tr><td colspan="5" style="text-align:center;padding:20px;color:var(--text-muted)">No status reactions sent yet.</td></tr>
+                </tbody>
+              </table>
+            </div>
+          </div>
+
+          <div class="panel" aria-label="View-Once media vault">
+            <div class="panel-head">
+              <div>
+                <h2>View-Once Vault (See &amp; Save)</h2>
+                <p class="panel-copy">Captured view-once photos, videos, and voice notes. View right here, download to your device, or send to WhatsApp anytime (<code>.vv</code>).</p>
+              </div>
+              <span id="view-once-meta" class="meta-inline">0 items</span>
+            </div>
+            <div id="view-once-list" class="logs-list"></div>
+          </div>
+
+          <div class="panel" aria-label="Recovered deleted messages vault">
+            <div class="panel-head">
+              <div>
+                <h2>Recovered Deleted Messages (Anti-Delete)</h2>
+                <p class="panel-copy">Messages and media deleted by contacts before you read them, recovered automatically.</p>
+              </div>
+              <span id="anti-delete-meta" class="meta-inline">0 recovered</span>
+            </div>
+            <div class="table-wrap">
+              <table>
+                <thead>
+                  <tr>
+                    <th>Sender &amp; Chat</th>
+                    <th>Type</th>
+                    <th>Recovered Text / Media</th>
+                    <th>Deleted</th>
+                  </tr>
+                </thead>
+                <tbody id="anti-delete-tbody">
+                  <tr><td colspan="4" style="text-align:center;padding:20px;color:var(--text-muted)">No deleted messages recovered yet.</td></tr>
                 </tbody>
               </table>
             </div>
@@ -3018,6 +3099,8 @@ ${sharedStyles}
                     <label class="checkline"><input id="us-ai" type="checkbox" checked> AI Chat &amp; Replies</label>
                     <label class="checkline"><input id="us-autoreply" type="checkbox" checked> Auto-Reply to Incoming Texts</label>
                     <label class="checkline"><input id="us-antidelete" type="checkbox" checked> Anti-Delete (Save Deleted Texts &amp; Media)</label>
+                    <label class="checkline"><input id="us-viewonce" type="checkbox" checked> View-Once Saver (.vv)</label>
+                    <label class="checkline"><input id="us-viewonce-auto" type="checkbox" checked> Auto-Send View-Once to Own Chat</label>
                     <label class="checkline"><input id="us-memory" type="checkbox" checked> Remember Contact Likes &amp; Mood</label>
                     <label class="checkline"><input id="us-status" type="checkbox" checked> Status Saver (.status)</label>
                     <label class="checkline"><input id="us-group" type="checkbox" checked> Group Admin Tools</label>
@@ -3096,16 +3179,18 @@ ${sharedStyles}
                 <p>Active bots check in automatically every 10 minutes and reconnect on their own if a connection drops.</p>
               </div>
               <div class="guide-card">
-                <div class="guide-step">03 · Safe &amp; Private</div>
-                <h3>Respects Privacy</h3>
-                <p>Anti-Delete and Status Saver never touch view-once photos or videos, and the bot never guesses fake phone numbers.</p>
+                <div class="guide-step">03 · Full User Controls</div>
+                <h3>Status, View-Once &amp; Anti-Delete</h3>
+                <p>Each user can toggle status auto-view, custom emoji reactions, view-once saving (<code>.vv</code>), and deleted message recovery.</p>
               </div>
             </div>
 
             <h2 style="font-size:16px;margin:0 0 12px">WhatsApp Commands You Can Text</h2>
             <div class="cmd-list">
-              <div class="cmd-item"><code>.menu</code> (or <code>!help</code>)<br>Opens the main bot menu; reply <code>1</code>–<code>9</code> to browse or <code>0</code> to go back.</div>
-              <div class="cmd-item"><code>.antidelete on</code> / <code>.antidelete off</code><br>Recovers deleted text messages, photos, videos, voice notes, stickers &amp; files privately into your own chat.</div>
+              <div class="cmd-item"><code>.menu</code> (or <code>!help</code>)<br>Opens the main bot menu; reply <code>1</code>–<code>10</code> to browse or <code>0</code> to go back.</div>
+              <div class="cmd-item"><code>.antidelete on</code> / <code>.antidelete off</code><br>Recovers deleted text messages, photos, videos, voice notes, stickers &amp; files privately into your own chat and Vault.</div>
+              <div class="cmd-item"><code>.vv</code> / <code>.vv list</code> / <code>.vv save 1</code><br>Saves replied view-once photos, videos &amp; audio, or turn ON/OFF auto-saving with <code>.vv on|off</code>.</div>
+              <div class="cmd-item"><code>.autoview on|off</code> / <code>.autoreact ❤️ 🔥</code><br>Choose whether statuses are viewed automatically and react with one emoji or a list (<code>.status reactions</code>).</div>
               <div class="cmd-item"><code>.status list</code> / <code>.status watch</code> / <code>.status all</code><br>Watch contacts' WhatsApp statuses and save photos, videos, or text statuses to your own chat.</div>
               <div class="cmd-item"><code>.schedule &lt;time&gt; | &lt;number&gt; | &lt;msg&gt;</code><br>Schedules one-time, <code>daily</code>, or <code>weekly</code> WhatsApp messages.</div>
               <div class="cmd-item"><code>!remind &lt;time&gt; &lt;note&gt;</code><br>Sets a WhatsApp reminder (example: <code>!remind 30m call Sam</code>).</div>
@@ -3258,6 +3343,9 @@ ${sharedPwaScript}
         items: [
           ["lidResolution", "Name & Phone Match"],
           ["statusViewer", "Status Saver"],
+          ["statusAutoView", "Auto-View Statuses (Per User)"],
+          ["statusEmojiReactions", "Status Emoji Reactions & Log"],
+          ["viewOnceSaver", "View-Once Saver (.vv)"],
           ["statusDetection", "Detects New Statuses"],
           ["statusPublish", "Posts Status Updates"],
           ["groupMetadata", "Group Info"],
@@ -3300,6 +3388,9 @@ ${sharedPwaScript}
     let statusItems = [];
     let statusTypeFilter = "all";
     let statusPreferences = null;
+    let statusReactionsList = [];
+    let viewOnceItems = [];
+    let deletedMessagesList = [];
     let queuesData = { workerJobs: [], failedMessages: [], scheduledMessages: [] };
     let globalFeatureFlags = null;
     let adminWs = null;
@@ -4892,6 +4983,8 @@ ${sharedPwaScript}
       if ($("us-ai")) $("us-ai").checked = s.aiEnabled !== false;
       if ($("us-autoreply")) $("us-autoreply").checked = s.autoReplyEnabled !== false;
       if ($("us-antidelete")) $("us-antidelete").checked = s.antiDeleteEnabled !== false;
+      if ($("us-viewonce")) $("us-viewonce").checked = s.viewOnceEnabled !== false;
+      if ($("us-viewonce-auto")) $("us-viewonce-auto").checked = s.viewOnceAutoSave !== false;
       if ($("us-memory")) $("us-memory").checked = s.memoryEnabled !== false;
       if ($("us-status")) $("us-status").checked = s.statusViewerEnabled !== false;
       if ($("us-group")) $("us-group").checked = s.groupManagementEnabled !== false;
@@ -5014,13 +5107,22 @@ ${sharedPwaScript}
       statusPreferences = p;
       if ($("sp-mode")) $("sp-mode").value = p.monitorMode || "all";
       if ($("sp-enabled")) $("sp-enabled").checked = p.enabled !== false;
+      if ($("sp-autoview")) $("sp-autoview").checked = p.autoViewStatus !== false;
+      if ($("sp-autoreact")) $("sp-autoreact").checked = Boolean(p.autoReactStatus);
+      if ($("sp-react-emojis")) {
+        $("sp-react-emojis").value = Array.isArray(p.statusReactionEmojis) ? p.statusReactionEmojis.join(" ") : "❤️ 🔥 😍 👏";
+      }
+      if ($("sp-react-mode")) $("sp-react-mode").value = p.statusReactionMode || "rotate";
       if ($("sp-autodownload")) $("sp-autodownload").checked = Boolean(p.autoDownloadToOwner);
       if ($("sp-notify")) $("sp-notify").checked = Boolean(p.notifyOnStatus);
       if ($("sp-img")) $("sp-img").checked = p.filterImages !== false;
       if ($("sp-vid")) $("sp-vid").checked = p.filterVideos !== false;
       if ($("sp-txt")) $("sp-txt").checked = p.filterTexts !== false;
       if ($("status-prefs-meta")) {
-        $("status-prefs-meta").textContent = (p.enabled ? "Active" : "Paused") + " · " + (p.monitorMode || "all");
+        $("status-prefs-meta").textContent =
+          (p.enabled ? "Active" : "Paused") +
+          " · View: " + (p.autoViewStatus !== false ? "ON" : "OFF") +
+          (p.autoReactStatus ? (" · React: " + (p.statusReactionEmojis || []).slice(0, 3).join("")) : "");
       }
     }
 
@@ -5070,10 +5172,16 @@ ${sharedPwaScript}
         tdWho.append(nm, sub);
 
         const tdType = document.createElement("td");
-        tdType.textContent = String(s.mediaType || "text").toUpperCase() + (s.downloadedToOwner ? " · Saved" : "");
+        const flags = [
+          String(s.mediaType || "text").toUpperCase(),
+          s.viewedByBot ? "Viewed" : "",
+          s.reactedEmoji ? ("Reacted " + s.reactedEmoji) : "",
+          s.downloadedToOwner ? "Saved" : ""
+        ].filter(Boolean);
+        tdType.textContent = flags.join(" · ");
 
         const tdContent = document.createElement("td");
-        tdContent.style.maxWidth = "300px";
+        tdContent.style.maxWidth = "280px";
         tdContent.textContent = s.textContent || s.caption || (s.mimetype ? ("[" + s.mimetype + "]") : "[Status Update]");
 
         const tdTime = document.createElement("td");
@@ -5081,14 +5189,50 @@ ${sharedPwaScript}
 
         const tdAct = document.createElement("td");
         tdAct.className = "td-right";
+        const rowAct = document.createElement("div");
+        rowAct.className = "row-actions";
+
+        if (!s.isExpired) {
+          ["❤️", "🔥", "😂"].forEach((em) => {
+            const rb = document.createElement("button");
+            rb.type = "button";
+            rb.className = "btn-sm btn-ghost";
+            rb.title = "React " + em + " on WhatsApp Status";
+            rb.textContent = em;
+            rb.addEventListener("click", async () => {
+              const user = platformUsers.find((u) => u.id === s.userId);
+              const sessionId = s.sessionId || (user && user.sessionId) || "";
+              if (!sessionId) {
+                showToast("No active WhatsApp session for this user.", true);
+                return;
+              }
+              setButtonLoading(rb, true, "…");
+              try {
+                await api("/admin/api/statuses/react", {
+                  method: "POST",
+                  body: { userId: s.userId, sessionId, statusId: s.id, emoji: em }
+                });
+                showToast("Sent " + em + " reaction to " + (s.senderDisplay || "status"), false);
+                await loadStatusViewer();
+              } catch (err) {
+                showToast(err.message || "Could not react to status.", true);
+              } finally {
+                setButtonLoading(rb, false, null, em);
+              }
+            });
+            rowAct.append(rb);
+          });
+        }
+
         const dlBtn = document.createElement("button");
         dlBtn.type = "button";
         dlBtn.className = "btn-sm";
         dlBtn.disabled = s.isExpired;
-        dlBtn.textContent = s.isExpired ? "Expired" : "Save to Chat";
+        dlBtn.textContent = s.isExpired ? "Expired" : "Save";
         dlBtn.addEventListener("click", async () => {
           const user = platformUsers.find((u) => u.id === s.userId);
-          if (!user || !user.sessionId) {
+          const sessionId = s.sessionId || (user && user.sessionId) || "";
+          if (!sessionId) {
             showToast("No active WhatsApp session for this user.", true);
             return;
           }
@@ -5096,18 +5240,226 @@ ${sharedPwaScript}
           try {
             await api("/admin/api/statuses/download", {
               method: "POST",
-              body: { userId: s.userId, sessionId: user.sessionId, statusId: s.id }
+              body: { userId: s.userId, sessionId, statusId: s.id }
             });
-            showToast("Delivered eligible status to owner self-chat", false);
+            showToast("Delivered status to owner self-chat", false);
             await loadStatusViewer();
           } catch (err) {
             showToast(err.message || "Could not deliver status.", true);
           } finally {
-            setButtonLoading(dlBtn, false, null, s.isExpired ? "Expired" : "Save to Chat");
+            setButtonLoading(dlBtn, false, null, s.isExpired ? "Expired" : "Save");
           }
         });
-        tdAct.append(dlBtn);
+        rowAct.append(dlBtn);
+        tdAct.append(rowAct);
         tr.append(tdWho, tdType, tdContent, tdTime, tdAct);
+        tbody.append(tr);
+      }
+    }
+
+    function renderStatusReactions() {
+      const tbody = $("status-reactions-tbody");
+      const meta = $("status-reactions-meta");
+      if (!tbody) return;
+      if (meta) meta.textContent = statusReactionsList.length + " recent";
+      tbody.replaceChildren();
+      if (!statusReactionsList.length) {
+        const tr = document.createElement("tr");
+        const td = document.createElement("td");
+        td.colSpan = 5;
+        td.style.textAlign = "center";
+        td.style.padding = "20px";
+        td.style.color = "var(--text-muted)";
+        td.textContent = "No status reactions sent yet.";
+        tr.append(td);
+        tbody.append(tr);
+        return;
+      }
+      for (const r of statusReactionsList) {
+        const tr = document.createElement("tr");
+        const tdWho = document.createElement("td");
+        tdWho.style.fontWeight = "650";
+        tdWho.textContent = r.senderName || r.senderJid;
+        const tdEmoji = document.createElement("td");
+        tdEmoji.style.fontSize = "18px";
+        tdEmoji.textContent = r.emoji;
+        const tdMode = document.createElement("td");
+        tdMode.textContent = String(r.source || "auto").toUpperCase();
+        const tdPrev = document.createElement("td");
+        tdPrev.style.maxWidth = "260px";
+        tdPrev.textContent = r.statusPreview || "—";
+        const tdTime = document.createElement("td");
+        tdTime.textContent = formatRelative(r.createdAt);
+        tr.append(tdWho, tdEmoji, tdMode, tdPrev, tdTime);
+        tbody.append(tr);
+      }
+    }
+
+    function renderViewOnceVault() {
+      const box = $("view-once-list");
+      const meta = $("view-once-meta");
+      if (!box) return;
+      if (meta) meta.textContent = viewOnceItems.length + " saved";
+      box.replaceChildren();
+      if (!viewOnceItems.length) {
+        const empty = document.createElement("div");
+        empty.style.padding = "20px";
+        empty.style.textAlign = "center";
+        empty.style.color = "var(--text-muted)";
+        empty.textContent = "No view-once photos, videos, or audio captured yet.";
+        box.append(empty);
+        return;
+      }
+      for (const it of viewOnceItems) {
+        const row = document.createElement("div");
+        row.className = "log-row";
+        const main = document.createElement("div");
+        main.className = "log-main";
+        const head = document.createElement("div");
+        head.className = "log-head";
+        const tag = document.createElement("span");
+        tag.className = "log-cat";
+        tag.textContent = it.mediaType.toUpperCase() + (it.forwardedToOwner ? " · SENT TO WA" : "");
+        const title = document.createElement("span");
+        title.textContent = (it.senderName || it.senderJid) + " · " + formatRelative(it.capturedAt);
+        head.append(tag, title);
+        main.append(head);
+
+        if (it.caption) {
+          const cap = document.createElement("div");
+          cap.className = "log-detail";
+          cap.textContent = it.caption;
+          main.append(cap);
+        }
+        if (it.mediaDataUrl) {
+          const mediaWrap = document.createElement("div");
+          mediaWrap.style.marginTop = "8px";
+          if (it.mediaType === "image") {
+            const img = document.createElement("img");
+            img.src = it.mediaDataUrl;
+            img.alt = "View-once image";
+            img.style.maxWidth = "220px";
+            img.style.maxHeight = "180px";
+            img.style.borderRadius = "10px";
+            img.style.border = "1px solid var(--border)";
+            mediaWrap.append(img);
+          } else if (it.mediaType === "video") {
+            const vid = document.createElement("video");
+            vid.src = it.mediaDataUrl;
+            vid.controls = true;
+            vid.style.maxWidth = "260px";
+            vid.style.maxHeight = "180px";
+            vid.style.borderRadius = "10px";
+            mediaWrap.append(vid);
+          } else {
+            const aud = document.createElement("audio");
+            aud.src = it.mediaDataUrl;
+            aud.controls = true;
+            mediaWrap.append(aud);
+          }
+          main.append(mediaWrap);
+        }
+
+        const actions = document.createElement("div");
+        actions.className = "row-actions";
+        actions.style.marginTop = "8px";
+        if (it.mediaDataUrl) {
+          const dlLink = document.createElement("a");
+          dlLink.href = it.mediaDataUrl;
+          const ext = it.mediaType === "video" ? "mp4" : it.mediaType === "audio" ? "ogg" : "jpg";
+          dlLink.download = "view-once-" + it.id.slice(0, 8) + "." + ext;
+          dlLink.className = "btn-sm btn-ghost";
+          dlLink.textContent = "Download File";
+          actions.append(dlLink);
+        }
+        const sendWa = document.createElement("button");
+        sendWa.type = "button";
+        sendWa.className = "btn-sm";
+        sendWa.disabled = !it.hasMedia;
+        sendWa.textContent = "Send to WhatsApp";
+        sendWa.addEventListener("click", async () => {
+          const user = platformUsers.find((u) => u.id === it.userId);
+          const sessionId = it.sessionId || (user && user.sessionId) || "";
+          if (!sessionId) {
+            showToast("No active WhatsApp session for this user.", true);
+            return;
+          }
+          setButtonLoading(sendWa, true, "Sending…");
+          try {
+            await api("/admin/api/view-once/save", {
+              method: "POST",
+              body: { userId: it.userId, sessionId, itemId: it.id }
+            });
+            showToast("View-once media delivered to owner WhatsApp chat", false);
+            await loadStatusViewer();
+          } catch (err) {
+            showToast(err.message || "Could not send view-once media.", true);
+          } finally {
+            setButtonLoading(sendWa, false, null, "Send to WhatsApp");
+          }
+        });
+        actions.append(sendWa);
+        main.append(actions);
+        row.append(main);
+        box.append(row);
+      }
+    }
+
+    function renderAntiDeleteVault() {
+      const tbody = $("anti-delete-tbody");
+      const meta = $("anti-delete-meta");
+      if (!tbody) return;
+      if (meta) meta.textContent = deletedMessagesList.length + " recovered";
+      tbody.replaceChildren();
+      if (!deletedMessagesList.length) {
+        const tr = document.createElement("tr");
+        const td = document.createElement("td");
+        td.colSpan = 4;
+        td.style.textAlign = "center";
+        td.style.padding = "20px";
+        td.style.color = "var(--text-muted)";
+        td.textContent = "No deleted messages recovered yet.";
+        tr.append(td);
+        tbody.append(tr);
+        return;
+      }
+      for (const d of deletedMessagesList) {
+        const tr = document.createElement("tr");
+        const tdWho = document.createElement("td");
+        const nm = document.createElement("div");
+        nm.style.fontWeight = "650";
+        nm.textContent = d.senderName || d.senderJid;
+        const chatEl = document.createElement("div");
+        chatEl.style.fontSize = "11.5px";
+        chatEl.style.color = "var(--text-muted)";
+        chatEl.textContent = d.chatLabel || d.chatJid;
+        tdWho.append(nm, chatEl);
+
+        const tdType = document.createElement("td");
+        tdType.textContent = String(d.mediaType || "text").toUpperCase();
+
+        const tdBody = document.createElement("td");
+        tdBody.style.maxWidth = "340px";
+        if (d.textContent) {
+          const txt = document.createElement("div");
+          txt.textContent = d.textContent;
+          tdBody.append(txt);
+        }
+        if (d.mediaDataUrl) {
+          const link = document.createElement("a");
+          link.href = d.mediaDataUrl;
+          link.download = d.fileName || ("deleted-" + d.id.slice(0, 8));
+          link.className = "btn-sm btn-ghost";
+          link.style.display = "inline-block";
+          link.style.marginTop = "6px";
+          link.textContent = "Download Recovered Media";
+          tdBody.append(link);
+        }
+
+        const tdWhen = document.createElement("td");
+        tdWhen.textContent = formatRelative(d.deletedAt);
+
+        tr.append(tdWho, tdType, tdBody, tdWhen);
         tbody.append(tr);
       }
     }
@@ -5274,21 +5626,35 @@ ${sharedPwaScript}
 
     async function loadStatusViewer() {
       if (navigator.onLine === false) return;
-      try {
-        const qs = selectedDirectoryUserId ? ("?userId=" + encodeURIComponent(selectedDirectoryUserId)) : "";
-        const data = await api("/admin/api/statuses" + qs);
-        statusItems = Array.isArray(data.statuses) ? data.statuses : [];
-        if (data.preferences) applyStatusPrefsToForm(data.preferences);
-        renderStatusesList();
-      } catch {}
+      const qs = selectedDirectoryUserId ? ("?userId=" + encodeURIComponent(selectedDirectoryUserId)) : "";
+      await Promise.allSettled([
+        api("/admin/api/statuses" + qs).then((data) => {
+          statusItems = Array.isArray(data.statuses) ? data.statuses : [];
+          if (data.preferences) applyStatusPrefsToForm(data.preferences);
+          renderStatusesList();
+        }),
+        api("/admin/api/statuses/reactions" + qs).then((data) => {
+          statusReactionsList = Array.isArray(data.reactions) ? data.reactions : [];
+          renderStatusReactions();
+        }),
+        api("/admin/api/view-once" + qs).then((data) => {
+          viewOnceItems = Array.isArray(data.items) ? data.items : [];
+          renderViewOnceVault();
+        }),
+        api("/admin/api/anti-delete" + qs).then((data) => {
+          deletedMessagesList = Array.isArray(data.items) ? data.items : [];
+          renderAntiDeleteVault();
+        })
+      ]);
     }
 
     const GLOBAL_SWITCH_DEFS = [
       { key: "aiRepliesEnabled", label: "AI Replies", desc: "Turn AI replies ON or OFF across all WhatsApp chats." },
       { key: "autoReplyEnabled", label: "Automatic Replies", desc: "Always reply to incoming WhatsApp messages automatically." },
-      { key: "antiDeleteEnabled", label: "Anti-Delete (Messages & Media)", desc: "Save deleted texts, photos, videos, voice notes & files to your private chat (respects view-once)." },
+      { key: "antiDeleteEnabled", label: "Anti-Delete (Messages & Media)", desc: "Save deleted texts, photos, videos, voice notes & files to your private chat and Anti-Delete Vault." },
+      { key: "viewOnceSaverEnabled", label: "View-Once Photo/Video Saver (.vv)", desc: "Allow users to view & save view-once photos, videos, and voice notes." },
       { key: "interactiveMenuEnabled", label: "Bot Menu (.menu)", desc: "Allow users to open .menu and pick options with numbers." },
-      { key: "statusViewerEnabled", label: "Status Saver (.status)", desc: "Watch contacts' WhatsApp statuses and save eligible photos/videos." },
+      { key: "statusViewerEnabled", label: "Status Saver (.status)", desc: "Watch contacts' WhatsApp statuses, mark viewed, react with emojis, and save photos/videos." },
       { key: "mediaToolsEnabled", label: "Stickers, Photos & Downloads", desc: "Allow sticker maker, AI image tools, and media downloads." },
       { key: "groupManagementEnabled", label: "Group Admin Tools", desc: "Allow anti-link, anti-spam, warnings, and welcome/goodbye messages." },
       { key: "schedulingEnabled", label: "Reminders & Scheduled Texts", desc: "Allow !remind and .schedule delayed WhatsApp messages." },
@@ -5436,7 +5802,7 @@ ${sharedPwaScript}
               void Promise.allSettled([refreshOverview(), refreshWhatsApp()]);
             } else if (msg.type === "contact.updated") {
               void loadDirectoryContacts();
-            } else if (msg.type === "status.received") {
+            } else if (msg.type === "status.received" || msg.type === "status.reacted" || msg.type === "view_once.captured" || msg.type === "anti_delete.recovered") {
               void Promise.allSettled([loadStatusViewer(), refreshOverview()]);
             } else if (msg.type === "schedule.updated" || msg.type === "queue.updated") {
               void Promise.allSettled([loadQueuesDirectory(), refreshOverview()]);
@@ -5543,6 +5909,10 @@ ${sharedPwaScript}
             body: {
               userId: selectedDirectoryUserId,
               enabled: $("sp-enabled").checked,
+              autoViewStatus: $("sp-autoview") ? $("sp-autoview").checked : true,
+              autoReactStatus: $("sp-autoreact") ? $("sp-autoreact").checked : false,
+              statusReactionEmojis: $("sp-react-emojis") ? $("sp-react-emojis").value.trim() : "❤️ 🔥 😍 👏",
+              statusReactionMode: $("sp-react-mode") ? $("sp-react-mode").value : "rotate",
               monitorMode: $("sp-mode").value,
               autoDownloadToOwner: $("sp-autodownload").checked,
               notifyOnStatus: $("sp-notify").checked,
@@ -5552,12 +5922,12 @@ ${sharedPwaScript}
             }
           });
           if (res.preferences) applyStatusPrefsToForm(res.preferences);
-          notice("status-prefs-notice", "Status viewer preferences saved to Neon.", false);
-          showToast("Saved status viewer preferences", false);
+          notice("status-prefs-notice", "Status viewer & reaction settings saved to Neon.", false);
+          showToast("Saved status viewer & reaction settings", false);
         } catch (err) {
           notice("status-prefs-notice", err.message || "Could not save status preferences.", true);
         } finally {
-          setButtonLoading("sp-save-btn", false, null, "Save Status Preferences");
+          setButtonLoading("sp-save-btn", false, null, "Save Status Settings");
         }
       });
     }
@@ -5585,6 +5955,8 @@ ${sharedPwaScript}
               aiEnabled: $("us-ai").checked,
               autoReplyEnabled: $("us-autoreply").checked,
               antiDeleteEnabled: $("us-antidelete") ? $("us-antidelete").checked : true,
+              viewOnceEnabled: $("us-viewonce") ? $("us-viewonce").checked : true,
+              viewOnceAutoSave: $("us-viewonce-auto") ? $("us-viewonce-auto").checked : true,
               memoryEnabled: $("us-memory").checked,
               statusViewerEnabled: $("us-status").checked,
               groupManagementEnabled: $("us-group").checked,
