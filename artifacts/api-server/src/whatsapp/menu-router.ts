@@ -2,7 +2,7 @@ import type { Pool } from 'pg';
 import pino from 'pino';
 import { downloadMediaMessage, proto, type WAMessage, type WAMessageKey, type WASocket } from '@whiskeysockets/baileys';
 import { resolveLogLevel } from '../lib/logger.js';
-import { FAST_OPENROUTER_MODELS } from './ai-router.js';
+import { getEffectiveOpenRouterPresets, refreshLiveOpenRouterCatalog } from './ai-router.js';
 import {
   clearContactMemoryByJid,
   createReminder,
@@ -1698,9 +1698,11 @@ export async function routePlatformCommand(
   }
 
   if (command === 'model' || command === 'setmodel' || command === 'models') {
+    await refreshLiveOpenRouterCatalog().catch(() => null);
+    const liveModels = getEffectiveOpenRouterPresets();
     const arg = argsText.trim();
     if (!arg) {
-      const listLines = FAST_OPENROUTER_MODELS.map(
+      const listLines = liveModels.map(
         (m, idx) => `${idx + 1}. *${m.name}* (${m.speedTag} · ${m.modalities.join('/')})\n   \`${m.model}\``
       );
       return {
@@ -1714,7 +1716,7 @@ export async function routePlatformCommand(
               ['Photo/Image AI', settings.aiImageModel || 'Auto Free Vision Pool'],
               ['Voice/Audio AI', settings.aiAudioModel || 'Auto Free Audio Pool'],
               ['Video AI', settings.aiVideoModel || 'Auto Free Video Pool'],
-              ['Total Models', String(FAST_OPENROUTER_MODELS.length)],
+              ['Total Models', String(liveModels.length)],
               ['Switch All/Text', `${p}model <num|slug|auto>`],
               ['By Media', `${p}model img|audio|video <num|slug|auto>`],
             ],
@@ -1758,16 +1760,16 @@ export async function routePlatformCommand(
     }
     const num = Number(modelToken);
     const matchedPreset =
-      Number.isInteger(num) && num >= 1 && num <= FAST_OPENROUTER_MODELS.length
-        ? FAST_OPENROUTER_MODELS[num - 1]
-        : FAST_OPENROUTER_MODELS.find(
+      Number.isInteger(num) && num >= 1 && num <= liveModels.length
+        ? liveModels[num - 1]
+        : liveModels.find(
             (m) => m.model.toLowerCase() === lowerArg || m.name.toLowerCase() === lowerArg
           );
     const chosenModel = matchedPreset ? matchedPreset.model : modelToken;
     if (chosenModel.length < 2 || chosenModel.length > 120 || /\s/.test(chosenModel)) {
       return {
         handled: true,
-        reply: `Invalid model selection. Run *${p}model* to see numbers 1–${FAST_OPENROUTER_MODELS.length}, or pass *${p}model auto*.`,
+        reply: `Invalid model selection. Run *${p}model* to see numbers 1–${liveModels.length}, or pass *${p}model auto*.`,
       };
     }
     const upd = await updateUserBotSettings(pool, params.userId, { [fieldName]: chosenModel });

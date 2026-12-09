@@ -130,6 +130,36 @@ export async function releaseWorkerLease(pool: Pool, ownerId: string = processIn
   }
 }
 
+export async function forceClaimWorkerLease(
+  pool: Pool,
+  ownerId: string = processInstanceId,
+  ttlMs: number = DEFAULT_LEASE_TTL_MS
+): Promise<boolean> {
+  const client = await pool.connect().catch(() => null);
+  if (!client) return false;
+  try {
+    const now = Date.now();
+    const record: WorkerLeaseRecord = {
+      ownerId,
+      acquiredAt: new Date(now).toISOString(),
+      renewedAt: new Date(now).toISOString(),
+      expiresAtMs: now + ttlMs,
+      released: false,
+    };
+    await client.query(
+      `INSERT INTO system_settings (key, value, updated_at)
+       VALUES ($1, $2::jsonb, NOW())
+       ON CONFLICT (key) DO UPDATE SET value = EXCLUDED.value, updated_at = NOW()`,
+      [LEASE_KEY, JSON.stringify(record)]
+    );
+    return true;
+  } catch {
+    return false;
+  } finally {
+    client.release();
+  }
+}
+
 export async function getWorkerLeaseOwner(pool: Pool): Promise<WorkerLeaseRecord | null> {
   const res = await pool
     .query<{ value: unknown }>(`SELECT value FROM system_settings WHERE key = $1 LIMIT 1`, [LEASE_KEY])

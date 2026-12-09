@@ -3607,7 +3607,9 @@ export class WhatsAppSessionManager {
           inboundContent = `[Voice note${seconds ? ` (${seconds}s)` : ''}]`;
           aiPromptText = audioParts?.length
             ? `The user sent a${seconds ? ` ${seconds}s` : ''} voice note. Listen carefully to their spoken words and emotional tone, and reply naturally as yourself.`
-            : '';
+            : isGroup
+              ? ''
+              : `The contact sent a${seconds ? ` ${seconds}s` : ''} voice note that could not be decoded on this turn. Reply warmly and naturally in character without sounding robotic or mentioning technical errors.`;
         }
       } else if (mediaKind === 'document') {
         inboundContent = caption ? `[Document: ${fileName || 'file'}] ${caption}` : `[Document: ${fileName || 'file'}]`;
@@ -3993,7 +3995,35 @@ export class WhatsAppSessionManager {
             .catch(() => {});
           return;
         }
-        const errReply = imgResult.error;
+        if (imgIntent.mode === 'edit' && editSourceBuffer) {
+          const visionPrompt = `The user asked to edit the attached photo ("${imgIntent.prompt}"), but image rendering isn't available on the free model tier right now. Look closely at their photo and respond warmly in character—acknowledge what's in the image, answer helpfully, and briefly mention photo editing isn't unlocked right now without mentioning API keys or credits.`;
+          const fallbackReply = await generateClientAiReply(this.pool, {
+            userId: params.userId,
+            sessionId: params.sessionId,
+            remoteJid: canonicalRemoteJid,
+            messageId: `${params.messageId}_edit_fb`,
+            text: visionPrompt,
+            alreadyPersisted: true,
+            isBotMentioned: params.isBotMentioned,
+            mediaModality: 'image',
+            mediaParts: [
+              {
+                type: 'image_url',
+                image_url: {
+                  url: `data:${editSourceMime || 'image/jpeg'};base64,${editSourceBuffer.toString('base64')}`,
+                },
+              },
+            ],
+            ownerStatus: this.getOwnerPresenceContext(params.sessionId, canonicalRemoteJid),
+          }).catch(() => null);
+          const errReply = fallbackReply?.trim() || "I can see the photo clearly, though image editing isn't active right now—tell me what you'd like help with around it!";
+          const sent = await params.sock.sendMessage(canonicalRemoteJid, { text: errReply }, sendOpts).catch(() => undefined);
+          const outId = sent?.key?.id || `out_${Date.now()}`;
+          this.rememberBotSentId(params.sessionId, outId);
+          if (sent) this.rememberRecentMessage(params.sessionId, sent);
+          return;
+        }
+        const errReply = "Image generation isn't unlocked on the current free AI tier yet—drop your idea in chat and I can still brainstorm, describe, or craft prompts with you!";
         const sent = await params.sock.sendMessage(canonicalRemoteJid, { text: errReply }, sendOpts).catch(() => undefined);
         const outId = sent?.key?.id || `out_${Date.now()}`;
         this.rememberBotSentId(params.sessionId, outId);

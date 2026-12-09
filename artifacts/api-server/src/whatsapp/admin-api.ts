@@ -6,13 +6,12 @@ import { decryptWorkerSecret, encryptWorkerSecret, inspectEncryptedCredsStatus }
 import { getGlobalFeatureFlags, saveGlobalFeatureFlags } from './feature-flags.js';
 import {
   ensureCapableOpenRouterPool,
-  FAST_OPENROUTER_MODELS,
-  OPENROUTER_FREE_AUDIO_MODELS,
-  OPENROUTER_FREE_FALLBACK_MODELS,
-  OPENROUTER_FREE_VIDEO_MODELS,
-  OPENROUTER_FREE_VISION_MODELS,
+  getDynamicFreeModelsForModality,
+  getEffectiveOpenRouterPresets,
+  refreshLiveOpenRouterCatalog,
   resolveSharedEncryptedKeyForType,
   runBotDryRunTest,
+  runSelfHealingAiCycle,
   testSingleAiProvider,
   upsertAiModelSync,
 } from './ai-router.js';
@@ -289,9 +288,12 @@ async function listProviders(pool: Pool, req: http.IncomingMessage, res: http.Se
   const activeSettings = activeUserId ? await getUserBotSettings(pool, activeUserId).catch(() => null) : null;
   const activePersonalityModel = personalityRes.rows[0]?.model_id || null;
 
+  await refreshLiveOpenRouterCatalog().catch(() => null);
+  const presets = getEffectiveOpenRouterPresets();
+
   sendJson(res, 200, {
     providers: result.rows.map(safeProvider),
-    fastOpenRouterModels: FAST_OPENROUTER_MODELS,
+    fastOpenRouterModels: presets,
     openRouterHasKey: Boolean(sharedOr?.encryptedApiKey),
     activeUserId: activeUserId || null,
     activeBotModel: activeSettings?.aiModel || activePersonalityModel || 'auto',
@@ -302,16 +304,16 @@ async function listProviders(pool: Pool, req: http.IncomingMessage, res: http.Se
       video: activeSettings?.aiVideoModel || 'auto',
     },
     modalityPresets: {
-      text: FAST_OPENROUTER_MODELS.filter((m) => m.modalities.includes('text')),
-      image: FAST_OPENROUTER_MODELS.filter((m) => m.modalities.includes('image')),
-      audio: FAST_OPENROUTER_MODELS.filter((m) => m.modalities.includes('audio')),
-      video: FAST_OPENROUTER_MODELS.filter((m) => m.modalities.includes('video')),
+      text: presets.filter((m) => m.modalities.includes('text')),
+      image: presets.filter((m) => m.modalities.includes('image')),
+      audio: presets.filter((m) => m.modalities.includes('audio')),
+      video: presets.filter((m) => m.modalities.includes('video')),
     },
     freeModalityPools: {
-      text: OPENROUTER_FREE_FALLBACK_MODELS,
-      image: OPENROUTER_FREE_VISION_MODELS,
-      audio: OPENROUTER_FREE_AUDIO_MODELS,
-      video: OPENROUTER_FREE_VIDEO_MODELS,
+      text: getDynamicFreeModelsForModality('text'),
+      image: getDynamicFreeModelsForModality('image'),
+      audio: getDynamicFreeModelsForModality('audio'),
+      video: getDynamicFreeModelsForModality('video'),
     },
   });
 }
@@ -323,14 +325,21 @@ async function syncCapableOpenRouterProviders(pool: Pool, body: JsonObject, res:
     return;
   }
   const preferFreeFirst = body.preferFreeFirst !== false;
+  await refreshLiveOpenRouterCatalog(true).catch(() => null);
   const syncResult = await ensureCapableOpenRouterPool(pool, {
     apiKey: apiKey || undefined,
     forceInsertNeedsKey: false,
     preferFreeFirst,
   });
+  const healResult = await runSelfHealingAiCycle(pool, { force: true, reason: 'manual_sync' }).catch(() => ({
+    fixedCount: 0,
+    verifiedText: [],
+    verifiedVision: [],
+  }));
   sendJson(res, 200, {
     ok: true,
     ...syncResult,
+    selfHeal: healResult,
   });
 }
 

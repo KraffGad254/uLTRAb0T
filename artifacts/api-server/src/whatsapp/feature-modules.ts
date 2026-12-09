@@ -5,10 +5,15 @@ import { downloadMediaMessage, jidNormalizedUser } from '@whiskeysockets/baileys
 import pino from 'pino';
 import { resolveLogLevel } from '../lib/logger.js';
 import {
+  getDynamicFreeModelsForModality,
   isCreditOrQuotaError,
+  isFreeOpenRouterModel,
+  isKeyFreeTierOnly,
   isModelCoolingDown,
+  markKeyFreeTierOnly,
   markModelCooldown,
-  OPENROUTER_FREE_FALLBACK_MODELS,
+  markModelHealthy,
+  refreshLiveOpenRouterCatalog,
   resolveEnvApiKeyForProvider,
   resolveSharedEncryptedKeyForType,
 } from './ai-router.js';
@@ -249,6 +254,8 @@ export async function translateText(pool: Pool, targetLang: string, text: string
     )
     .catch(() => ({ rows: [] as Array<{ base_url: string; default_model: string; provider_type: string; encrypted_api_key: string }> }));
 
+  await refreshLiveOpenRouterCatalog().catch(() => null);
+  const dynamicFree = getDynamicFreeModelsForModality('text');
   const triedPairs = new Set<string>();
   for (const p of provRes.rows) {
     let key = '';
@@ -263,9 +270,15 @@ export async function translateText(pool: Pool, targetLang: string, text: string
     }
     if (!key) continue;
 
+    const freeOnly = p.provider_type === 'openrouter' && isKeyFreeTierOnly(key);
     const modelsToTry =
       p.provider_type === 'openrouter'
-        ? Array.from(new Set([p.default_model, ...OPENROUTER_FREE_FALLBACK_MODELS.slice(0, 6)])).filter(Boolean)
+        ? Array.from(
+            new Set([
+              ...(freeOnly && !isFreeOpenRouterModel(p.default_model) ? [] : [p.default_model]),
+              ...dynamicFree.slice(0, 8),
+            ])
+          ).filter(Boolean)
         : [p.default_model];
 
     const healthyFirst = [
@@ -277,10 +290,12 @@ export async function translateText(pool: Pool, targetLang: string, text: string
     const url = base.endsWith('/chat/completions') ? base : `${base}/chat/completions`;
 
     for (const model of healthyFirst) {
+      if (p.provider_type === 'openrouter' && isKeyFreeTierOnly(key) && !isFreeOpenRouterModel(model)) continue;
       const pairKey = `${key.slice(-8)}::${model}`;
       if (triedPairs.has(pairKey)) continue;
       triedPairs.add(pairKey);
 
+      const t0 = Date.now();
       try {
         const res = await fetch(url, {
           method: 'POST',
@@ -301,13 +316,21 @@ export async function translateText(pool: Pool, targetLang: string, text: string
         if (res.ok) {
           const json = (await res.json()) as { choices?: Array<{ message?: { content?: string } }> };
           const out = json.choices?.[0]?.message?.content?.trim();
-          if (out) return `🌐 *${cleanLang}:*\n${out}`;
+          if (out) {
+            markModelHealthy(key, 'text', model, Date.now() - t0);
+            return `🌐 *${cleanLang}:*\n${out}`;
+          }
         } else {
           const errText = await res.text().catch(() => '');
           if (isCreditOrQuotaError(res.status, errText)) {
-            markModelCooldown(key, model, 15 * 60_000, 'credit_limit');
+            if (p.provider_type === 'openrouter' && !isFreeOpenRouterModel(model)) {
+              markKeyFreeTierOnly(key, 'translate_credit_limit');
+            }
+            markModelCooldown(key, model, 20 * 60_000, 'credit_limit');
           } else if (res.status === 429) {
             markModelCooldown(key, model, 45_000, 'rate_limit');
+          } else if (res.status === 404) {
+            markModelCooldown(key, model, 60 * 60_000, 'model_not_found');
           }
           if (res.status === 401) break;
         }

@@ -10,7 +10,7 @@ import {
   loadOrGenerateWorkerSecrets,
 } from './neon-auth-state.js';
 import { getGlobalFeatureFlags } from './feature-flags.js';
-import { syncEnvAiProviders } from './ai-router.js';
+import { startAiSelfHealingLoop, stopAiSelfHealingLoop, syncEnvAiProviders } from './ai-router.js';
 import { normalizeWhatsAppPhone, WhatsAppSessionManager } from './session-manager.js';
 import { startJobPoller } from './worker-jobs.js';
 import { recordWorkerActivity } from './worker-activity.js';
@@ -46,6 +46,7 @@ import { listDeletedMessages, listViewOnceItems } from './vault-service.js';
 import { getWsStats, handleWorkerWebSocketUpgrade, publishWorkerEvent } from './ws-hub.js';
 import {
   acquireOrRenewWorkerLease,
+  forceClaimWorkerLease,
   getWorkerInstanceId,
   releaseWorkerLease,
 } from './worker-lease.js';
@@ -1657,6 +1658,7 @@ async function verifyNeonAndRestore(): Promise<void> {
       await ensureBehaviorTables(pool);
       await ensurePlatformTables(pool);
       await syncEnvAiProviders(pool);
+      startAiSelfHealingLoop(pool);
       // Coordinate rolling-deploy handoff via Neon lease so only one replica opens WhatsApp sockets at a time
       const leaseDeadline = Date.now() + 24_000;
       let leaseRes = await acquireOrRenewWorkerLease(pool, getWorkerInstanceId(), 30_000);
@@ -1669,7 +1671,8 @@ async function verifyNeonAndRestore(): Promise<void> {
         leaseRes = await acquireOrRenewWorkerLease(pool, getWorkerInstanceId(), 30_000);
       }
       if (!leaseRes.acquired && !shuttingDown) {
-        // Force-take lease if previous replica stalled beyond handoff grace
+        // Persist force-claim in Neon so any lingering prior replica sees the new owner and yields immediately
+        await forceClaimWorkerLease(pool, getWorkerInstanceId(), 30_000).catch(() => false);
         workerLeaseHeld = true;
       } else {
         workerLeaseHeld = leaseRes.acquired;
@@ -1766,6 +1769,7 @@ async function shutdown() {
     jobPoller.stop();
     jobPoller = null;
   }
+  stopAiSelfHealingLoop();
   const serverClosed = new Promise<void>((resolve) => server.close(() => resolve()));
   if (typeof server.closeIdleConnections === 'function') {
     server.closeIdleConnections();
