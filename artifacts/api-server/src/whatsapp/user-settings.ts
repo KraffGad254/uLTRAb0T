@@ -12,6 +12,9 @@ export interface UserBotSettings {
   aiEnabled: boolean;
   autoReplyEnabled: boolean;
   aiModel: string | null;
+  aiImageModel: string | null;
+  aiAudioModel: string | null;
+  aiVideoModel: string | null;
   language: string;
   responseStyle: 'concise' | 'natural' | 'detailed';
   flirtLevel: 'off' | 'subtle' | 'playful' | 'romantic';
@@ -62,6 +65,9 @@ const DEFAULT_SETTINGS_BASE: Omit<UserBotSettings, 'userId' | 'updatedAt'> = {
   aiEnabled: true,
   autoReplyEnabled: true,
   aiModel: null,
+  aiImageModel: null,
+  aiAudioModel: null,
+  aiVideoModel: null,
   language: 'auto',
   responseStyle: 'natural',
   flirtLevel: 'off',
@@ -133,6 +139,9 @@ function mapSettingsRow(userId: string, row?: Record<string, unknown>, personaRo
           ? Boolean(personaRow.auto_reply_enabled)
           : true,
     aiModel: row?.ai_model ? String(row.ai_model) : personaRow?.model_id ? String(personaRow.model_id) : null,
+    aiImageModel: row?.ai_image_model ? String(row.ai_image_model) : null,
+    aiAudioModel: row?.ai_audio_model ? String(row.ai_audio_model) : null,
+    aiVideoModel: row?.ai_video_model ? String(row.ai_video_model) : null,
     language: sanitizeShortText(row?.language || personaRow?.language || 'auto', 40) || 'auto',
     responseStyle,
     flirtLevel,
@@ -183,13 +192,14 @@ export async function getUserBotSettings(pool: Pool, userId: string): Promise<Us
     await pool
       .query(
         `INSERT INTO bot_user_settings (
-           user_id, command_prefix, bot_mode, menu_style, owner_name, ai_enabled, auto_reply_enabled, ai_model, language,
+           user_id, command_prefix, bot_mode, menu_style, owner_name, ai_enabled, auto_reply_enabled,
+           ai_model, ai_image_model, ai_audio_model, ai_video_model, language,
            response_style, flirt_level, persona_gender, persona_age, persona_vibe, memory_enabled,
            group_management_enabled, welcome_enabled, welcome_message, goodbye_enabled, goodbye_message,
            anti_link_enabled, anti_spam_enabled, anti_delete_enabled, view_once_enabled, view_once_auto_save,
            max_warnings, status_viewer_enabled, media_tools_enabled, scheduling_enabled, utilities_enabled
          )
-         VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16, $17, $18, $19, $20, $21, $22, $23, $24, $25, $26, $27, $28, $29, $30)
+         VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,$17,$18,$19,$20,$21,$22,$23,$24,$25,$26,$27,$28,$29,$30,$31,$32,$33)
          ON CONFLICT (user_id) DO NOTHING`,
         [
           userId,
@@ -200,6 +210,9 @@ export async function getUserBotSettings(pool: Pool, userId: string): Promise<Us
           initial.aiEnabled,
           initial.autoReplyEnabled,
           initial.aiModel,
+          initial.aiImageModel,
+          initial.aiAudioModel,
+          initial.aiVideoModel,
           initial.language,
           initial.responseStyle,
           initial.flirtLevel,
@@ -268,6 +281,15 @@ export async function updateUserBotSettings(
   if (patch.aiModel !== undefined) {
     next.aiModel = patch.aiModel ? sanitizeShortText(patch.aiModel, 120) || null : null;
   }
+  if (patch.aiImageModel !== undefined) {
+    next.aiImageModel = patch.aiImageModel ? sanitizeShortText(patch.aiImageModel, 120) || null : null;
+  }
+  if (patch.aiAudioModel !== undefined) {
+    next.aiAudioModel = patch.aiAudioModel ? sanitizeShortText(patch.aiAudioModel, 120) || null : null;
+  }
+  if (patch.aiVideoModel !== undefined) {
+    next.aiVideoModel = patch.aiVideoModel ? sanitizeShortText(patch.aiVideoModel, 120) || null : null;
+  }
   if (patch.language !== undefined) {
     next.language = sanitizeShortText(patch.language, 40) || 'auto';
   }
@@ -335,13 +357,14 @@ export async function updateUserBotSettings(
 
   const res = await pool.query<Record<string, unknown>>(
     `INSERT INTO bot_user_settings (
-       user_id, command_prefix, bot_mode, menu_style, owner_name, ai_enabled, auto_reply_enabled, ai_model, language,
+       user_id, command_prefix, bot_mode, menu_style, owner_name, ai_enabled, auto_reply_enabled,
+       ai_model, ai_image_model, ai_audio_model, ai_video_model, language,
        response_style, flirt_level, persona_gender, persona_age, persona_vibe, memory_enabled,
        group_management_enabled, welcome_enabled, welcome_message, goodbye_enabled, goodbye_message,
        anti_link_enabled, anti_spam_enabled, anti_delete_enabled, view_once_enabled, view_once_auto_save,
        max_warnings, status_viewer_enabled, media_tools_enabled, scheduling_enabled, utilities_enabled, updated_at
      )
-     VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,$17,$18,$19,$20,$21,$22,$23,$24,$25,$26,$27,$28,$29,$30,NOW())
+     VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,$17,$18,$19,$20,$21,$22,$23,$24,$25,$26,$27,$28,$29,$30,$31,$32,$33,NOW())
      ON CONFLICT (user_id) DO UPDATE SET
        command_prefix = EXCLUDED.command_prefix,
        bot_mode = EXCLUDED.bot_mode,
@@ -350,6 +373,9 @@ export async function updateUserBotSettings(
        ai_enabled = EXCLUDED.ai_enabled,
        auto_reply_enabled = EXCLUDED.auto_reply_enabled,
        ai_model = EXCLUDED.ai_model,
+       ai_image_model = EXCLUDED.ai_image_model,
+       ai_audio_model = EXCLUDED.ai_audio_model,
+       ai_video_model = EXCLUDED.ai_video_model,
        language = EXCLUDED.language,
        response_style = EXCLUDED.response_style,
        flirt_level = EXCLUDED.flirt_level,
@@ -383,6 +409,9 @@ export async function updateUserBotSettings(
       next.aiEnabled,
       next.autoReplyEnabled,
       next.aiModel,
+      next.aiImageModel,
+      next.aiAudioModel,
+      next.aiVideoModel,
       next.language,
       next.responseStyle,
       next.flirtLevel,

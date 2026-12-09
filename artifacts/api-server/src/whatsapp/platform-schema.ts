@@ -204,6 +204,9 @@ export async function ensurePlatformTables(pool: Pool): Promise<void> {
           ai_enabled BOOLEAN NOT NULL DEFAULT true,
           auto_reply_enabled BOOLEAN NOT NULL DEFAULT true,
           ai_model TEXT,
+          ai_image_model TEXT,
+          ai_audio_model TEXT,
+          ai_video_model TEXT,
           language TEXT NOT NULL DEFAULT 'auto',
           response_style TEXT NOT NULL DEFAULT 'natural',
           flirt_level TEXT NOT NULL DEFAULT 'off',
@@ -265,7 +268,39 @@ export async function ensurePlatformTables(pool: Pool): Promise<void> {
         )
       `);
 
+      await pool.query(`
+        CREATE TABLE IF NOT EXISTS bot_failed_messages (
+          id TEXT PRIMARY KEY DEFAULT gen_random_uuid()::text,
+          user_id TEXT NOT NULL,
+          session_id TEXT NOT NULL,
+          remote_jid TEXT NOT NULL,
+          content TEXT NOT NULL,
+          status TEXT NOT NULL DEFAULT 'pending',
+          attempts INTEGER NOT NULL DEFAULT 0,
+          last_error TEXT,
+          error_message TEXT,
+          locked_at TIMESTAMPTZ,
+          next_retry_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+          created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+          updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+        )
+      `);
+
+      await pool.query(`
+        CREATE INDEX IF NOT EXISTS idx_bot_failed_messages_due
+        ON bot_failed_messages (status, next_retry_at ASC)
+      `);
+
       // Non-fatal compatibility columns if tables pre-existed
+      await pool
+        .query(`ALTER TABLE bot_failed_messages ADD COLUMN IF NOT EXISTS last_error TEXT`)
+        .catch(() => {});
+      await pool
+        .query(`ALTER TABLE bot_failed_messages ADD COLUMN IF NOT EXISTS error_message TEXT`)
+        .catch(() => {});
+      await pool
+        .query(`ALTER TABLE bot_failed_messages ADD COLUMN IF NOT EXISTS locked_at TIMESTAMPTZ`)
+        .catch(() => {});
       await pool
         .query(`ALTER TABLE bot_failed_messages ADD COLUMN IF NOT EXISTS updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW()`)
         .catch(() => {});
@@ -277,6 +312,15 @@ export async function ensurePlatformTables(pool: Pool): Promise<void> {
         .catch(() => {});
       await pool
         .query(`ALTER TABLE bot_user_settings ADD COLUMN IF NOT EXISTS view_once_auto_save BOOLEAN NOT NULL DEFAULT true`)
+        .catch(() => {});
+      await pool
+        .query(`ALTER TABLE bot_user_settings ADD COLUMN IF NOT EXISTS ai_image_model TEXT`)
+        .catch(() => {});
+      await pool
+        .query(`ALTER TABLE bot_user_settings ADD COLUMN IF NOT EXISTS ai_audio_model TEXT`)
+        .catch(() => {});
+      await pool
+        .query(`ALTER TABLE bot_user_settings ADD COLUMN IF NOT EXISTS ai_video_model TEXT`)
         .catch(() => {});
       await pool
         .query(`ALTER TABLE bot_user_settings ADD COLUMN IF NOT EXISTS bot_mode TEXT NOT NULL DEFAULT 'public'`)

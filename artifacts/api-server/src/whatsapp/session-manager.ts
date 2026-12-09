@@ -26,7 +26,10 @@ import {
   parseWorkerStudioRules,
   synthesizeSpeechBuffer,
   transcribeAudioBuffer,
+  type AiModality,
+  type MultimodalAudioPart,
   type MultimodalImagePart,
+  type MultimodalVideoPart,
   type OwnerPresenceContext,
 } from './ai-router.js';
 import { buildVCard, extractDocumentText, parseVCardSummary, resolveMediaPayload } from './media-utils.js';
@@ -1795,8 +1798,8 @@ export class WhatsAppSessionManager {
       await client
         .query(
           `UPDATE bot_failed_messages
-           SET status = 'pending_retry'
-           WHERE status = 'processing' AND updated_at < NOW() - INTERVAL '2 minutes'`
+           SET status = 'pending', locked_at = NULL, updated_at = NOW()
+           WHERE status = 'processing' AND COALESCE(locked_at, updated_at) < NOW() - INTERVAL '2 minutes'`
         )
         .catch(() => {});
 
@@ -1811,13 +1814,14 @@ export class WhatsAppSessionManager {
         `WITH due AS (
            SELECT id
            FROM bot_failed_messages
-           WHERE status = 'pending_retry' AND attempts < 4 AND next_retry_at <= NOW()
+           WHERE status IN ('pending', 'pending_retry') AND attempts < 4 AND next_retry_at <= NOW()
            ORDER BY next_retry_at ASC
            LIMIT 10
            FOR UPDATE SKIP LOCKED
          )
          UPDATE bot_failed_messages f
          SET status = 'processing',
+             locked_at = NOW(),
              updated_at = NOW()
          FROM due
          WHERE f.id = due.id
@@ -1839,7 +1843,9 @@ export class WhatsAppSessionManager {
         if (!sock || !this.isAuthenticatedSocket(row.session_id) || this.manualDisconnects.has(row.session_id)) {
           await this.pool
             .query(
-              `UPDATE bot_failed_messages SET status = 'pending_retry', next_retry_at = NOW() + INTERVAL '45 seconds', updated_at = NOW() WHERE id = $1`,
+              `UPDATE bot_failed_messages
+               SET status = 'pending', locked_at = NULL, next_retry_at = NOW() + INTERVAL '45 seconds', updated_at = NOW()
+               WHERE id = $1`,
               [row.id]
             )
             .catch(() => {});
@@ -1857,10 +1863,12 @@ export class WhatsAppSessionManager {
           if (sent) this.rememberRecentMessage(row.session_id, sent);
 
           await this.pool
-            .query(`UPDATE bot_failed_messages SET status = 'sent', attempts = $1, updated_at = NOW() WHERE id = $2`, [
-              nextAttempts,
-              row.id,
-            ])
+            .query(
+              `UPDATE bot_failed_messages
+               SET status = 'sent', attempts = $1, locked_at = NULL, updated_at = NOW()
+               WHERE id = $2`,
+              [nextAttempts, row.id]
+            )
             .catch(() =>
               this.pool.query(`UPDATE bot_failed_messages SET status = 'sent', attempts = $1 WHERE id = $2`, [
                 nextAttempts,
@@ -1891,11 +1899,13 @@ export class WhatsAppSessionManager {
               `UPDATE bot_failed_messages
                SET status = $1,
                    attempts = $2,
+                   last_error = $3,
                    error_message = $3,
+                   locked_at = NULL,
                    next_retry_at = NOW() + make_interval(secs => $4),
                    updated_at = NOW()
                WHERE id = $5`,
-              [permanent ? 'failed_permanent' : 'pending_retry', nextAttempts, errMsg, backoffSec, row.id]
+              [permanent ? 'failed' : 'pending', nextAttempts, errMsg, backoffSec, row.id]
             )
             .catch(() => {});
         }
@@ -1910,11 +1920,12 @@ export class WhatsAppSessionManager {
     content: string;
     errorMessage: string;
   }) {
+    const cleanErr = params.errorMessage.slice(0, 240);
     await this.pool
       .query(
-        `INSERT INTO bot_failed_messages (user_id, session_id, remote_jid, content, error_message, attempts, status, next_retry_at)
-         VALUES ($1, $2, $3, $4, $5, 0, 'pending_retry', NOW() + interval '20 seconds')`,
-        [params.userId, params.sessionId, params.remoteJid, params.content, params.errorMessage.slice(0, 240)]
+        `INSERT INTO bot_failed_messages (user_id, session_id, remote_jid, content, last_error, error_message, attempts, status, next_retry_at)
+         VALUES ($1, $2, $3, $4, $5, $5, 0, 'pending', NOW() + interval '20 seconds')`,
+        [params.userId, params.sessionId, params.remoteJid, params.content, cleanErr]
       )
       .catch(() => {});
   }
@@ -3521,7 +3532,11 @@ export class WhatsAppSessionManager {
 
     let inboundContent = '';
     let aiPromptText = '';
+    let mediaModality: AiModality | undefined;
     let mediaParts: MultimodalImagePart[] | undefined;
+    let audioParts: MultimodalAudioPart[] | undefined;
+    let videoParts: MultimodalVideoPart[] | undefined;
+    let fallbackImageParts: MultimodalImagePart[] | undefined;
     let rawImageBuffer: Buffer | undefined;
     let rawImageMimeType: string | undefined;
     let documentContext: string | undefined;
@@ -3532,6 +3547,7 @@ export class WhatsAppSessionManager {
     } else if (params.extracted.kind === 'media') {
       const { mediaKind, caption, mimeType, fileName, seconds, fileLength } = params.extracted;
       if (mediaKind === 'image' || mediaKind === 'sticker') {
+        mediaModality = 'image';
         inboundContent = caption ? `[${mediaKind === 'sticker' ? 'Sticker' : 'Image'}]: ${caption}` : `[${mediaKind === 'sticker' ? 'Sticker' : 'Image'}]`;
         aiPromptText = caption || `The user sent a ${mediaKind}. Describe or respond helpfully to what is shown.`;
         if (!fileLength || fileLength <= 6 * 1024 * 1024) {
@@ -3555,6 +3571,7 @@ export class WhatsAppSessionManager {
           }
         }
       } else if (mediaKind === 'audio') {
+        mediaModality = 'audio';
         let transcript: string | null = null;
         if (!fileLength || fileLength <= 8 * 1024 * 1024) {
           try {
@@ -3565,6 +3582,18 @@ export class WhatsAppSessionManager {
               { logger: logger.child({ sessionId: params.sessionId }, { level: 'fatal' }), reuploadRequest: params.sock.updateMediaMessage }
             );
             if (buf.length > 0 && buf.length <= 8 * 1024 * 1024) {
+              const cleanAudioMime = (mimeType || 'audio/ogg').split(';')[0].trim().toLowerCase();
+              const audioFmt =
+                cleanAudioMime.includes('mp4') || cleanAudioMime.includes('m4a') || cleanAudioMime.includes('aac')
+                  ? 'm4a'
+                  : cleanAudioMime.includes('mpeg') || cleanAudioMime.includes('mp3')
+                    ? 'mp3'
+                    : cleanAudioMime.includes('wav')
+                      ? 'wav'
+                      : 'ogg';
+              if (buf.length <= 6 * 1024 * 1024) {
+                audioParts = [{ type: 'input_audio', input_audio: { data: buf.toString('base64'), format: audioFmt } }];
+              }
               transcript = await transcribeAudioBuffer(this.pool, buf, mimeType || 'audio/ogg');
             }
           } catch (err) {
@@ -3576,7 +3605,9 @@ export class WhatsAppSessionManager {
           aiPromptText = transcript;
         } else {
           inboundContent = `[Voice note${seconds ? ` (${seconds}s)` : ''}]`;
-          aiPromptText = '';
+          aiPromptText = audioParts?.length
+            ? `The user sent a${seconds ? ` ${seconds}s` : ''} voice note. Listen carefully to their spoken words and emotional tone, and reply naturally as yourself.`
+            : '';
         }
       } else if (mediaKind === 'document') {
         inboundContent = caption ? `[Document: ${fileName || 'file'}] ${caption}` : `[Document: ${fileName || 'file'}]`;
@@ -3600,12 +3631,36 @@ export class WhatsAppSessionManager {
         }
         aiPromptText = caption || (documentContext ? `Please summarize or help with the attached document "${fileName || 'document'}".` : '');
       } else if (mediaKind === 'video') {
+        mediaModality = 'video';
+        const thumbBytes = params.rawMessage.message?.videoMessage?.jpegThumbnail;
+        if (thumbBytes && thumbBytes.length > 0) {
+          const thumbBuf = Buffer.isBuffer(thumbBytes) ? thumbBytes : Buffer.from(thumbBytes);
+          fallbackImageParts = [{ type: 'image_url', image_url: { url: `data:image/jpeg;base64,${thumbBuf.toString('base64')}` } }];
+        }
+        if (!fileLength || fileLength <= 8 * 1024 * 1024) {
+          try {
+            const buf = await downloadMediaMessage(
+              params.rawMessage,
+              'buffer',
+              {},
+              { logger: logger.child({ sessionId: params.sessionId }, { level: 'fatal' }), reuploadRequest: params.sock.updateMediaMessage }
+            );
+            if (buf.length > 0 && buf.length <= 8 * 1024 * 1024) {
+              const cleanVidMime = (mimeType || 'video/mp4').split(';')[0].trim() || 'video/mp4';
+              videoParts = [{ type: 'video_url', video_url: { url: `data:${cleanVidMime};base64,${buf.toString('base64')}` } }];
+            }
+          } catch (err) {
+            logger.warn({ err: err instanceof Error ? err.message : String(err), sessionId: params.sessionId }, 'Failed to download video media');
+          }
+        }
         inboundContent = caption
           ? `[Video${seconds ? ` (${seconds}s)` : ''}]: ${caption}`
           : `[Video${seconds ? ` (${seconds}s)` : ''}]`;
         aiPromptText = caption
           ? `[User sent a ${seconds ?? '?'}s video (${mimeType || 'video/mp4'}) with caption]: ${caption}`
-          : '';
+          : videoParts?.length || fallbackImageParts?.length
+            ? `The user sent a${seconds ? ` ${seconds}s` : ''} video clip. Watch/inspect what happens in the video and reply warmly and naturally.`
+            : '';
       }
     }
 
@@ -3962,7 +4017,7 @@ export class WhatsAppSessionManager {
       text: aiPromptText,
       isBotMentioned: params.isBotMentioned,
       quotedParticipant: params.extracted.quotedContext?.participant,
-      hasMedia: Boolean(mediaParts?.length || documentContext),
+      hasMedia: Boolean(mediaParts?.length || audioParts?.length || videoParts?.length || fallbackImageParts?.length || documentContext),
       alternateJids,
     });
     if (!eligibility.eligible) {
@@ -4005,7 +4060,11 @@ export class WhatsAppSessionManager {
         alreadyPersisted: true,
         isBotMentioned: params.isBotMentioned,
         quotedContext: params.extracted.quotedContext,
+        mediaModality,
         mediaParts,
+        audioParts,
+        videoParts,
+        fallbackImageParts,
         documentContext,
         alternateJids,
         ownerStatus: this.getOwnerPresenceContext(params.sessionId, canonicalRemoteJid),

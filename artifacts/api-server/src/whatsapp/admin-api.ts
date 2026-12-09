@@ -5,7 +5,12 @@ import type { Pool } from 'pg';
 import { decryptWorkerSecret, encryptWorkerSecret, inspectEncryptedCredsStatus } from './neon-auth-state.js';
 import { getGlobalFeatureFlags, saveGlobalFeatureFlags } from './feature-flags.js';
 import {
+  ensureCapableOpenRouterPool,
   FAST_OPENROUTER_MODELS,
+  OPENROUTER_FREE_AUDIO_MODELS,
+  OPENROUTER_FREE_FALLBACK_MODELS,
+  OPENROUTER_FREE_VIDEO_MODELS,
+  OPENROUTER_FREE_VISION_MODELS,
   resolveSharedEncryptedKeyForType,
   runBotDryRunTest,
   testSingleAiProvider,
@@ -252,13 +257,192 @@ function validateHttpsBaseUrl(baseUrl: string): boolean {
   }
 }
 
-async function listProviders(pool: Pool, res: http.ServerResponse): Promise<void> {
-  const result = await pool.query<ProviderRow>(
-    `SELECT ${providerFields} FROM ai_providers ORDER BY priority ASC, name ASC`
-  );
+async function listProviders(pool: Pool, req: http.IncomingMessage, res: http.ServerResponse): Promise<void> {
+  const u = new URL(req.url || '/', 'http://localhost');
+  const targetUserId = u.searchParams.get('userId')?.trim() || '';
+
+  const [result, sharedOr, personalityRes] = await Promise.all([
+    pool.query<ProviderRow>(`SELECT ${providerFields} FROM ai_providers ORDER BY priority ASC, name ASC`),
+    resolveSharedEncryptedKeyForType(pool, 'openrouter').catch(() => null),
+    (targetUserId
+      ? pool.query<{ user_id: string; model_id: string | null }>(
+          `SELECT user_id::text AS user_id, model_id FROM bot_personalities WHERE user_id = $1 LIMIT 1`,
+          [targetUserId]
+        )
+      : pool.query<{ user_id: string; model_id: string | null }>(
+          `SELECT bp.user_id::text AS user_id, bp.model_id
+           FROM bot_personalities bp
+           LEFT JOIN users u ON u.id = bp.user_id
+           ORDER BY CASE WHEN u.role = 'admin' THEN 0 ELSE 1 END, bp.updated_at DESC NULLS LAST
+           LIMIT 1`
+        )
+    ).catch(() => ({ rows: [] as Array<{ user_id: string; model_id: string | null }> })),
+  ]);
+
+  let activeUserId = targetUserId || personalityRes.rows[0]?.user_id || '';
+  if (!activeUserId) {
+    const adminUser = await pool
+      .query<{ id: string }>(`SELECT id::text AS id FROM users WHERE status = 'active' ORDER BY CASE WHEN role = 'admin' THEN 0 ELSE 1 END, created_at ASC LIMIT 1`)
+      .catch(() => ({ rows: [] as Array<{ id: string }> }));
+    activeUserId = adminUser.rows[0]?.id || '';
+  }
+  const activeSettings = activeUserId ? await getUserBotSettings(pool, activeUserId).catch(() => null) : null;
+  const activePersonalityModel = personalityRes.rows[0]?.model_id || null;
+
   sendJson(res, 200, {
     providers: result.rows.map(safeProvider),
     fastOpenRouterModels: FAST_OPENROUTER_MODELS,
+    openRouterHasKey: Boolean(sharedOr?.encryptedApiKey),
+    activeUserId: activeUserId || null,
+    activeBotModel: activeSettings?.aiModel || activePersonalityModel || 'auto',
+    activeModalityModels: {
+      text: activeSettings?.aiModel || activePersonalityModel || 'auto',
+      image: activeSettings?.aiImageModel || 'auto',
+      audio: activeSettings?.aiAudioModel || 'auto',
+      video: activeSettings?.aiVideoModel || 'auto',
+    },
+    modalityPresets: {
+      text: FAST_OPENROUTER_MODELS.filter((m) => m.modalities.includes('text')),
+      image: FAST_OPENROUTER_MODELS.filter((m) => m.modalities.includes('image')),
+      audio: FAST_OPENROUTER_MODELS.filter((m) => m.modalities.includes('audio')),
+      video: FAST_OPENROUTER_MODELS.filter((m) => m.modalities.includes('video')),
+    },
+    freeModalityPools: {
+      text: OPENROUTER_FREE_FALLBACK_MODELS,
+      image: OPENROUTER_FREE_VISION_MODELS,
+      audio: OPENROUTER_FREE_AUDIO_MODELS,
+      video: OPENROUTER_FREE_VIDEO_MODELS,
+    },
+  });
+}
+
+async function syncCapableOpenRouterProviders(pool: Pool, body: JsonObject, res: http.ServerResponse): Promise<void> {
+  const apiKey = typeof body.apiKey === 'string' ? body.apiKey.replace(/^Bearer\s+/i, '').trim() : '';
+  if (apiKey && (apiKey.length < 8 || apiKey.length > 400)) {
+    sendJson(res, 400, { error: 'OpenRouter API key must be between 8 and 400 characters.' });
+    return;
+  }
+  const preferFreeFirst = body.preferFreeFirst !== false;
+  const syncResult = await ensureCapableOpenRouterPool(pool, {
+    apiKey: apiKey || undefined,
+    forceInsertNeedsKey: false,
+    preferFreeFirst,
+  });
+  sendJson(res, 200, {
+    ok: true,
+    ...syncResult,
+  });
+}
+
+function normalizeModelChoice(raw: unknown): string | null | undefined {
+  if (raw === undefined) return undefined;
+  if (raw === null) return null;
+  if (typeof raw !== 'string') return undefined;
+  const trimmed = raw.trim();
+  if (!trimmed || trimmed.toLowerCase() === 'auto' || trimmed.toLowerCase() === 'default') return null;
+  if (trimmed.length < 2 || trimmed.length > 120 || /\s/.test(trimmed)) return undefined;
+  return trimmed;
+}
+
+async function selectActiveBotModel(pool: Pool, body: JsonObject, res: http.ServerResponse): Promise<void> {
+  await ensurePlatformTables(pool).catch(() => {});
+  const textRaw = body.textModel !== undefined ? body.textModel : body.model;
+  const textModel = normalizeModelChoice(textRaw);
+  const imageModel = normalizeModelChoice(body.imageModel);
+  const audioModel = normalizeModelChoice(body.audioModel);
+  const videoModel = normalizeModelChoice(body.videoModel);
+
+  if (textRaw !== undefined && textRaw !== null && textModel === undefined) {
+    sendJson(res, 400, { error: 'Invalid text model identifier.' });
+    return;
+  }
+  if (body.imageModel !== undefined && body.imageModel !== null && imageModel === undefined) {
+    sendJson(res, 400, { error: 'Invalid photo/image model identifier.' });
+    return;
+  }
+  if (body.audioModel !== undefined && body.audioModel !== null && audioModel === undefined) {
+    sendJson(res, 400, { error: 'Invalid voice/audio model identifier.' });
+    return;
+  }
+  if (body.videoModel !== undefined && body.videoModel !== null && videoModel === undefined) {
+    sendJson(res, 400, { error: 'Invalid video model identifier.' });
+    return;
+  }
+
+  const targetUserId = typeof body.userId === 'string' && UUID_RE.test(body.userId.trim()) ? body.userId.trim() : null;
+  const applyAll = body.applyAll !== false && !targetUserId;
+
+  let userIds: string[] = [];
+  if (targetUserId) {
+    userIds = [targetUserId];
+  } else if (applyAll) {
+    const usersRes = await pool
+      .query<{ id: string }>(`SELECT id::text AS id FROM users WHERE status = 'active' ORDER BY created_at ASC LIMIT 250`)
+      .catch(() => ({ rows: [] as Array<{ id: string }> }));
+    userIds = usersRes.rows.map((r) => r.id);
+  }
+  if (userIds.length === 0) {
+    const adminRes = await pool
+      .query<{ id: string }>(`SELECT id::text AS id FROM users WHERE status = 'active' ORDER BY CASE WHEN role = 'admin' THEN 0 ELSE 1 END, created_at ASC LIMIT 1`)
+      .catch(() => ({ rows: [] as Array<{ id: string }> }));
+    userIds = adminRes.rows.map((r) => r.id);
+  }
+
+  const settingsPatch: Record<string, string | null> = {};
+  if (textRaw !== undefined) settingsPatch.aiModel = textModel ?? null;
+  if (body.imageModel !== undefined) settingsPatch.aiImageModel = imageModel ?? null;
+  if (body.audioModel !== undefined) settingsPatch.aiAudioModel = audioModel ?? null;
+  if (body.videoModel !== undefined) settingsPatch.aiVideoModel = videoModel ?? null;
+
+  for (const uid of userIds) {
+    if (Object.keys(settingsPatch).length > 0) {
+      await updateUserBotSettings(pool, uid, settingsPatch).catch(() => {});
+    }
+    if (textRaw !== undefined) {
+      await pool
+        .query(`UPDATE bot_personalities SET model_id = $1, updated_at = NOW() WHERE user_id = $2`, [
+          textModel ?? null,
+          uid,
+        ])
+        .catch(() => {});
+    }
+  }
+
+  // Also promote matching worker or provided providerId to Priority #1 if a specific text model or providerId was selected
+  const explicitProviderId =
+    typeof body.providerId === 'string' && UUID_RE.test(body.providerId.trim()) ? body.providerId.trim() : null;
+  if (explicitProviderId || (typeof textModel === 'string' && textModel.length > 1)) {
+    const matchRes = explicitProviderId
+      ? await pool
+          .query<{ id: string }>(`SELECT id::text AS id FROM ai_providers WHERE id = $1 LIMIT 1`, [explicitProviderId])
+          .catch(() => ({ rows: [] as Array<{ id: string }> }))
+      : await pool
+          .query<{ id: string }>(
+            `SELECT id::text AS id FROM ai_providers WHERE default_model = $1 ORDER BY (encrypted_api_key <> '') DESC, priority ASC LIMIT 1`,
+            [textModel]
+          )
+          .catch(() => ({ rows: [] as Array<{ id: string }> }));
+    const promoteId = matchRes.rows[0]?.id;
+    if (promoteId) {
+      await pool
+        .query(`UPDATE ai_providers SET priority = GREATEST(2, priority + 1) WHERE id <> $1 AND priority = 1`, [promoteId])
+        .catch(() => {});
+      await pool
+        .query(`UPDATE ai_providers SET priority = 1, enabled = true, updated_at = NOW() WHERE id = $1`, [promoteId])
+        .catch(() => {});
+    }
+  }
+
+  const primarySettings = userIds[0] ? await getUserBotSettings(pool, userIds[0]).catch(() => null) : null;
+  sendJson(res, 200, {
+    ok: true,
+    updatedUsers: userIds.length,
+    activeModalityModels: {
+      text: primarySettings?.aiModel || (textModel ?? 'auto'),
+      image: primarySettings?.aiImageModel || (imageModel ?? 'auto'),
+      audio: primarySettings?.aiAudioModel || (audioModel ?? 'auto'),
+      video: primarySettings?.aiVideoModel || (videoModel ?? 'auto'),
+    },
   });
 }
 
@@ -1005,7 +1189,7 @@ async function getAdminOverview(
     pool
       .query<{ pending: string; dead_letter: string }>(
         `SELECT COUNT(*) FILTER (WHERE status IN ('pending', 'processing', 'pending_retry'))::text AS pending,
-                COUNT(*) FILTER (WHERE status = 'failed')::text AS dead_letter
+                COUNT(*) FILTER (WHERE status IN ('failed', 'failed_permanent'))::text AS dead_letter
          FROM bot_failed_messages`
       )
       .catch(() => ({ rows: [{ pending: '0', dead_letter: '0' }] })),
@@ -1305,7 +1489,7 @@ export async function handleAdminApiRequest(
     }
 
     if (req.method === 'GET' && pathname === '/admin/api/providers') {
-      await listProviders(pool, res);
+      await listProviders(pool, req, res);
       return true;
     }
 
@@ -1517,7 +1701,7 @@ export async function handleAdminApiRequest(
             next_retry_at: Date;
             created_at: Date;
           }>(
-            `SELECT id::text AS id, user_id::text AS user_id, session_id, remote_jid, attempts, status, last_error, next_retry_at, created_at
+            `SELECT id::text AS id, user_id::text AS user_id, session_id, remote_jid, attempts, status, COALESCE(last_error, error_message) AS last_error, next_retry_at, created_at
              FROM bot_failed_messages
              ORDER BY created_at DESC
              LIMIT 40`
@@ -1561,6 +1745,8 @@ export async function handleAdminApiRequest(
     const postRoutes = new Set([
       '/admin/api/providers/save',
       '/admin/api/providers/bulk-save',
+      '/admin/api/providers/sync-capable',
+      '/admin/api/providers/select-model',
       '/admin/api/providers/delete',
       '/admin/api/providers/test',
       '/admin/api/bot/test',
@@ -1609,6 +1795,10 @@ export async function handleAdminApiRequest(
         await saveProvider(pool, body, res);
       } else if (pathname === '/admin/api/providers/bulk-save') {
         await bulkSaveProviders(pool, body, res);
+      } else if (pathname === '/admin/api/providers/sync-capable') {
+        await syncCapableOpenRouterProviders(pool, body, res);
+      } else if (pathname === '/admin/api/providers/select-model') {
+        await selectActiveBotModel(pool, body, res);
       } else if (pathname === '/admin/api/providers/delete') {
         await deleteProvider(pool, body, res);
       } else if (pathname === '/admin/api/providers/test') {

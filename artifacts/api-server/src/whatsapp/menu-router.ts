@@ -1701,7 +1701,7 @@ export async function routePlatformCommand(
     const arg = argsText.trim();
     if (!arg) {
       const listLines = FAST_OPENROUTER_MODELS.map(
-        (m, idx) => `${idx + 1}. *${m.name}* (${m.speedTag})\n   \`${m.model}\``
+        (m, idx) => `${idx + 1}. *${m.name}* (${m.speedTag} · ${m.modalities.join('/')})\n   \`${m.model}\``
       );
       return {
         handled: true,
@@ -1710,10 +1710,13 @@ export async function routePlatformCommand(
             botName,
             title: 'FAST AI MODELS (OPENROUTER)',
             rows: [
-              ['Active Model', settings.aiModel || 'Auto Pool (failover + :free backup)'],
-              ['Total Fast Models', String(FAST_OPENROUTER_MODELS.length)],
-              ['Credit Protection', 'Auto-switches to :free on HTTP 402'],
-              ['Switch', `${p}model <number|slug|auto>`],
+              ['Text AI', settings.aiModel || 'Auto Free Router (:free failover)'],
+              ['Photo/Image AI', settings.aiImageModel || 'Auto Free Vision Pool'],
+              ['Voice/Audio AI', settings.aiAudioModel || 'Auto Free Audio Pool'],
+              ['Video AI', settings.aiVideoModel || 'Auto Free Video Pool'],
+              ['Total Models', String(FAST_OPENROUTER_MODELS.length)],
+              ['Switch All/Text', `${p}model <num|slug|auto>`],
+              ['By Media', `${p}model img|audio|video <num|slug|auto>`],
             ],
           }),
           '',
@@ -1724,33 +1727,54 @@ export async function routePlatformCommand(
     if (!params.isOwner) {
       return { handled: true, reply: 'Only the bot owner can change the active AI model.' };
     }
-    const lowerArg = arg.toLowerCase();
+    const parts = arg.split(/\s+/);
+    const maybeMod = parts[0]?.toLowerCase() ?? '';
+    let targetModality: 'text' | 'image' | 'audio' | 'video' = 'text';
+    let modelToken = arg;
+    if (['text', 'img', 'image', 'photo', 'audio', 'voice', 'video'].includes(maybeMod) && parts.length >= 2) {
+      if (maybeMod === 'img' || maybeMod === 'image' || maybeMod === 'photo') targetModality = 'image';
+      else if (maybeMod === 'audio' || maybeMod === 'voice') targetModality = 'audio';
+      else if (maybeMod === 'video') targetModality = 'video';
+      else targetModality = 'text';
+      modelToken = parts.slice(1).join(' ').trim();
+    }
+
+    const lowerArg = modelToken.toLowerCase();
+    const fieldName =
+      targetModality === 'image'
+        ? 'aiImageModel'
+        : targetModality === 'audio'
+          ? 'aiAudioModel'
+          : targetModality === 'video'
+            ? 'aiVideoModel'
+            : 'aiModel';
+
     if (lowerArg === 'auto' || lowerArg === 'default' || lowerArg === 'clear' || lowerArg === 'reset') {
-      await updateUserBotSettings(pool, params.userId, { aiModel: null });
+      await updateUserBotSettings(pool, params.userId, { [fieldName]: null });
       return {
         handled: true,
-        reply: '✅ Switched to *Auto Pool* (automatic failover across configured OpenRouter workers + `:free` zero-credit backup).',
+        reply: `✅ Switched *${targetModality.toUpperCase()} AI* to *Auto Free Pool* (fastest healthy OpenRouter \`:free\` model for ${targetModality}).`,
       };
     }
-    const num = Number(arg);
+    const num = Number(modelToken);
     const matchedPreset =
       Number.isInteger(num) && num >= 1 && num <= FAST_OPENROUTER_MODELS.length
         ? FAST_OPENROUTER_MODELS[num - 1]
         : FAST_OPENROUTER_MODELS.find(
             (m) => m.model.toLowerCase() === lowerArg || m.name.toLowerCase() === lowerArg
           );
-    const chosenModel = matchedPreset ? matchedPreset.model : arg;
+    const chosenModel = matchedPreset ? matchedPreset.model : modelToken;
     if (chosenModel.length < 2 || chosenModel.length > 120 || /\s/.test(chosenModel)) {
       return {
         handled: true,
         reply: `Invalid model selection. Run *${p}model* to see numbers 1–${FAST_OPENROUTER_MODELS.length}, or pass *${p}model auto*.`,
       };
     }
-    const upd = await updateUserBotSettings(pool, params.userId, { aiModel: chosenModel });
+    const upd = await updateUserBotSettings(pool, params.userId, { [fieldName]: chosenModel });
     if (!upd.ok) return { handled: true, reply: `❌ ${upd.error}` };
     return {
       handled: true,
-      reply: `✅ Active AI model updated to *${matchedPreset ? matchedPreset.name : chosenModel}* (\`${chosenModel}\`). Uses your existing OpenRouter key with automatic :free fallback if paid credits run out.`,
+      reply: `✅ Active *${targetModality.toUpperCase()} AI* updated to *${matchedPreset ? matchedPreset.name : chosenModel}* (\`${chosenModel}\`). Automatic \`:free\` failover remains active.`,
     };
   }
 

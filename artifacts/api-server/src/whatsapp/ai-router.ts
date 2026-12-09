@@ -22,58 +22,97 @@ import { getGlobalFeatureFlags } from './feature-flags.js';
 
 let workerRoundRobin = 0;
 
+export type AiModality = 'text' | 'image' | 'audio' | 'video';
+
 export interface FastOpenRouterModelPreset {
   name: string;
   model: string;
   tier: 'free' | 'fast';
   speedTag: string;
+  modalities: AiModality[];
 }
 
 export const FAST_OPENROUTER_MODELS: FastOpenRouterModelPreset[] = [
-  { name: 'OR Free Auto Router', model: 'openrouter/free', tier: 'free', speedTag: 'Free · Auto' },
-  { name: 'OR Llama 3.3 70B Free', model: 'meta-llama/llama-3.3-70b-instruct:free', tier: 'free', speedTag: 'Free · Fast' },
-  { name: 'OR Gemma 3 27B Free', model: 'google/gemma-3-27b-it:free', tier: 'free', speedTag: 'Free · Fast' },
-  { name: 'OR Gemma 3 12B Free', model: 'google/gemma-3-12b-it:free', tier: 'free', speedTag: 'Free · Instant' },
-  { name: 'OR Gemma 3 4B Free', model: 'google/gemma-3-4b-it:free', tier: 'free', speedTag: 'Free · Instant' },
-  { name: 'OR DeepSeek V3 Free', model: 'deepseek/deepseek-chat-v3-0324:free', tier: 'free', speedTag: 'Free · Smart' },
-  { name: 'OR DeepSeek R1 Free', model: 'deepseek/deepseek-r1:free', tier: 'free', speedTag: 'Free · Reasoning' },
-  { name: 'OR DeepSeek R1 0528 Free', model: 'deepseek/deepseek-r1-0528:free', tier: 'free', speedTag: 'Free · Reasoning' },
-  { name: 'OR Qwen 3 32B Free', model: 'qwen/qwen3-32b:free', tier: 'free', speedTag: 'Free · Fast' },
-  { name: 'OR Qwen 3 14B Free', model: 'qwen/qwen3-14b:free', tier: 'free', speedTag: 'Free · Instant' },
-  { name: 'OR Qwen 2.5 72B Free', model: 'qwen/qwen-2.5-72b-instruct:free', tier: 'free', speedTag: 'Free · Multilingual' },
-  { name: 'OR Mistral Small 3.1 Free', model: 'mistralai/mistral-small-3.1-24b-instruct:free', tier: 'free', speedTag: 'Free · Fast' },
-  { name: 'OR Mistral Nemo Free', model: 'mistralai/mistral-nemo:free', tier: 'free', speedTag: 'Free · Instant' },
-  { name: 'OR Nemotron Nano 9B Free', model: 'nvidia/nemotron-nano-9b-v2:free', tier: 'free', speedTag: 'Free · Instant' },
-  { name: 'OR Hermes 3 405B Free', model: 'nousresearch/hermes-3-llama-3.1-405b:free', tier: 'free', speedTag: 'Free · Deep' },
-  { name: 'OR GLM 4.5 Air Free', model: 'z-ai/glm-4.5-air:free', tier: 'free', speedTag: 'Free · Fast' },
-  { name: 'OR Gemini 2.5 Flash', model: 'google/gemini-2.5-flash', tier: 'fast', speedTag: 'Fast · Balanced' },
-  { name: 'OR Gemini 2.5 Flash Lite', model: 'google/gemini-2.5-flash-lite', tier: 'fast', speedTag: 'Ultra-Fast' },
-  { name: 'OR GPT-4o Mini', model: 'openai/gpt-4o-mini', tier: 'fast', speedTag: 'Fast · Reliable' },
-  { name: 'OR GPT-4.1 Mini', model: 'openai/gpt-4.1-mini', tier: 'fast', speedTag: 'Fast · Smart' },
-  { name: 'OR GPT-4.1 Nano', model: 'openai/gpt-4.1-nano', tier: 'fast', speedTag: 'Ultra-Fast' },
-  { name: 'OR Claude 3.5 Haiku', model: 'anthropic/claude-3.5-haiku', tier: 'fast', speedTag: 'Fast · Human' },
-  { name: 'OR Claude 3.7 Sonnet', model: 'anthropic/claude-3.7-sonnet', tier: 'fast', speedTag: 'Smart · Crisp' },
-  { name: 'OR DeepSeek V3', model: 'deepseek/deepseek-chat-v3-0324', tier: 'fast', speedTag: 'Fast · Low-Cost' },
-  { name: 'OR DeepSeek R1', model: 'deepseek/deepseek-r1', tier: 'fast', speedTag: 'Reasoning' },
-  { name: 'OR Llama 3.3 70B', model: 'meta-llama/llama-3.3-70b-instruct', tier: 'fast', speedTag: 'Fast · Open' },
-  { name: 'OR Llama 4 Scout', model: 'meta-llama/llama-4-scout', tier: 'fast', speedTag: 'Ultra-Fast' },
-  { name: 'OR Llama 4 Maverick', model: 'meta-llama/llama-4-maverick', tier: 'fast', speedTag: 'Fast · Strong' },
-  { name: 'OR Qwen Turbo', model: 'qwen/qwen-turbo', tier: 'fast', speedTag: 'Ultra-Fast' },
-  { name: 'OR Qwen 2.5 72B', model: 'qwen/qwen-2.5-72b-instruct', tier: 'fast', speedTag: 'Multilingual' },
-  { name: 'OR Mistral Small 3.1', model: 'mistralai/mistral-small-3.1-24b-instruct', tier: 'fast', speedTag: 'Fast · Compact' },
-  { name: 'OR Grok 3 Mini Beta', model: 'x-ai/grok-3-mini-beta', tier: 'fast', speedTag: 'Fast · Witty' },
+  { name: 'OR Free Auto Router', model: 'openrouter/free', tier: 'free', speedTag: 'Free · Auto', modalities: ['text', 'image', 'audio', 'video'] },
+  { name: 'OR Gemini 2.0 Flash Free (Omni)', model: 'google/gemini-2.0-flash-exp:free', tier: 'free', speedTag: 'Free · Text/Img/Audio/Vid', modalities: ['text', 'image', 'audio', 'video'] },
+  { name: 'OR Qwen 2.5 VL 72B Free (Vision/Video)', model: 'qwen/qwen2.5-vl-72b-instruct:free', tier: 'free', speedTag: 'Free · Vision/Video', modalities: ['text', 'image', 'video'] },
+  { name: 'OR Qwen 2.5 VL 32B Free (Vision/Video)', model: 'qwen/qwen2.5-vl-32b-instruct:free', tier: 'free', speedTag: 'Free · Vision/Video', modalities: ['text', 'image', 'video'] },
+  { name: 'OR Llama 3.2 11B Vision Free', model: 'meta-llama/llama-3.2-11b-vision-instruct:free', tier: 'free', speedTag: 'Free · Vision', modalities: ['text', 'image'] },
+  { name: 'OR Gemma 3n E4B Free (Audio)', model: 'google/gemma-3n-e4b-it:free', tier: 'free', speedTag: 'Free · Audio/Text', modalities: ['text', 'audio'] },
+  { name: 'OR Llama 3.3 70B Free', model: 'meta-llama/llama-3.3-70b-instruct:free', tier: 'free', speedTag: 'Free · Fast', modalities: ['text'] },
+  { name: 'OR Gemma 3 27B Free (Vision)', model: 'google/gemma-3-27b-it:free', tier: 'free', speedTag: 'Free · Fast + Vision', modalities: ['text', 'image', 'video'] },
+  { name: 'OR Gemma 3 12B Free (Vision)', model: 'google/gemma-3-12b-it:free', tier: 'free', speedTag: 'Free · Instant + Vision', modalities: ['text', 'image'] },
+  { name: 'OR Gemma 3 4B Free (Vision)', model: 'google/gemma-3-4b-it:free', tier: 'free', speedTag: 'Free · Instant + Vision', modalities: ['text', 'image'] },
+  { name: 'OR DeepSeek V3 Free', model: 'deepseek/deepseek-chat-v3-0324:free', tier: 'free', speedTag: 'Free · Smart', modalities: ['text'] },
+  { name: 'OR DeepSeek R1 Free', model: 'deepseek/deepseek-r1:free', tier: 'free', speedTag: 'Free · Reasoning', modalities: ['text'] },
+  { name: 'OR DeepSeek R1 0528 Free', model: 'deepseek/deepseek-r1-0528:free', tier: 'free', speedTag: 'Free · Reasoning', modalities: ['text'] },
+  { name: 'OR Qwen 3 32B Free', model: 'qwen/qwen3-32b:free', tier: 'free', speedTag: 'Free · Fast', modalities: ['text'] },
+  { name: 'OR Qwen 3 14B Free', model: 'qwen/qwen3-14b:free', tier: 'free', speedTag: 'Free · Instant', modalities: ['text'] },
+  { name: 'OR Qwen 3 235B Free', model: 'qwen/qwen3-235b-a22b:free', tier: 'free', speedTag: 'Free · Flagship', modalities: ['text'] },
+  { name: 'OR Qwen 2.5 72B Free', model: 'qwen/qwen-2.5-72b-instruct:free', tier: 'free', speedTag: 'Free · Multilingual', modalities: ['text'] },
+  { name: 'OR Qwen 2.5 Coder 32B Free', model: 'qwen/qwen-2.5-coder-32b-instruct:free', tier: 'free', speedTag: 'Free · Coder', modalities: ['text'] },
+  { name: 'OR Mistral Small 3.1 Free (Vision)', model: 'mistralai/mistral-small-3.1-24b-instruct:free', tier: 'free', speedTag: 'Free · Fast + Vision', modalities: ['text', 'image'] },
+  { name: 'OR Mistral Nemo Free', model: 'mistralai/mistral-nemo:free', tier: 'free', speedTag: 'Free · Instant', modalities: ['text'] },
+  { name: 'OR Nemotron Nano 9B Free', model: 'nvidia/nemotron-nano-9b-v2:free', tier: 'free', speedTag: 'Free · Instant', modalities: ['text'] },
+  { name: 'OR Hermes 3 405B Free', model: 'nousresearch/hermes-3-llama-3.1-405b:free', tier: 'free', speedTag: 'Free · Deep', modalities: ['text'] },
+  { name: 'OR GLM 4.5 Air Free', model: 'z-ai/glm-4.5-air:free', tier: 'free', speedTag: 'Free · Fast', modalities: ['text'] },
+  { name: 'OR Llama 3.1 8B Free', model: 'meta-llama/llama-3.1-8b-instruct:free', tier: 'free', speedTag: 'Free · Instant', modalities: ['text'] },
+  { name: 'OR Llama 3.2 3B Free', model: 'meta-llama/llama-3.2-3b-instruct:free', tier: 'free', speedTag: 'Free · Ultra-Fast', modalities: ['text'] },
+  { name: 'OR Gemini 2.5 Flash (Omni)', model: 'google/gemini-2.5-flash', tier: 'fast', speedTag: 'Fast · Omni', modalities: ['text', 'image', 'audio', 'video'] },
+  { name: 'OR Gemini 2.5 Flash Lite (Omni)', model: 'google/gemini-2.5-flash-lite', tier: 'fast', speedTag: 'Ultra-Fast · Omni', modalities: ['text', 'image', 'audio', 'video'] },
+  { name: 'OR GPT-4o Mini (Vision)', model: 'openai/gpt-4o-mini', tier: 'fast', speedTag: 'Fast · Vision', modalities: ['text', 'image'] },
+  { name: 'OR GPT-4.1 Mini (Vision)', model: 'openai/gpt-4.1-mini', tier: 'fast', speedTag: 'Fast · Vision', modalities: ['text', 'image'] },
+  { name: 'OR GPT-4.1 Nano (Vision)', model: 'openai/gpt-4.1-nano', tier: 'fast', speedTag: 'Ultra-Fast · Vision', modalities: ['text', 'image'] },
+  { name: 'OR Claude 3.5 Haiku (Vision)', model: 'anthropic/claude-3.5-haiku', tier: 'fast', speedTag: 'Fast · Human', modalities: ['text', 'image'] },
+  { name: 'OR Claude 3.7 Sonnet (Vision)', model: 'anthropic/claude-3.7-sonnet', tier: 'fast', speedTag: 'Smart · Vision', modalities: ['text', 'image'] },
+  { name: 'OR DeepSeek V3', model: 'deepseek/deepseek-chat-v3-0324', tier: 'fast', speedTag: 'Fast · Low-Cost', modalities: ['text'] },
+  { name: 'OR DeepSeek R1', model: 'deepseek/deepseek-r1', tier: 'fast', speedTag: 'Reasoning', modalities: ['text'] },
+  { name: 'OR Llama 3.3 70B', model: 'meta-llama/llama-3.3-70b-instruct', tier: 'fast', speedTag: 'Fast · Open', modalities: ['text'] },
+  { name: 'OR Llama 4 Scout (Vision)', model: 'meta-llama/llama-4-scout', tier: 'fast', speedTag: 'Ultra-Fast · Vision', modalities: ['text', 'image'] },
+  { name: 'OR Llama 4 Maverick (Vision)', model: 'meta-llama/llama-4-maverick', tier: 'fast', speedTag: 'Fast · Vision', modalities: ['text', 'image'] },
+  { name: 'OR Qwen Turbo', model: 'qwen/qwen-turbo', tier: 'fast', speedTag: 'Ultra-Fast', modalities: ['text'] },
+  { name: 'OR Qwen 2.5 72B', model: 'qwen/qwen-2.5-72b-instruct', tier: 'fast', speedTag: 'Multilingual', modalities: ['text'] },
+  { name: 'OR Mistral Small 3.1 (Vision)', model: 'mistralai/mistral-small-3.1-24b-instruct', tier: 'fast', speedTag: 'Fast · Vision', modalities: ['text', 'image'] },
+  { name: 'OR Grok 3 Mini Beta', model: 'x-ai/grok-3-mini-beta', tier: 'fast', speedTag: 'Fast · Witty', modalities: ['text'] },
 ];
 
-export const OPENROUTER_FREE_FALLBACK_MODELS: string[] = [
-  'openrouter/free',
-  'meta-llama/llama-3.3-70b-instruct:free',
+export const OPENROUTER_FREE_FALLBACK_MODELS: string[] = FAST_OPENROUTER_MODELS
+  .filter((m) => m.tier === 'free')
+  .map((m) => m.model);
+
+export const OPENROUTER_FREE_VISION_MODELS: string[] = [
+  'qwen/qwen2.5-vl-72b-instruct:free',
+  'google/gemini-2.0-flash-exp:free',
+  'qwen/qwen2.5-vl-32b-instruct:free',
   'google/gemma-3-27b-it:free',
-  'deepseek/deepseek-chat-v3-0324:free',
-  'qwen/qwen3-32b:free',
-  'mistralai/mistral-small-3.1-24b-instruct:free',
   'google/gemma-3-12b-it:free',
-  'nvidia/nemotron-nano-9b-v2:free',
+  'meta-llama/llama-3.2-11b-vision-instruct:free',
+  'mistralai/mistral-small-3.1-24b-instruct:free',
+  'google/gemma-3-4b-it:free',
+  'openrouter/free',
 ];
+
+export const OPENROUTER_FREE_AUDIO_MODELS: string[] = [
+  'google/gemini-2.0-flash-exp:free',
+  'google/gemma-3n-e4b-it:free',
+  'openrouter/free',
+];
+
+export const OPENROUTER_FREE_VIDEO_MODELS: string[] = [
+  'google/gemini-2.0-flash-exp:free',
+  'qwen/qwen2.5-vl-72b-instruct:free',
+  'qwen/qwen2.5-vl-32b-instruct:free',
+  'google/gemma-3-27b-it:free',
+  'google/gemma-3-12b-it:free',
+  'openrouter/free',
+];
+
+const OPENROUTER_FAST_MULTIMODAL_FALLBACKS: Record<AiModality, string[]> = {
+  text: [],
+  image: ['google/gemini-2.5-flash-lite', 'openai/gpt-4o-mini', 'meta-llama/llama-4-scout'],
+  audio: ['google/gemini-2.5-flash-lite', 'google/gemini-2.5-flash'],
+  video: ['google/gemini-2.5-flash-lite', 'google/gemini-2.5-flash'],
+};
 
 const modelCooldowns = new Map<string, { until: number; reason: string }>();
 
@@ -82,7 +121,7 @@ function cooldownKey(apiKey: string, model: string): string {
   return `${keyTag}::${model.toLowerCase()}`;
 }
 
-function isModelCoolingDown(apiKey: string, model: string): boolean {
+export function isModelCoolingDown(apiKey: string, model: string): boolean {
   const entry = modelCooldowns.get(cooldownKey(apiKey, model));
   if (!entry) return false;
   if (entry.until <= Date.now()) {
@@ -92,7 +131,7 @@ function isModelCoolingDown(apiKey: string, model: string): boolean {
   return true;
 }
 
-function markModelCooldown(apiKey: string, model: string, durationMs: number, reason: string): void {
+export function markModelCooldown(apiKey: string, model: string, durationMs: number, reason: string): void {
   if (modelCooldowns.size > 500) {
     const now = Date.now();
     for (const [k, v] of modelCooldowns) {
@@ -115,28 +154,102 @@ function parseAffordableMaxTokens(errText: string): number | null {
   return Number.isFinite(n) && n > 0 ? n : null;
 }
 
-function isCreditOrQuotaError(status: number, errText: string): boolean {
+export function isCreditOrQuotaError(status: number, errText: string): boolean {
   if (status === 402) return true;
   const lower = errText.toLowerCase();
-  return (
+  if (
     lower.includes('credit') ||
     lower.includes('insufficient') ||
     lower.includes('can only afford') ||
-    lower.includes('exceeded') ||
+    lower.includes('spend limit') ||
+    lower.includes('payment required') ||
     lower.includes('billing') ||
-    lower.includes('balance')
+    lower.includes('balance') ||
+    lower.includes('quota')
+  ) {
+    return true;
+  }
+  if ((status === 429 || status === 403 || status === 400) && lower.includes('exceeded')) {
+    return true;
+  }
+  return false;
+}
+
+function isAuthKeyError(status: number, errText: string): boolean {
+  if (status === 401) return true;
+  if (status !== 403) return false;
+  if (isCreditOrQuotaError(status, errText)) return false;
+  const lower = errText.toLowerCase();
+  return (
+    lower.includes('invalid api key') ||
+    lower.includes('invalid key') ||
+    lower.includes('unauthorized') ||
+    lower.includes('revoked') ||
+    lower.includes('user not found') ||
+    lower.includes('authentication') ||
+    lower.includes('bad credentials')
   );
 }
 
-function buildOpenRouterModelsToTry(primaryModel: string, defaultModel: string): string[] {
-  const candidates: string[] = [primaryModel, defaultModel];
-  for (const m of [primaryModel, defaultModel]) {
-    const trimmed = m.trim();
-    if (trimmed && trimmed.includes('/') && !trimmed.endsWith(':free') && trimmed !== 'openrouter/free' && trimmed !== 'openrouter/auto') {
-      candidates.push(`${trimmed}:free`);
+export function isFreeOpenRouterModel(model: string): boolean {
+  const m = model.trim().toLowerCase();
+  return m === 'openrouter/free' || m.endsWith(':free');
+}
+
+export function supportsModalityPreset(model: string, modality: AiModality): boolean {
+  if (modality === 'text') return true;
+  const lower = model.trim().toLowerCase();
+  const preset = FAST_OPENROUTER_MODELS.find((p) => p.model.toLowerCase() === lower);
+  if (preset) return preset.modalities.includes(modality);
+  if (modality === 'image') {
+    return /(vl|vision|gemini|gemma-3|gpt-4o|gpt-4\.1|claude-3|llama-4|mistral-small-3|free)/i.test(lower);
+  }
+  if (modality === 'audio') {
+    return /(gemini|gemma-3n|voxtral|audio|openrouter\/free)/i.test(lower);
+  }
+  if (modality === 'video') {
+    return /(gemini|vl|gemma-3|openrouter\/free)/i.test(lower);
+  }
+  return false;
+}
+
+function buildOpenRouterModelsToTry(
+  primaryModel: string,
+  defaultModel: string,
+  modality: AiModality = 'text'
+): string[] {
+  const candidates: string[] = [];
+  if (modality === 'text') {
+    candidates.push(primaryModel, defaultModel);
+    for (const m of [primaryModel, defaultModel]) {
+      const trimmed = m.trim();
+      if (
+        trimmed &&
+        trimmed.includes('/') &&
+        !trimmed.endsWith(':free') &&
+        trimmed !== 'openrouter/free' &&
+        trimmed !== 'openrouter/auto'
+      ) {
+        candidates.push(`${trimmed}:free`);
+      }
+    }
+    candidates.push(...OPENROUTER_FREE_FALLBACK_MODELS);
+  } else {
+    if (primaryModel && supportsModalityPreset(primaryModel, modality)) {
+      candidates.push(primaryModel);
+    }
+    if (modality === 'image') candidates.push(...OPENROUTER_FREE_VISION_MODELS);
+    else if (modality === 'audio') candidates.push(...OPENROUTER_FREE_AUDIO_MODELS);
+    else if (modality === 'video') candidates.push(...OPENROUTER_FREE_VIDEO_MODELS);
+
+    if (defaultModel && supportsModalityPreset(defaultModel, modality)) {
+      candidates.push(defaultModel);
+    }
+    candidates.push(...OPENROUTER_FAST_MULTIMODAL_FALLBACKS[modality]);
+    if (modality === 'video') {
+      candidates.push(...OPENROUTER_FREE_VISION_MODELS);
     }
   }
-  candidates.push(...OPENROUTER_FREE_FALLBACK_MODELS);
   return Array.from(new Set(candidates.filter(Boolean)));
 }
 
@@ -309,14 +422,169 @@ export function resolveEnvApiKeyForProvider(providerType: string): string {
   }
 }
 
+export async function ensureCapableOpenRouterPool(
+  pool: Pool,
+  opts?: {
+    apiKey?: string;
+    forceInsertNeedsKey?: boolean;
+    preferFreeFirst?: boolean;
+  }
+): Promise<{
+  createdCount: number;
+  backfilledCount: number;
+  totalOpenRouter: number;
+  usedKeySource: string | null;
+}> {
+  const explicitKey = typeof opts?.apiKey === 'string' ? opts.apiKey.replace(/^Bearer\s+/i, '').trim() : '';
+  const shared = explicitKey
+    ? {
+        encryptedApiKey: encryptWorkerSecret(explicitKey),
+        plainApiKey: explicitKey,
+        sourceName: 'Provided OpenRouter key',
+      }
+    : await resolveSharedEncryptedKeyForType(pool, 'openrouter');
+
+  const existingRes = await pool
+    .query<{
+      id: string;
+      name: string;
+      default_model: string;
+      priority: number;
+      encrypted_api_key: string;
+      enabled: boolean;
+    }>(
+      `SELECT id::text AS id, name, default_model, priority, encrypted_api_key, enabled
+       FROM ai_providers
+       WHERE provider_type = 'openrouter'
+       ORDER BY priority ASC`
+    )
+    .catch(() => ({
+      rows: [] as Array<{
+        id: string;
+        name: string;
+        default_model: string;
+        priority: number;
+        encrypted_api_key: string;
+        enabled: boolean;
+      }>,
+    }));
+
+  if (!shared?.encryptedApiKey && !opts?.forceInsertNeedsKey) {
+    return {
+      createdCount: 0,
+      backfilledCount: 0,
+      totalOpenRouter: existingRes.rows.length,
+      usedKeySource: null,
+    };
+  }
+
+  let backfilledCount = 0;
+  if (shared?.encryptedApiKey) {
+    for (const row of existingRes.rows) {
+      if (!row.encrypted_api_key) {
+        const upd = await pool
+          .query(
+            `UPDATE ai_providers
+             SET encrypted_api_key = $1,
+                 last_status = CASE WHEN last_status = 'needs_key' THEN 'configured' ELSE last_status END,
+                 updated_at = NOW()
+             WHERE id = $2 AND encrypted_api_key = ''`,
+            [shared.encryptedApiKey, row.id]
+          )
+          .catch(() => ({ rowCount: 0 }));
+        if ((upd.rowCount ?? 0) > 0) backfilledCount += 1;
+      }
+    }
+  }
+
+  const allNamesRes = await pool
+    .query<{ name: string; priority: number }>(`SELECT name, priority FROM ai_providers`)
+    .catch(() => ({ rows: [] as Array<{ name: string; priority: number }> }));
+
+  const usedNames = new Set(allNamesRes.rows.map((r) => r.name.trim().toLowerCase()));
+  const existingModels = new Set(existingRes.rows.map((r) => r.default_model.trim().toLowerCase()));
+  let nextPrio = Math.max(1, allNamesRes.rows.reduce((m, r) => Math.max(m, Number(r.priority) || 1), 0) + (allNamesRes.rows.length ? 1 : 0));
+
+  const presetsToSeed =
+    opts?.preferFreeFirst === false
+      ? FAST_OPENROUTER_MODELS
+      : [
+          ...FAST_OPENROUTER_MODELS.filter((m) => m.tier === 'free'),
+          ...FAST_OPENROUTER_MODELS.filter((m) => m.tier !== 'free'),
+        ];
+
+  const makeUniqueName = (rawBase: string): string => {
+    const clean = rawBase.trim().slice(0, 54) || 'OpenRouter AI';
+    if (!usedNames.has(clean.toLowerCase())) {
+      usedNames.add(clean.toLowerCase());
+      return clean;
+    }
+    let idx = 2;
+    while (usedNames.has(`${clean} ${idx}`.toLowerCase())) {
+      idx += 1;
+    }
+    const candidate = `${clean} ${idx}`.slice(0, 60);
+    usedNames.add(candidate.toLowerCase());
+    return candidate;
+  };
+
+  let createdCount = 0;
+  for (const preset of presetsToSeed) {
+    const modelKey = preset.model.trim().toLowerCase();
+    if (existingModels.has(modelKey)) continue;
+    existingModels.add(modelKey);
+
+    const uniqueName = makeUniqueName(preset.name);
+    const encKey = shared?.encryptedApiKey || '';
+    const lastStatus = encKey ? 'configured' : 'needs_key';
+    const assignedPriority =
+      existingRes.rows.length === 0 && createdCount === 0
+        ? 1
+        : Math.min(100, nextPrio);
+    nextPrio = Math.min(100, assignedPriority + 1);
+
+    try {
+      const inserted = await pool.query<{ id: string }>(
+        `INSERT INTO ai_providers (
+           name, provider_type, base_url, encrypted_api_key, default_model, priority, enabled, last_status
+         )
+         VALUES ($1, 'openrouter', 'https://openrouter.ai/api/v1', $2, $3, $4, true, $5)
+         ON CONFLICT DO NOTHING
+         RETURNING id::text AS id`,
+        [uniqueName, encKey, preset.model, assignedPriority, lastStatus]
+      );
+      const pid = inserted.rows[0]?.id;
+      if (pid) {
+        createdCount += 1;
+        await upsertAiModelSync(pool, {
+          modelId: preset.model,
+          providerId: pid,
+          name: `${uniqueName} (${preset.model})`,
+          enabled: true,
+          isDefault: assignedPriority === 1,
+        });
+      }
+    } catch {
+      // Keep resilient on unique constraint races
+    }
+  }
+
+  return {
+    createdCount,
+    backfilledCount,
+    totalOpenRouter: existingRes.rows.length + createdCount,
+    usedKeySource: shared?.sourceName || null,
+  };
+}
+
 export async function syncEnvAiProviders(pool: Pool): Promise<void> {
   const envProviders = [
     {
       envKey: cleanEnv('OPENROUTER_API_KEY'),
-      name: 'OpenRouter',
+      name: 'OR Free Auto Router',
       providerType: 'openrouter',
       baseUrl: 'https://openrouter.ai/api/v1',
-      defaultModel: 'openai/gpt-4o-mini',
+      defaultModel: 'openrouter/free',
       priority: 1,
     },
     {
@@ -325,7 +593,7 @@ export async function syncEnvAiProviders(pool: Pool): Promise<void> {
       providerType: 'openai',
       baseUrl: 'https://api.openai.com/v1',
       defaultModel: 'gpt-4o-mini',
-      priority: 2,
+      priority: 37,
     },
     {
       envKey: cleanEnv('GROQ_API_KEY'),
@@ -333,7 +601,7 @@ export async function syncEnvAiProviders(pool: Pool): Promise<void> {
       providerType: 'groq',
       baseUrl: 'https://api.groq.com/openai/v1',
       defaultModel: 'llama-3.3-70b-versatile',
-      priority: 3,
+      priority: 38,
     },
     {
       envKey: cleanEnv('DEEPSEEK_API_KEY'),
@@ -341,7 +609,7 @@ export async function syncEnvAiProviders(pool: Pool): Promise<void> {
       providerType: 'deepseek',
       baseUrl: 'https://api.deepseek.com/v1',
       defaultModel: 'deepseek-chat',
-      priority: 4,
+      priority: 39,
     },
   ];
 
@@ -384,6 +652,8 @@ export async function syncEnvAiProviders(pool: Pool): Promise<void> {
       // Keep boot resilient if provider name already exists or schema differs
     }
   }
+
+  await ensureCapableOpenRouterPool(pool, { preferFreeFirst: true }).catch(() => {});
 }
 
 export async function testSingleAiProvider(params: {
@@ -452,11 +722,19 @@ export async function testSingleAiProvider(params: {
         // keep raw snippet
       }
 
-      if (res.status === 402 && params.providerType.toLowerCase() === 'openrouter') {
+      if (isCreditOrQuotaError(res.status, errText) && params.providerType.toLowerCase() === 'openrouter') {
         const freeProbeModel = params.defaultModel.includes('/') && !params.defaultModel.endsWith(':free')
           ? `${params.defaultModel}:free`
           : 'openrouter/free';
-        for (const probeModel of Array.from(new Set([freeProbeModel, 'openrouter/free', 'meta-llama/llama-3.3-70b-instruct:free']))) {
+        for (const probeModel of Array.from(
+          new Set([
+            freeProbeModel,
+            'openrouter/free',
+            'meta-llama/llama-3.3-70b-instruct:free',
+            'google/gemma-3-27b-it:free',
+            'qwen/qwen3-32b:free',
+          ])
+        )) {
           try {
             const freeRes = await callChat(probeModel, 48);
             if (freeRes.ok) {
@@ -472,7 +750,7 @@ export async function testSingleAiProvider(params: {
                   latencyMs: Date.now() - startedAt,
                   model: params.defaultModel,
                   freeFallbackVerified: true,
-                  error: `Paid model hit credit limit (HTTP 402), BUT your OpenRouter key STILL WORKS on free models (verified ${freeJson.model || probeModel}). WhatsApp auto-failover is active, or switch this worker to a :free model.`,
+                  error: `Paid model hit credit limit (HTTP ${res.status}), BUT your OpenRouter key STILL WORKS on free models (verified ${freeJson.model || probeModel}). WhatsApp auto-failover is active, or select a :free model above.`,
                 };
               }
             }
@@ -1218,30 +1496,48 @@ async function learnContactInsightsAsync(
 {"displayName": string|null, "likes": string[], "dislikes": string[], "facts": string[], "personalityNotes": string|null, "relationshipVibe": string|null, "dayMood": "great"|"good"|"neutral"|"stressed"|"rough"|"masked_pain", "emotionalState": string, "maskedPain": boolean, "maskedNote": string|null}
 Keep arrays concise (0-3 short items). Only include clear facts/preferences actually expressed.`;
 
-        const learnModel =
-          params.provider.provider_type === 'openrouter' &&
-          isModelCoolingDown(apiKey, params.provider.default_model)
-            ? 'openrouter/free'
-            : params.provider.default_model;
+        const learnModels =
+          params.provider.provider_type === 'openrouter'
+            ? orderModelsWithCooldownAwareness(
+                apiKey,
+                Array.from(new Set([params.provider.default_model, 'openrouter/free', 'google/gemma-3-27b-it:free']))
+              ).slice(0, 3)
+            : [params.provider.default_model];
 
-        const res = await fetch(url, {
-          method: 'POST',
-          headers: {
-            'Content-Type': 'application/json',
-            Authorization: `Bearer ${apiKey}`,
-          },
-          body: JSON.stringify({
-            model: learnModel,
-            messages: [
-              { role: 'system', content: extractPrompt },
-              { role: 'user', content: params.userText.slice(0, 1200) },
-            ],
-            max_tokens: 220,
-            temperature: 0.2,
-          }),
-          signal: AbortSignal.timeout(10_000),
-        });
-        if (res.ok) {
+        let res: Response | null = null;
+        for (const learnModel of learnModels) {
+          const attempt = await fetch(url, {
+            method: 'POST',
+            headers: {
+              'Content-Type': 'application/json',
+              Authorization: `Bearer ${apiKey}`,
+            },
+            body: JSON.stringify({
+              model: learnModel,
+              messages: [
+                { role: 'system', content: extractPrompt },
+                { role: 'user', content: params.userText.slice(0, 1200) },
+              ],
+              max_tokens: 220,
+              temperature: 0.2,
+            }),
+            signal: AbortSignal.timeout(10_000),
+          }).catch(() => null);
+          if (attempt?.ok) {
+            res = attempt;
+            break;
+          }
+          if (attempt) {
+            const errTxt = await attempt.text().catch(() => '');
+            if (isCreditOrQuotaError(attempt.status, errTxt)) {
+              markModelCooldown(apiKey, learnModel, 15 * 60_000, 'credit_limit');
+            } else if (attempt.status === 429) {
+              markModelCooldown(apiKey, learnModel, 45_000, 'rate_limit');
+            }
+            if (isAuthKeyError(attempt.status, errTxt)) break;
+          }
+        }
+        if (res?.ok) {
           const json = (await res.json()) as { choices?: Array<{ message?: { content?: string } }> };
           const rawOut = json.choices?.[0]?.message?.content?.trim() || '';
           const jsonBlock = rawOut.match(/\{[\s\S]*\}/)?.[0];
@@ -1369,6 +1665,18 @@ export type MultimodalImagePart = {
   type: 'image_url';
   image_url: { url: string };
 };
+
+export type MultimodalAudioPart = {
+  type: 'input_audio';
+  input_audio: { data: string; format: string };
+};
+
+export type MultimodalVideoPart = {
+  type: 'video_url';
+  video_url: { url: string };
+};
+
+export type MultimodalPart = MultimodalImagePart | MultimodalAudioPart | MultimodalVideoPart;
 
 export type OwnerPresenceContext = {
   state: 'online' | 'away' | 'unknown';
@@ -1501,7 +1809,11 @@ export async function generateClientAiReply(
     alreadyPersisted?: boolean;
     isBotMentioned?: boolean;
     quotedContext?: { participant?: string; stanzaId?: string; text?: string };
+    mediaModality?: AiModality;
     mediaParts?: MultimodalImagePart[];
+    audioParts?: MultimodalAudioPart[];
+    videoParts?: MultimodalVideoPart[];
+    fallbackImageParts?: MultimodalImagePart[];
     documentContext?: string;
     alternateJids?: string[];
     ownerStatus?: OwnerPresenceContext;
@@ -1922,10 +2234,50 @@ export async function generateClientAiReply(
           firstMessageRead.liveReadPrompt,
         ].join('\n');
 
+  const activeModality: AiModality =
+    params.mediaModality ??
+    (params.videoParts?.length
+      ? 'video'
+      : params.audioParts?.length
+        ? 'audio'
+        : params.mediaParts?.length
+          ? 'image'
+          : 'text');
+
+  const activePinnedModel =
+    activeModality === 'image'
+      ? userSettings.aiImageModel && userSettings.aiImageModel !== 'auto'
+        ? userSettings.aiImageModel
+        : null
+      : activeModality === 'audio'
+        ? userSettings.aiAudioModel && userSettings.aiAudioModel !== 'auto'
+          ? userSettings.aiAudioModel
+          : null
+        : activeModality === 'video'
+          ? userSettings.aiVideoModel && userSettings.aiVideoModel !== 'auto'
+            ? userSettings.aiVideoModel
+            : null
+          : cfg.model_id && cfg.model_id !== 'auto'
+            ? cfg.model_id
+            : null;
+
+  const modalityInstruction =
+    activeModality === 'image'
+      ? 'Active Input Modality: PHOTO/IMAGE — Visually inspect the attached photo carefully and respond as yourself in character.'
+      : activeModality === 'audio'
+        ? 'Active Input Modality: VOICE NOTE/AUDIO — Listen closely to tone, feelings, and words in the voice note and respond naturally in character.'
+        : activeModality === 'video'
+          ? 'Active Input Modality: VIDEO — Watch/inspect the video or preview frame carefully and respond warmly and naturally in character.'
+          : '';
+
+  const ownerNameLine = userSettings.ownerName ? `Owner Display Name: ${userSettings.ownerName}` : '';
+
   const systemContent = [
     `Identity Name: ${cfg.bot_name}`,
+    ownerNameLine,
     `Persona Style: ${cfg.persona_preset || 'smart_assistant'} (${contactOverride?.tone || cfg.tone} tone)`,
     `Language Preference: ${cfg.language || 'Auto-detect'}`,
+    modalityInstruction,
     lengthGuide,
     ...personaLines,
     ownerAvailabilityLine,
@@ -1977,10 +2329,28 @@ export async function generateClientAiReply(
     ? `[Quoted previous message from ${params.quotedContext.participant || 'chat'}: "${params.quotedContext.text.slice(0, 600)}"]\n\n${raw}`
     : raw;
 
-  const hasMedia = Array.isArray(params.mediaParts) && params.mediaParts.length > 0;
-  const userMessageContent: string | Array<{ type: 'text'; text: string } | MultimodalImagePart> = hasMedia
-    ? [{ type: 'text', text: userPromptText }, ...(params.mediaParts ?? [])]
-    : userPromptText;
+  const primaryMediaParts: MultimodalPart[] = [
+    ...(params.videoParts ?? []),
+    ...(params.audioParts ?? []),
+    ...(params.mediaParts ?? []),
+  ];
+  const hasPrimaryMedia = primaryMediaParts.length > 0;
+  const fallbackImgs = params.fallbackImageParts ?? [];
+  const hasFallbackImages = fallbackImgs.length > 0;
+
+  const userMessageContent: string | Array<{ type: 'text'; text: string } | MultimodalPart> = hasPrimaryMedia
+    ? [{ type: 'text', text: userPromptText }, ...primaryMediaParts]
+    : hasFallbackImages
+      ? [{ type: 'text', text: userPromptText }, ...fallbackImgs]
+      : userPromptText;
+
+  const fallbackImageMessages = hasFallbackImages
+    ? [
+        { role: 'system' as const, content: systemContent },
+        ...history,
+        { role: 'user' as const, content: [{ type: 'text' as const, text: userPromptText }, ...fallbackImgs] },
+      ]
+    : null;
 
   const textOnlyMessages = [
     { role: 'system' as const, content: systemContent },
@@ -2001,19 +2371,20 @@ export async function generateClientAiReply(
     encrypted_api_key: string;
     default_model: string;
     priority: number;
+    last_status: string | null;
   }>(
-    `SELECT id, name, provider_type, base_url, encrypted_api_key, default_model, priority
+    `SELECT id, name, provider_type, base_url, encrypted_api_key, default_model, priority, last_status
      FROM ai_providers
      WHERE enabled = true
-     ORDER BY priority ASC`
+     ORDER BY priority ASC, name ASC`
   );
 
   let preferredProviderId: string | null = null;
-  if (cfg.model_id && cfg.model_id !== 'auto') {
+  if (activePinnedModel) {
     const modRes = await pool
       .query<{ provider_id: string | null }>(
         `SELECT provider_id::text AS provider_id FROM ai_models WHERE id::text = $1 LIMIT 1`,
-        [cfg.model_id]
+        [activePinnedModel]
       )
       .catch(() => ({ rows: [] as Array<{ provider_id: string | null }> }));
     preferredProviderId = modRes.rows[0]?.provider_id ?? null;
@@ -2032,17 +2403,41 @@ export async function generateClientAiReply(
   const failureDetails: string[] = [];
   const ordered = providersRes.rows;
   if (ordered.length > 0) {
-    const startIdx = workerRoundRobin % ordered.length;
-    workerRoundRobin = (workerRoundRobin + 1) % 100_000;
-    let candidates = [...ordered.slice(startIdx), ...ordered.slice(0, startIdx)];
+    const hasPinnedModel = Boolean(activePinnedModel);
+    let candidates = [...ordered];
+    if (!hasPinnedModel) {
+      if (activeModality === 'text') {
+        const topTierSize = Math.min(4, ordered.length);
+        const startIdx = topTierSize > 1 ? workerRoundRobin % topTierSize : 0;
+        workerRoundRobin = (workerRoundRobin + 1) % 100_000;
+        const headRotated = [...ordered.slice(startIdx, topTierSize), ...ordered.slice(0, startIdx)];
+        candidates = [...headRotated, ...ordered.slice(topTierSize)];
+      }
+      candidates.sort((a, b) => {
+        if (activeModality !== 'text') {
+          const aMod = supportsModalityPreset(a.default_model, activeModality) || a.provider_type === 'openrouter' ? 0 : 1;
+          const bMod = supportsModalityPreset(b.default_model, activeModality) || b.provider_type === 'openrouter' ? 0 : 1;
+          if (aMod !== bMod) return aMod - bMod;
+        }
+        const aKeys = resolveApiKeyCandidatesForRow(a, ordered);
+        const bKeys = resolveApiKeyCandidatesForRow(b, ordered);
+        const aCool = aKeys[0] ? isModelCoolingDown(aKeys[0], a.default_model) : true;
+        const bCool = bKeys[0] ? isModelCoolingDown(bKeys[0], b.default_model) : true;
+        if (aCool !== bCool) return aCool ? 1 : -1;
+        const aFree = isFreeOpenRouterModel(a.default_model) ? 0 : 1;
+        const bFree = isFreeOpenRouterModel(b.default_model) ? 0 : 1;
+        if (aFree !== bFree) return aFree - bFree;
+        return 0;
+      });
+    }
 
-    if (!preferredProviderId && cfg.model_id && cfg.model_id !== 'auto') {
+    if (!preferredProviderId && activePinnedModel) {
       const exactModelMatch =
-        candidates.find((p) => p.default_model === cfg.model_id && Boolean(p.encrypted_api_key)) ||
-        candidates.find((p) => p.default_model === cfg.model_id);
+        candidates.find((p) => p.default_model === activePinnedModel && Boolean(p.encrypted_api_key)) ||
+        candidates.find((p) => p.default_model === activePinnedModel);
       if (exactModelMatch) {
         preferredProviderId = exactModelMatch.id;
-      } else if (cfg.model_id.includes('/')) {
+      } else if (activePinnedModel.includes('/')) {
         const orMatch =
           candidates.find((p) => p.provider_type === 'openrouter' && Boolean(p.encrypted_api_key)) ||
           candidates.find((p) => p.provider_type === 'openrouter');
@@ -2054,6 +2449,8 @@ export async function generateClientAiReply(
       if (pref) candidates = [pref, ...candidates.filter((p) => p.id !== pref.id)];
     }
 
+    const triedKeyModelPairs = new Set<string>();
+
     for (const p of candidates) {
       const apiKeys = resolveApiKeyCandidatesForRow(p, ordered);
       if (apiKeys.length === 0) {
@@ -2064,15 +2461,14 @@ export async function generateClientAiReply(
       selectedProviderForLearning = selectedProviderForLearning || p;
 
       const primaryModel =
-        (preferredProviderId === p.id || (p.provider_type === 'openrouter' && Boolean(cfg.model_id?.includes('/')))) &&
-        cfg.model_id &&
-        cfg.model_id !== 'auto'
-          ? cfg.model_id
+        (preferredProviderId === p.id || (p.provider_type === 'openrouter' && Boolean(activePinnedModel?.includes('/')))) &&
+        activePinnedModel
+          ? activePinnedModel
           : p.default_model;
 
       const rawModels =
         p.provider_type === 'openrouter'
-          ? buildOpenRouterModelsToTry(primaryModel, p.default_model)
+          ? buildOpenRouterModelsToTry(primaryModel, p.default_model, activeModality)
           : Array.from(new Set([primaryModel, p.default_model].filter(Boolean)));
 
       const normalizedBase = p.base_url.replace(/\/+$/, '');
@@ -2087,7 +2483,16 @@ export async function generateClientAiReply(
         const modelsToTry = orderModelsWithCooldownAwareness(apiKey, rawModels);
         let keyInvalid = false;
 
-        for (const model of modelsToTry) {
+        for (let mIdx = 0; mIdx < modelsToTry.length; mIdx += 1) {
+          const model = modelsToTry[mIdx];
+          if (activeModality === 'audio' && !supportsModalityPreset(model, 'audio') && p.provider_type === 'openrouter') {
+            continue;
+          }
+          const pairKey = cooldownKey(apiKey, `${activeModality}:${model}`);
+          if (triedKeyModelPairs.has(pairKey)) continue;
+          triedKeyModelPairs.add(pairKey);
+
+          const timeoutMs = mIdx === 0 ? 24_000 : 16_000;
           try {
             let activeMessages = messages;
             let res = await fetch(chatCompletionsUrl, {
@@ -2099,10 +2504,31 @@ export async function generateClientAiReply(
                 'X-Title': 'Ultimate Bot',
               },
               body: JSON.stringify({ model, messages: activeMessages, max_tokens: desiredMaxTokens }),
-              signal: AbortSignal.timeout(25_000),
+              signal: AbortSignal.timeout(timeoutMs),
             });
 
-            if (hasMedia && (res.status === 400 || res.status === 422)) {
+            // If a video model doesn't accept inline video_url data URI, try its vision frame thumbnail if available
+            if (activeModality === 'video' && (res.status === 400 || res.status === 422) && fallbackImageMessages) {
+              activeMessages = fallbackImageMessages;
+              res = await fetch(chatCompletionsUrl, {
+                method: 'POST',
+                headers: {
+                  'Content-Type': 'application/json',
+                  Authorization: `Bearer ${apiKey}`,
+                  'HTTP-Referer': publicAppUrl,
+                  'X-Title': 'Ultimate Bot',
+                },
+                body: JSON.stringify({ model, messages: activeMessages, max_tokens: desiredMaxTokens }),
+                signal: AbortSignal.timeout(timeoutMs),
+              });
+            }
+
+            // Never strip photos/audio from dedicated multimodal providers on first pass unless it's pure text fallback
+            if (
+              (res.status === 400 || res.status === 422) &&
+              activeModality === 'text' &&
+              (hasPrimaryMedia || hasFallbackImages)
+            ) {
               activeMessages = textOnlyMessages;
               res = await fetch(chatCompletionsUrl, {
                 method: 'POST',
@@ -2113,11 +2539,11 @@ export async function generateClientAiReply(
                   'X-Title': 'Ultimate Bot',
                 },
                 body: JSON.stringify({ model, messages: textOnlyMessages, max_tokens: desiredMaxTokens }),
-                signal: AbortSignal.timeout(25_000),
+                signal: AbortSignal.timeout(timeoutMs),
               });
             }
 
-            if (res.status === 402) {
+            if (res.status === 402 && p.provider_type !== 'openrouter') {
               const err402 = await res.clone().text().catch(() => '');
               const affordable = parseAffordableMaxTokens(err402);
               if (affordable && affordable >= 48) {
@@ -2130,20 +2556,8 @@ export async function generateClientAiReply(
                     'HTTP-Referer': publicAppUrl,
                     'X-Title': 'Ultimate Bot',
                   },
-                  body: JSON.stringify({ model, messages: textOnlyMessages, max_tokens: clampedMax }),
-                  signal: AbortSignal.timeout(25_000),
-                });
-              } else if (desiredMaxTokens > 220) {
-                res = await fetch(chatCompletionsUrl, {
-                  method: 'POST',
-                  headers: {
-                    'Content-Type': 'application/json',
-                    Authorization: `Bearer ${apiKey}`,
-                    'HTTP-Referer': publicAppUrl,
-                    'X-Title': 'Ultimate Bot',
-                  },
-                  body: JSON.stringify({ model, messages: textOnlyMessages, max_tokens: 180 }),
-                  signal: AbortSignal.timeout(25_000),
+                  body: JSON.stringify({ model, messages: activeMessages, max_tokens: clampedMax }),
+                  signal: AbortSignal.timeout(timeoutMs),
                 });
               }
             }
@@ -2153,7 +2567,7 @@ export async function generateClientAiReply(
               const reason = `HTTP ${res.status}: ${errText.slice(0, 140)}`;
               failureDetails.push(`${p.name}(${model}): ${reason}`);
               console.warn(`[Worker AI] Provider ${p.name} (${model}) returned ${reason}`);
-              if (res.status === 401 || res.status === 403) {
+              if (isAuthKeyError(res.status, errText)) {
                 keyInvalid = true;
                 break;
               }
@@ -2196,7 +2610,7 @@ export async function generateClientAiReply(
                   'X-Title': 'Ultimate Bot',
                 },
                 body: JSON.stringify({ model, messages: retryMessages, max_tokens: Math.min(desiredMaxTokens, 450) }),
-                signal: AbortSignal.timeout(20_000),
+                signal: AbortSignal.timeout(16_000),
               }).catch(() => null);
               if (retryRes?.ok) {
                 const retryJson = (await retryRes.json().catch(() => null)) as {
@@ -2384,6 +2798,14 @@ async function resolveProviderKeyByType(pool: Pool, providerType: string): Promi
   return envKey;
 }
 
+function normalizeAudioFormat(mimeType: string): 'ogg' | 'mp3' | 'm4a' | 'wav' {
+  const m = mimeType.toLowerCase();
+  if (m.includes('mp4') || m.includes('m4a') || m.includes('aac')) return 'm4a';
+  if (m.includes('mpeg') || m.includes('mp3')) return 'mp3';
+  if (m.includes('wav')) return 'wav';
+  return 'ogg';
+}
+
 export async function transcribeAudioBuffer(
   pool: Pool,
   audioBuffer: Buffer,
@@ -2393,7 +2815,7 @@ export async function transcribeAudioBuffer(
   if (groqKey) {
     try {
       const form = new FormData();
-      const ext = mimeType.includes('mp4') || mimeType.includes('m4a') ? 'm4a' : mimeType.includes('mpeg') ? 'mp3' : 'ogg';
+      const ext = normalizeAudioFormat(mimeType);
       form.append('file', new Blob([new Uint8Array(audioBuffer)], { type: mimeType }), `voice.${ext}`);
       form.append('model', 'whisper-large-v3-turbo');
 
@@ -2409,7 +2831,65 @@ export async function transcribeAudioBuffer(
         if (text) return text;
       }
     } catch {
-      // fall through to Gemini
+      // fall through to OpenRouter free audio models
+    }
+  }
+
+  const openrouterKey = await resolveProviderKeyByType(pool, 'openrouter');
+  if (openrouterKey && audioBuffer.length > 0 && audioBuffer.length <= 8 * 1024 * 1024) {
+    const audioFormat = normalizeAudioFormat(mimeType);
+    const audioB64 = audioBuffer.toString('base64');
+    const audioModels = orderModelsWithCooldownAwareness(
+      openrouterKey,
+      [...OPENROUTER_FREE_AUDIO_MODELS, ...OPENROUTER_FAST_MULTIMODAL_FALLBACKS.audio]
+    );
+    for (const model of audioModels) {
+      try {
+        const res = await fetch('https://openrouter.ai/api/v1/chat/completions', {
+          method: 'POST',
+          headers: {
+            'Content-Type': 'application/json',
+            Authorization: `Bearer ${openrouterKey}`,
+            'HTTP-Referer': 'https://ultimatebot.vercel.app',
+            'X-Title': 'Ultimate Bot',
+          },
+          body: JSON.stringify({
+            model,
+            max_tokens: 300,
+            messages: [
+              {
+                role: 'user',
+                content: [
+                  {
+                    type: 'text',
+                    text: 'Transcribe this voice message accurately in its original language. Return only the spoken words without extra commentary.',
+                  },
+                  {
+                    type: 'input_audio',
+                    input_audio: { data: audioB64, format: audioFormat },
+                  },
+                ],
+              },
+            ],
+          }),
+          signal: AbortSignal.timeout(20_000),
+        });
+        if (!res.ok) {
+          const errText = await res.text().catch(() => '');
+          if (isCreditOrQuotaError(res.status, errText)) {
+            markModelCooldown(openrouterKey, model, 15 * 60_000, 'credit_limit');
+          } else if (res.status === 429) {
+            markModelCooldown(openrouterKey, model, 45_000, 'rate_limit');
+          }
+          if (isAuthKeyError(res.status, errText)) break;
+          continue;
+        }
+        const json = (await res.json()) as { choices?: Array<{ message?: { content?: unknown } }> };
+        const text = extractChoiceText(json.choices?.[0]);
+        if (text) return text;
+      } catch {
+        // try next OpenRouter audio model
+      }
     }
   }
 
@@ -2418,7 +2898,7 @@ export async function transcribeAudioBuffer(
     try {
       const cleanMime = mimeType.split(';')[0].trim() || 'audio/ogg';
       const res = await fetch(
-        `https://generativelanguage.googleapis.com/v1beta/models/gemini-3.5-transcribe:generateContent?key=${encodeURIComponent(geminiKey)}`,
+        `https://generativelanguage.googleapis.com/v1beta/models/gemini-2.5-flash:generateContent?key=${encodeURIComponent(geminiKey)}`,
         {
           method: 'POST',
           headers: { 'Content-Type': 'application/json' },
@@ -2634,60 +3114,82 @@ export async function generateOrEditImageBuffer(
     }
   }
 
-  // 3. OpenRouter multimodal image-output fallback
+  // 3. OpenRouter multi-model image generation/editing fallback
   const openrouterKey = await resolveProviderKeyByType(pool, 'openrouter');
   if (openrouterKey) {
-    try {
-      const content: string | Array<Record<string, unknown>> =
-        params.sourceImageBuffer && params.sourceImageBuffer.length > 0
-          ? [
-              { type: 'text', text: cleanPrompt },
-              {
-                type: 'image_url',
-                image_url: { url: `data:${cleanMime};base64,${params.sourceImageBuffer.toString('base64')}` },
-              },
-            ]
-          : cleanPrompt;
+    const content: string | Array<Record<string, unknown>> =
+      params.sourceImageBuffer && params.sourceImageBuffer.length > 0
+        ? [
+            { type: 'text', text: cleanPrompt },
+            {
+              type: 'image_url',
+              image_url: { url: `data:${cleanMime};base64,${params.sourceImageBuffer.toString('base64')}` },
+            },
+          ]
+        : cleanPrompt;
 
-      const res = await fetch('https://openrouter.ai/api/v1/chat/completions', {
-        method: 'POST',
-        headers: {
-          'Content-Type': 'application/json',
-          Authorization: `Bearer ${openrouterKey}`,
-          'HTTP-Referer': 'https://ultimatebot.vercel.app',
-          'X-Title': 'Ultimate Bot',
-        },
-        body: JSON.stringify({
-          model: 'google/gemini-2.5-flash-image-preview',
-          modalities: ['image', 'text'],
-          messages: [{ role: 'user', content }],
-        }),
-        signal: AbortSignal.timeout(45_000),
-      });
-      if (res.ok) {
+    const orImageModels = orderModelsWithCooldownAwareness(openrouterKey, [
+      'google/gemini-2.0-flash-exp:free',
+      'google/gemini-2.5-flash-image-preview',
+      'google/gemini-2.5-flash-image',
+      'black-forest-labs/flux.2-klein-4b',
+      'openai/gpt-5-image-mini',
+    ]);
+
+    for (const imgModel of orImageModels) {
+      try {
+        const res = await fetch('https://openrouter.ai/api/v1/chat/completions', {
+          method: 'POST',
+          headers: {
+            'Content-Type': 'application/json',
+            Authorization: `Bearer ${openrouterKey}`,
+            'HTTP-Referer': 'https://ultimatebot.vercel.app',
+            'X-Title': 'Ultimate Bot',
+          },
+          body: JSON.stringify({
+            model: imgModel,
+            modalities: ['image', 'text'],
+            messages: [{ role: 'user', content }],
+          }),
+          signal: AbortSignal.timeout(40_000),
+        });
+        if (!res.ok) {
+          const errText = await res.text().catch(() => '');
+          if (isCreditOrQuotaError(res.status, errText)) {
+            markModelCooldown(openrouterKey, imgModel, 15 * 60_000, 'credit_limit');
+          } else if (res.status === 429) {
+            markModelCooldown(openrouterKey, imgModel, 45_000, 'rate_limit');
+          }
+          if (isAuthKeyError(res.status, errText)) break;
+          continue;
+        }
         const json = (await res.json()) as {
           choices?: Array<{
             message?: {
-              content?: string;
-              images?: Array<{ image_url?: { url?: string } }>;
+              content?: string | Array<{ type?: string; text?: string; image_url?: { url?: string } }>;
+              images?: Array<{ image_url?: { url?: string }; url?: string }>;
             };
           }>;
         };
         const msg = json.choices?.[0]?.message;
-        const dataUrl = msg?.images?.[0]?.image_url?.url;
+        const partUrl = Array.isArray(msg?.content)
+          ? msg.content.find((c) => c.image_url?.url)?.image_url?.url
+          : undefined;
+        const dataUrl = msg?.images?.[0]?.image_url?.url || msg?.images?.[0]?.url || partUrl;
         const match = dataUrl?.match(/^data:([^;]+);base64,(.+)$/i);
         if (match) {
+          const captionText = typeof msg?.content === 'string' ? msg.content.trim() : undefined;
           return {
             ok: true,
             buffer: Buffer.from(match[2], 'base64'),
             mimeType: match[1] || 'image/png',
-            caption: msg?.content?.trim() || undefined,
-            provider: 'OpenRouter (gemini-image)',
+            caption: captionText || undefined,
+            provider: `OpenRouter (${imgModel})`,
           };
         }
+      } catch {
+        // try next OpenRouter image model
       }
-    } catch {
-      // ignore OpenRouter image fallback errors
     }
   }
 
@@ -2799,9 +3301,23 @@ export async function runBotDryRunTest(
     }
   }
 
-  const behaviorCfg = await getBehaviorConfig(pool);
+  const rawBehaviorCfg = await getBehaviorConfig(pool);
+  const drySettings = userId ? await getUserBotSettings(pool, userId).catch(() => null) : null;
+  const behaviorCfg: WorkerBehaviorConfig = {
+    ...rawBehaviorCfg,
+    memoryLearningEnabled: rawBehaviorCfg.memoryLearningEnabled && (drySettings?.memoryEnabled ?? true),
+    flirtEnabled: drySettings ? drySettings.flirtLevel !== 'off' || rawBehaviorCfg.flirtEnabled : rawBehaviorCfg.flirtEnabled,
+    flirtLevel: drySettings && drySettings.flirtLevel !== 'off' ? drySettings.flirtLevel : rawBehaviorCfg.flirtLevel,
+    personaGender: drySettings?.personaGender || rawBehaviorCfg.personaGender,
+    personaAge: drySettings?.personaAge ?? rawBehaviorCfg.personaAge,
+    personaVibe: drySettings?.personaVibe || rawBehaviorCfg.personaVibe,
+  };
+  if (drySettings?.language && drySettings.language !== 'auto') cfg.language = drySettings.language;
+  if (drySettings?.aiModel) cfg.model_id = drySettings.aiModel;
+  if (drySettings?.responseStyle) cfg.response_length = drySettings.responseStyle;
+
   const emotionAnalysis = analyzeEmotionalSubtext(raw, []);
-  const prefix = cfg.command_prefix || '!';
+  const prefix = drySettings?.commandPrefix || cfg.command_prefix || '!';
   if (lower === `${prefix}help` || lower === '/help' || lower === '!commands') {
     const reply = [
       `*${cfg.bot_name}* — Smart Capabilities:`,
@@ -2948,6 +3464,7 @@ export async function runBotDryRunTest(
 
   const systemContent = [
     `Bot Name: ${cfg.bot_name}`,
+    drySettings?.ownerName ? `Owner Display Name: ${drySettings.ownerName}` : '',
     `Persona Style: ${cfg.persona_preset || 'smart_assistant'} (${cfg.tone} tone)`,
     `Language Preference: ${cfg.language || 'Auto-detect'}`,
     lengthGuide,
@@ -2962,6 +3479,8 @@ export async function runBotDryRunTest(
     .join('\n');
 
   const messages = [{ role: 'system' as const, content: systemContent }, { role: 'user' as const, content: raw }];
+
+  const triedKeyModelPairs = new Set<string>();
 
   for (const p of candidates) {
     const primaryModel =
@@ -2989,7 +3508,12 @@ export async function runBotDryRunTest(
 
     for (const apiKey of apiKeys) {
       const modelsToTry = orderModelsWithCooldownAwareness(apiKey, rawModels);
-      for (const model of modelsToTry) {
+      for (let mIdx = 0; mIdx < modelsToTry.length; mIdx += 1) {
+        const model = modelsToTry[mIdx];
+        const pairKey = cooldownKey(apiKey, model);
+        if (triedKeyModelPairs.has(pairKey)) continue;
+        triedKeyModelPairs.add(pairKey);
+
         const t0 = Date.now();
         try {
           await assertSafeAiProviderUrl(p.base_url);
@@ -3006,9 +3530,9 @@ export async function runBotDryRunTest(
               'X-Title': 'Ultimate Bot',
             },
             body: JSON.stringify({ model, messages, max_tokens: 400 }),
-            signal: AbortSignal.timeout(25_000),
+            signal: AbortSignal.timeout(mIdx === 0 ? 22_000 : 15_000),
           });
-          if (res.status === 402) {
+          if (res.status === 402 && p.provider_type !== 'openrouter') {
             const err402 = await res.clone().text().catch(() => '');
             const affordable = parseAffordableMaxTokens(err402);
             if (affordable && affordable >= 48) {
@@ -3021,7 +3545,7 @@ export async function runBotDryRunTest(
                   'X-Title': 'Ultimate Bot',
                 },
                 body: JSON.stringify({ model, messages, max_tokens: Math.max(48, Math.min(200, affordable - 16)) }),
-                signal: AbortSignal.timeout(25_000),
+                signal: AbortSignal.timeout(15_000),
               });
             }
           }
@@ -3032,6 +3556,8 @@ export async function runBotDryRunTest(
               markModelCooldown(apiKey, model, 15 * 60_000, 'credit_limit');
             } else if (res.status === 429) {
               markModelCooldown(apiKey, model, 45_000, 'rate_limit');
+            } else if (res.status === 404) {
+              markModelCooldown(apiKey, model, 30 * 60_000, 'model_not_found');
             }
             attempts.push({
               name: p.name,
@@ -3040,7 +3566,7 @@ export async function runBotDryRunTest(
               latencyMs: stepMs,
               error: `HTTP ${res.status}: ${errText.slice(0, 140)}`,
             });
-            if (res.status === 401 || res.status === 403) break;
+            if (isAuthKeyError(res.status, errText)) break;
             continue;
           }
           const json = (await res.json()) as {

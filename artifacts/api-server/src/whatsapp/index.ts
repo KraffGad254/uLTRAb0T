@@ -1088,7 +1088,7 @@ const server = http.createServer(async (req, res) => {
           next_retry_at: Date;
           created_at: Date;
         }>(
-          `SELECT id::text AS id, session_id, remote_jid, attempts, status, last_error, next_retry_at, created_at
+          `SELECT id::text AS id, session_id, remote_jid, attempts, status, COALESCE(last_error, error_message) AS last_error, next_retry_at, created_at
            FROM bot_failed_messages
            WHERE user_id = $1
            ORDER BY created_at DESC
@@ -1149,8 +1149,8 @@ const server = http.createServer(async (req, res) => {
         pool
           .query<{ pending: string; failed: string }>(
             `SELECT
-               COUNT(*) FILTER (WHERE status IN ('pending', 'processing'))::text AS pending,
-               COUNT(*) FILTER (WHERE status = 'failed')::text AS failed
+               COUNT(*) FILTER (WHERE status IN ('pending', 'processing', 'pending_retry'))::text AS pending,
+               COUNT(*) FILTER (WHERE status IN ('failed', 'failed_permanent'))::text AS failed
              FROM bot_failed_messages WHERE user_id = $1`,
             [userId]
           )

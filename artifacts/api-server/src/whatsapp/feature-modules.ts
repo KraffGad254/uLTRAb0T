@@ -4,7 +4,14 @@ import type { WAMessage, WASocket } from '@whiskeysockets/baileys';
 import { downloadMediaMessage, jidNormalizedUser } from '@whiskeysockets/baileys';
 import pino from 'pino';
 import { resolveLogLevel } from '../lib/logger.js';
-import { resolveEnvApiKeyForProvider } from './ai-router.js';
+import {
+  isCreditOrQuotaError,
+  isModelCoolingDown,
+  markModelCooldown,
+  OPENROUTER_FREE_FALLBACK_MODELS,
+  resolveEnvApiKeyForProvider,
+  resolveSharedEncryptedKeyForType,
+} from './ai-router.js';
 import { decryptWorkerSecret } from './neon-auth-state.js';
 import { formatIdentityDisplay, isLidIdentifier, normalizePhoneJid, resolveIdentity } from './identity-resolver.js';
 import {
@@ -234,14 +241,15 @@ export async function translateText(pool: Pool, targetLang: string, text: string
     return 'Usage: *.tr <language> <text>* (example: *.tr es Good morning friend*)';
   }
 
-  // Try configured active LLM first for natural high-accuracy translation
+  // Try configured active LLM first (reusing shared keys & failing over to :free OpenRouter models on quota errors)
   const provRes = await pool
     .query<{ base_url: string; default_model: string; provider_type: string; encrypted_api_key: string }>(
       `SELECT base_url, default_model, provider_type, encrypted_api_key
-       FROM ai_providers WHERE enabled = true ORDER BY priority ASC LIMIT 2`
+       FROM ai_providers WHERE enabled = true ORDER BY priority ASC LIMIT 6`
     )
     .catch(() => ({ rows: [] as Array<{ base_url: string; default_model: string; provider_type: string; encrypted_api_key: string }> }));
 
+  const triedPairs = new Set<string>();
   for (const p of provRes.rows) {
     let key = '';
     try {
@@ -249,35 +257,63 @@ export async function translateText(pool: Pool, targetLang: string, text: string
     } catch {
       key = '';
     }
-    if (!key) key = resolveEnvApiKeyForProvider(p.provider_type);
+    if (!key) {
+      const shared = await resolveSharedEncryptedKeyForType(pool, p.provider_type).catch(() => null);
+      key = shared?.plainApiKey || resolveEnvApiKeyForProvider(p.provider_type);
+    }
     if (!key) continue;
 
-    try {
-      const base = p.base_url.trim().replace(/\/+$/, '');
-      const url = base.endsWith('/chat/completions') ? base : `${base}/chat/completions`;
-      const res = await fetch(url, {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${key}` },
-        body: JSON.stringify({
-          model: p.default_model,
-          max_tokens: 350,
-          messages: [
-            {
-              role: 'system',
-              content: `Translate the user's text accurately into ${cleanLang}. Reply with ONLY the translated text.`,
-            },
-            { role: 'user', content: cleanText },
-          ],
-        }),
-        signal: AbortSignal.timeout(12_000),
-      });
-      if (res.ok) {
-        const json = (await res.json()) as { choices?: Array<{ message?: { content?: string } }> };
-        const out = json.choices?.[0]?.message?.content?.trim();
-        if (out) return `🌐 *${cleanLang}:*\n${out}`;
+    const modelsToTry =
+      p.provider_type === 'openrouter'
+        ? Array.from(new Set([p.default_model, ...OPENROUTER_FREE_FALLBACK_MODELS.slice(0, 6)])).filter(Boolean)
+        : [p.default_model];
+
+    const healthyFirst = [
+      ...modelsToTry.filter((m) => !isModelCoolingDown(key, m)),
+      ...modelsToTry.filter((m) => isModelCoolingDown(key, m)),
+    ];
+
+    const base = p.base_url.trim().replace(/\/+$/, '');
+    const url = base.endsWith('/chat/completions') ? base : `${base}/chat/completions`;
+
+    for (const model of healthyFirst) {
+      const pairKey = `${key.slice(-8)}::${model}`;
+      if (triedPairs.has(pairKey)) continue;
+      triedPairs.add(pairKey);
+
+      try {
+        const res = await fetch(url, {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${key}` },
+          body: JSON.stringify({
+            model,
+            max_tokens: 350,
+            messages: [
+              {
+                role: 'system',
+                content: `Translate the user's text accurately into ${cleanLang}. Reply with ONLY the translated text.`,
+              },
+              { role: 'user', content: cleanText },
+            ],
+          }),
+          signal: AbortSignal.timeout(12_000),
+        });
+        if (res.ok) {
+          const json = (await res.json()) as { choices?: Array<{ message?: { content?: string } }> };
+          const out = json.choices?.[0]?.message?.content?.trim();
+          if (out) return `🌐 *${cleanLang}:*\n${out}`;
+        } else {
+          const errText = await res.text().catch(() => '');
+          if (isCreditOrQuotaError(res.status, errText)) {
+            markModelCooldown(key, model, 15 * 60_000, 'credit_limit');
+          } else if (res.status === 429) {
+            markModelCooldown(key, model, 45_000, 'rate_limit');
+          }
+          if (res.status === 401) break;
+        }
+      } catch {
+        // try next
       }
-    } catch {
-      // try next
     }
   }
 

@@ -2331,14 +2331,56 @@ ${sharedStyles}
             </div>
           </div>
 
+          <div class="panel" aria-label="Modality AI router and manual picker">
+            <div class="panel-head">
+              <div>
+                <h2>Active Bot AI Selector (Auto by Input + Manual Override)</h2>
+                <p class="panel-copy">The bot automatically picks a fast, free OpenRouter AI for each input (Text, Photo, Voice Note, Video) with your memory, feelings, and settings — or you can manually pin your favorite AI for each type below.</p>
+              </div>
+              <span id="modality-router-badge" class="meta-inline">Auto Free Router</span>
+            </div>
+            <div class="form-grid">
+              <div class="field">
+                <label for="active-model-text">Text Chat AI</label>
+                <select id="active-model-text" aria-label="Text Chat AI model">
+                  <option value="">Auto Free Router (24+ :free models + failover)</option>
+                </select>
+              </div>
+              <div class="field">
+                <label for="active-model-image">Photo &amp; Image Vision AI</label>
+                <select id="active-model-image" aria-label="Photo and Image Vision AI model">
+                  <option value="">Auto Free Vision Pool (:free VL models)</option>
+                </select>
+              </div>
+              <div class="field">
+                <label for="active-model-audio">Voice Note &amp; Audio AI</label>
+                <select id="active-model-audio" aria-label="Voice Note and Audio AI model">
+                  <option value="">Auto Free Audio Pool (:free audio models)</option>
+                </select>
+              </div>
+              <div class="field">
+                <label for="active-model-video">Video Clip AI</label>
+                <select id="active-model-video" aria-label="Video Clip AI model">
+                  <option value="">Auto Free Video Pool (:free video/frame models)</option>
+                </select>
+              </div>
+            </div>
+            <div class="actions">
+              <button id="apply-modality-models-btn" class="btn-primary" type="button">Apply Selected AIs</button>
+              <button id="reset-modality-models-btn" type="button">Use Auto Free Pool</button>
+              <button id="sync-capable-openrouter-btn" type="button">⚡ Sync 40+ Capable OpenRouter Models</button>
+            </div>
+            <div id="modality-notice" class="notice" role="status" aria-live="polite"></div>
+          </div>
+
           <div class="panel" aria-label="AI provider settings">
             <div class="panel-head">
               <div>
                 <h2>Your AI Models (Priority Order)</h2>
-                <p class="panel-copy">Enabled models run in order (1 = first choice, 2 = backup). Saved API keys stay visible while signed in.</p>
+                <p class="panel-copy">Enabled models run in order (1 = first choice, 2 = backup). If any hits quota or rate limits, the next fastest :free OpenRouter AI takes over automatically.</p>
               </div>
               <div style="display:flex;gap:8px;align-items:center;flex-wrap:wrap">
-                <button id="quick-add-fast-openrouter" class="btn-sm btn-primary" type="button">⚡ Add 32 Fast OpenRouter Models (Use Existing Key)</button>
+                <button id="quick-add-fast-openrouter" class="btn-sm btn-primary" type="button">⚡ Sync All Free &amp; Fast OpenRouter Models</button>
                 <span id="provider-count" class="meta-inline">0 models</span>
               </div>
             </div>
@@ -2427,14 +2469,14 @@ ${sharedStyles}
             </div>
 
             <details id="bulk-details" class="doc-details">
-              <summary><span>Batch Builder · Add up to 45 Fast Models at Once</span><span>Expand ▾</span></summary>
-              <p class="panel-copy">Pick any of the 32 fast OpenRouter models below (16 zero-credit <code>:free</code> models + 16 ultra-fast models). Leave Shared API Key blank to automatically reuse your existing saved key!</p>
+              <summary><span>Batch Builder · Add up to 45 Free &amp; Fast Models at Once</span><span>Expand ▾</span></summary>
+              <p class="panel-copy">Pick any of the free &amp; fast OpenRouter models below (zero-credit <code>:free</code> text, vision, audio, and video models + ultra-fast models). Leave Shared API Key blank to automatically reuse your existing saved key!</p>
               <div class="sample-row" style="margin-top:12px">
-                <button id="bulk-select-free" class="btn-sm btn-primary" type="button">Select 16 Free ($0 Credit) Models</button>
-                <button id="bulk-select-all" class="btn-sm" type="button">Select All 32 Fast</button>
+                <button id="bulk-select-free" class="btn-sm btn-primary" type="button">Select All Free ($0 Credit) Models</button>
+                <button id="bulk-select-all" class="btn-sm" type="button">Select All Models</button>
                 <button id="bulk-clear-all" class="btn-sm btn-ghost" type="button">Clear Selection</button>
               </div>
-              <div id="bulk-presets" class="bulk-grid" aria-label="32 fast OpenRouter models"></div>
+              <div id="bulk-presets" class="bulk-grid" aria-label="Fast OpenRouter models"></div>
               <div class="form-grid">
                 <div class="field full">
                   <label for="bulk-custom-models">Extra Model IDs (optional, one per line)</label>
@@ -3060,11 +3102,29 @@ ${sharedStyles}
                   </select>
                 </div>
                 <div class="field">
-                  <label for="us-model-select">Bot AI Model (Uses Existing Keys + :free Backup)</label>
-                  <select id="us-model-select" aria-label="Pick bot AI model" style="margin-bottom:8px">
+                  <label for="us-model-select">Text Bot AI Model (Auto Free Pool or Manual)</label>
+                  <select id="us-model-select" aria-label="Pick text bot AI model" style="margin-bottom:8px">
                     <option value="">Auto Pool (Failover + :free Zero-Credit Backup)</option>
                   </select>
                   <input id="us-model" maxlength="120" placeholder="Leave blank for Auto Pool, or pick above">
+                </div>
+                <div class="field">
+                  <label for="us-image-model">Photo/Image AI (Auto Free Vision Pool)</label>
+                  <select id="us-image-model" aria-label="Pick image vision AI model">
+                    <option value="">Auto Free Vision Pool (:free)</option>
+                  </select>
+                </div>
+                <div class="field">
+                  <label for="us-audio-model">Voice/Audio AI (Auto Free Audio Pool)</label>
+                  <select id="us-audio-model" aria-label="Pick voice audio AI model">
+                    <option value="">Auto Free Audio Pool (:free)</option>
+                  </select>
+                </div>
+                <div class="field">
+                  <label for="us-video-model">Video Clip AI (Auto Free Video Pool)</label>
+                  <select id="us-video-model" aria-label="Pick video AI model">
+                    <option value="">Auto Free Video Pool (:free)</option>
+                  </select>
                 </div>
                 <div class="field">
                   <label for="us-lang">Reply Language</label>
@@ -3295,38 +3355,47 @@ ${sharedPwaScript}
     };
 
     let OPENROUTER_STARTER_MODELS = [
-      { name: "OR Free Auto Router", model: "openrouter/free", tier: "free", speedTag: "Free · Auto" },
-      { name: "OR Llama 3.3 70B Free", model: "meta-llama/llama-3.3-70b-instruct:free", tier: "free", speedTag: "Free · Fast" },
-      { name: "OR Gemma 3 27B Free", model: "google/gemma-3-27b-it:free", tier: "free", speedTag: "Free · Fast" },
-      { name: "OR Gemma 3 12B Free", model: "google/gemma-3-12b-it:free", tier: "free", speedTag: "Free · Instant" },
-      { name: "OR Gemma 3 4B Free", model: "google/gemma-3-4b-it:free", tier: "free", speedTag: "Free · Instant" },
-      { name: "OR DeepSeek V3 Free", model: "deepseek/deepseek-chat-v3-0324:free", tier: "free", speedTag: "Free · Smart" },
-      { name: "OR DeepSeek R1 Free", model: "deepseek/deepseek-r1:free", tier: "free", speedTag: "Free · Reasoning" },
-      { name: "OR DeepSeek R1 0528 Free", model: "deepseek/deepseek-r1-0528:free", tier: "free", speedTag: "Free · Reasoning" },
-      { name: "OR Qwen 3 32B Free", model: "qwen/qwen3-32b:free", tier: "free", speedTag: "Free · Fast" },
-      { name: "OR Qwen 3 14B Free", model: "qwen/qwen3-14b:free", tier: "free", speedTag: "Free · Instant" },
-      { name: "OR Qwen 2.5 72B Free", model: "qwen/qwen-2.5-72b-instruct:free", tier: "free", speedTag: "Free · Multilingual" },
-      { name: "OR Mistral Small 3.1 Free", model: "mistralai/mistral-small-3.1-24b-instruct:free", tier: "free", speedTag: "Free · Fast" },
-      { name: "OR Mistral Nemo Free", model: "mistralai/mistral-nemo:free", tier: "free", speedTag: "Free · Instant" },
-      { name: "OR Nemotron Nano 9B Free", model: "nvidia/nemotron-nano-9b-v2:free", tier: "free", speedTag: "Free · Instant" },
-      { name: "OR Hermes 3 405B Free", model: "nousresearch/hermes-3-llama-3.1-405b:free", tier: "free", speedTag: "Free · Deep" },
-      { name: "OR GLM 4.5 Air Free", model: "z-ai/glm-4.5-air:free", tier: "free", speedTag: "Free · Fast" },
-      { name: "OR Gemini 2.5 Flash", model: "google/gemini-2.5-flash", tier: "fast", speedTag: "Fast · Balanced" },
-      { name: "OR Gemini 2.5 Flash Lite", model: "google/gemini-2.5-flash-lite", tier: "fast", speedTag: "Ultra-Fast" },
-      { name: "OR GPT-4o Mini", model: "openai/gpt-4o-mini", tier: "fast", speedTag: "Fast · Reliable" },
-      { name: "OR GPT-4.1 Mini", model: "openai/gpt-4.1-mini", tier: "fast", speedTag: "Fast · Smart" },
-      { name: "OR GPT-4.1 Nano", model: "openai/gpt-4.1-nano", tier: "fast", speedTag: "Ultra-Fast" },
-      { name: "OR Claude 3.5 Haiku", model: "anthropic/claude-3.5-haiku", tier: "fast", speedTag: "Fast · Human" },
-      { name: "OR Claude 3.7 Sonnet", model: "anthropic/claude-3.7-sonnet", tier: "fast", speedTag: "Smart · Crisp" },
-      { name: "OR DeepSeek V3", model: "deepseek/deepseek-chat-v3-0324", tier: "fast", speedTag: "Fast · Low-Cost" },
-      { name: "OR DeepSeek R1", model: "deepseek/deepseek-r1", tier: "fast", speedTag: "Reasoning" },
-      { name: "OR Llama 3.3 70B", model: "meta-llama/llama-3.3-70b-instruct", tier: "fast", speedTag: "Fast · Open" },
-      { name: "OR Llama 4 Scout", model: "meta-llama/llama-4-scout", tier: "fast", speedTag: "Ultra-Fast" },
-      { name: "OR Llama 4 Maverick", model: "meta-llama/llama-4-maverick", tier: "fast", speedTag: "Fast · Strong" },
-      { name: "OR Qwen Turbo", model: "qwen/qwen-turbo", tier: "fast", speedTag: "Ultra-Fast" },
-      { name: "OR Qwen 2.5 72B", model: "qwen/qwen-2.5-72b-instruct", tier: "fast", speedTag: "Multilingual" },
-      { name: "OR Mistral Small 3.1", model: "mistralai/mistral-small-3.1-24b-instruct", tier: "fast", speedTag: "Fast · Compact" },
-      { name: "OR Grok 3 Mini Beta", model: "x-ai/grok-3-mini-beta", tier: "fast", speedTag: "Fast · Witty" }
+      { name: "OR Free Auto Router", model: "openrouter/free", tier: "free", speedTag: "Free · Auto", modalities: ["text", "image", "audio", "video"] },
+      { name: "OR Gemini 2.0 Flash Free (Omni)", model: "google/gemini-2.0-flash-exp:free", tier: "free", speedTag: "Free · Text/Img/Audio/Vid", modalities: ["text", "image", "audio", "video"] },
+      { name: "OR Qwen 2.5 VL 72B Free (Vision/Video)", model: "qwen/qwen2.5-vl-72b-instruct:free", tier: "free", speedTag: "Free · Vision/Video", modalities: ["text", "image", "video"] },
+      { name: "OR Qwen 2.5 VL 32B Free (Vision/Video)", model: "qwen/qwen2.5-vl-32b-instruct:free", tier: "free", speedTag: "Free · Vision/Video", modalities: ["text", "image", "video"] },
+      { name: "OR Llama 3.2 11B Vision Free", model: "meta-llama/llama-3.2-11b-vision-instruct:free", tier: "free", speedTag: "Free · Vision", modalities: ["text", "image"] },
+      { name: "OR Gemma 3n E4B Free (Audio)", model: "google/gemma-3n-e4b-it:free", tier: "free", speedTag: "Free · Audio/Text", modalities: ["text", "audio"] },
+      { name: "OR Llama 3.3 70B Free", model: "meta-llama/llama-3.3-70b-instruct:free", tier: "free", speedTag: "Free · Fast", modalities: ["text"] },
+      { name: "OR Gemma 3 27B Free (Vision)", model: "google/gemma-3-27b-it:free", tier: "free", speedTag: "Free · Fast + Vision", modalities: ["text", "image", "video"] },
+      { name: "OR Gemma 3 12B Free (Vision)", model: "google/gemma-3-12b-it:free", tier: "free", speedTag: "Free · Instant + Vision", modalities: ["text", "image"] },
+      { name: "OR Gemma 3 4B Free (Vision)", model: "google/gemma-3-4b-it:free", tier: "free", speedTag: "Free · Instant + Vision", modalities: ["text", "image"] },
+      { name: "OR DeepSeek V3 Free", model: "deepseek/deepseek-chat-v3-0324:free", tier: "free", speedTag: "Free · Smart", modalities: ["text"] },
+      { name: "OR DeepSeek R1 Free", model: "deepseek/deepseek-r1:free", tier: "free", speedTag: "Free · Reasoning", modalities: ["text"] },
+      { name: "OR DeepSeek R1 0528 Free", model: "deepseek/deepseek-r1-0528:free", tier: "free", speedTag: "Free · Reasoning", modalities: ["text"] },
+      { name: "OR Qwen 3 32B Free", model: "qwen/qwen3-32b:free", tier: "free", speedTag: "Free · Fast", modalities: ["text"] },
+      { name: "OR Qwen 3 14B Free", model: "qwen/qwen3-14b:free", tier: "free", speedTag: "Free · Instant", modalities: ["text"] },
+      { name: "OR Qwen 3 235B Free", model: "qwen/qwen3-235b-a22b:free", tier: "free", speedTag: "Free · Flagship", modalities: ["text"] },
+      { name: "OR Qwen 2.5 72B Free", model: "qwen/qwen-2.5-72b-instruct:free", tier: "free", speedTag: "Free · Multilingual", modalities: ["text"] },
+      { name: "OR Qwen 2.5 Coder 32B Free", model: "qwen/qwen-2.5-coder-32b-instruct:free", tier: "free", speedTag: "Free · Coder", modalities: ["text"] },
+      { name: "OR Mistral Small 3.1 Free (Vision)", model: "mistralai/mistral-small-3.1-24b-instruct:free", tier: "free", speedTag: "Free · Fast + Vision", modalities: ["text", "image"] },
+      { name: "OR Mistral Nemo Free", model: "mistralai/mistral-nemo:free", tier: "free", speedTag: "Free · Instant", modalities: ["text"] },
+      { name: "OR Nemotron Nano 9B Free", model: "nvidia/nemotron-nano-9b-v2:free", tier: "free", speedTag: "Free · Instant", modalities: ["text"] },
+      { name: "OR Hermes 3 405B Free", model: "nousresearch/hermes-3-llama-3.1-405b:free", tier: "free", speedTag: "Free · Deep", modalities: ["text"] },
+      { name: "OR GLM 4.5 Air Free", model: "z-ai/glm-4.5-air:free", tier: "free", speedTag: "Free · Fast", modalities: ["text"] },
+      { name: "OR Llama 3.1 8B Free", model: "meta-llama/llama-3.1-8b-instruct:free", tier: "free", speedTag: "Free · Instant", modalities: ["text"] },
+      { name: "OR Llama 3.2 3B Free", model: "meta-llama/llama-3.2-3b-instruct:free", tier: "free", speedTag: "Free · Ultra-Fast", modalities: ["text"] },
+      { name: "OR Gemini 2.5 Flash (Omni)", model: "google/gemini-2.5-flash", tier: "fast", speedTag: "Fast · Omni", modalities: ["text", "image", "audio", "video"] },
+      { name: "OR Gemini 2.5 Flash Lite (Omni)", model: "google/gemini-2.5-flash-lite", tier: "fast", speedTag: "Ultra-Fast · Omni", modalities: ["text", "image", "audio", "video"] },
+      { name: "OR GPT-4o Mini (Vision)", model: "openai/gpt-4o-mini", tier: "fast", speedTag: "Fast · Vision", modalities: ["text", "image"] },
+      { name: "OR GPT-4.1 Mini (Vision)", model: "openai/gpt-4.1-mini", tier: "fast", speedTag: "Fast · Vision", modalities: ["text", "image"] },
+      { name: "OR GPT-4.1 Nano (Vision)", model: "openai/gpt-4.1-nano", tier: "fast", speedTag: "Ultra-Fast · Vision", modalities: ["text", "image"] },
+      { name: "OR Claude 3.5 Haiku (Vision)", model: "anthropic/claude-3.5-haiku", tier: "fast", speedTag: "Fast · Human", modalities: ["text", "image"] },
+      { name: "OR Claude 3.7 Sonnet (Vision)", model: "anthropic/claude-3.7-sonnet", tier: "fast", speedTag: "Smart · Vision", modalities: ["text", "image"] },
+      { name: "OR DeepSeek V3", model: "deepseek/deepseek-chat-v3-0324", tier: "fast", speedTag: "Fast · Low-Cost", modalities: ["text"] },
+      { name: "OR DeepSeek R1", model: "deepseek/deepseek-r1", tier: "fast", speedTag: "Reasoning", modalities: ["text"] },
+      { name: "OR Llama 3.3 70B", model: "meta-llama/llama-3.3-70b-instruct", tier: "fast", speedTag: "Fast · Open", modalities: ["text"] },
+      { name: "OR Llama 4 Scout (Vision)", model: "meta-llama/llama-4-scout", tier: "fast", speedTag: "Ultra-Fast · Vision", modalities: ["text", "image"] },
+      { name: "OR Llama 4 Maverick (Vision)", model: "meta-llama/llama-4-maverick", tier: "fast", speedTag: "Fast · Vision", modalities: ["text", "image"] },
+      { name: "OR Qwen Turbo", model: "qwen/qwen-turbo", tier: "fast", speedTag: "Ultra-Fast", modalities: ["text"] },
+      { name: "OR Qwen 2.5 72B", model: "qwen/qwen-2.5-72b-instruct", tier: "fast", speedTag: "Multilingual", modalities: ["text"] },
+      { name: "OR Mistral Small 3.1 (Vision)", model: "mistralai/mistral-small-3.1-24b-instruct", tier: "fast", speedTag: "Fast · Vision", modalities: ["text", "image"] },
+      { name: "OR Grok 3 Mini Beta", model: "x-ai/grok-3-mini-beta", tier: "fast", speedTag: "Fast · Witty", modalities: ["text"] }
     ];
 
     const CAPABILITY_GROUPS = [
@@ -4006,7 +4075,7 @@ ${sharedPwaScript}
         $("provider-test-reply").textContent = err.message || "Test could not run.";
       } finally {
         if (buttonEl) {
-          setButtonLoading(buttonEl, false, null, buttonEl.id === "test-provider-btn" ? "Test This AI" : "Test AI");
+          setButtonLoading(buttonEl, false, null, buttonEl.id === "test-provider-btn" ? "Test Key" : "Test AI");
         }
       }
     }
@@ -4122,9 +4191,11 @@ ${sharedPwaScript}
 
         top.append(title, stateText);
 
+        const presetMeta = OPENROUTER_STARTER_MODELS.find((m) => String(m.model).toLowerCase() === String(provider.defaultModel || "").toLowerCase());
+        const modTag = presetMeta && Array.isArray(presetMeta.modalities) ? " · [" + presetMeta.modalities.join("/") + "]" : "";
         const meta = document.createElement("span");
         meta.className = "provider-card-meta";
-        meta.textContent = provider.providerType + " · " + provider.defaultModel + " · " + formatKeyPreview(provider);
+        meta.textContent = provider.providerType + " · " + provider.defaultModel + modTag + " · " + formatKeyPreview(provider);
 
         selectBtn.append(top, meta);
         selectBtn.addEventListener("click", () => {
@@ -4145,6 +4216,27 @@ ${sharedPwaScript}
 
         const actionsRow = document.createElement("div");
         actionsRow.className = "provider-card-actions";
+
+        const activateBtn = document.createElement("button");
+        activateBtn.type = "button";
+        activateBtn.className = "btn-sm btn-primary";
+        activateBtn.textContent = provider.priority === 1 && provider.enabled ? "#1 Primary" : "Use #1";
+        activateBtn.addEventListener("click", async (e) => {
+          e.stopPropagation();
+          setButtonLoading(activateBtn, true, "Setting…");
+          try {
+            await api("/admin/api/providers/select-model", {
+              method: "POST",
+              body: { providerId: provider.id, model: provider.defaultModel, applyAll: true }
+            });
+            showToast(provider.name + " set as Active #1 Bot AI", false);
+            await Promise.allSettled([loadProviders(provider.id), refreshOverview()]);
+          } catch (err) {
+            showToast(err.message || "Could not activate worker.", true);
+          } finally {
+            setButtonLoading(activateBtn, false, null, "Use #1");
+          }
+        });
 
         const testBtn = document.createElement("button");
         testBtn.type = "button";
@@ -4200,7 +4292,7 @@ ${sharedPwaScript}
           await deleteWorkerById(provider.id, provider.name);
         });
 
-        actionsRow.append(testBtn, toggleBtn, editBtn, delBtn);
+        actionsRow.append(activateBtn, testBtn, toggleBtn, editBtn, delBtn);
         card.append(selectBtn, resultEl, actionsRow);
         container.append(card);
       }
@@ -4757,6 +4849,8 @@ ${sharedPwaScript}
       } catch {}
     }
 
+    let activeModalityModelsState = { text: "auto", image: "auto", audio: "auto", video: "auto" };
+
     async function loadProviders(keepId) {
       if (navigator.onLine === false) return;
       try {
@@ -4764,7 +4858,9 @@ ${sharedPwaScript}
         if (Array.isArray(data.fastOpenRouterModels) && data.fastOpenRouterModels.length > 0) {
           OPENROUTER_STARTER_MODELS = data.fastOpenRouterModels;
           renderBulkPresets();
-          populateFastModelPickers();
+        }
+        if (data.activeModalityModels) {
+          activeModalityModelsState = data.activeModalityModels;
         }
         const serverProviders = data.providers || [];
         providers = serverProviders;
@@ -4796,7 +4892,7 @@ ${sharedPwaScript}
       $("reconnect-button").classList.toggle("hidden", !data.hasSavedSession);
       $("disconnect-button").classList.toggle("hidden", !data.exists);
       $("connect-button").disabled = Boolean(data.hasSavedSession);
-      $("connect-button").textContent = data.hasSavedSession ? "Disconnect Before New Pairing" : "Start New Pairing";
+      $("connect-button").textContent = data.hasSavedSession ? "Unlink Before Linking" : "Link WhatsApp";
       $("pairing-code-wrap").classList.toggle("visible", Boolean(!fromCache && data.pairingCode));
       $("pairing-code").textContent = !fromCache && data.pairingCode ? data.pairingCode : "";
       $("qr-box").classList.toggle("visible", Boolean(!fromCache && data.qrDataUrl));
@@ -5006,6 +5102,21 @@ ${sharedPwaScript}
         const val = s.aiModel || "";
         const optExists = Array.from($("us-model-select").options).some((o) => o.value === val);
         $("us-model-select").value = optExists ? val : "";
+      }
+      if ($("us-image-model")) {
+        const val = s.aiImageModel || "";
+        const optExists = Array.from($("us-image-model").options).some((o) => o.value === val);
+        $("us-image-model").value = optExists ? val : "";
+      }
+      if ($("us-audio-model")) {
+        const val = s.aiAudioModel || "";
+        const optExists = Array.from($("us-audio-model").options).some((o) => o.value === val);
+        $("us-audio-model").value = optExists ? val : "";
+      }
+      if ($("us-video-model")) {
+        const val = s.aiVideoModel || "";
+        const optExists = Array.from($("us-video-model").options).some((o) => o.value === val);
+        $("us-video-model").value = optExists ? val : "";
       }
       if ($("us-lang")) $("us-lang").value = s.language || "auto";
       if ($("us-style")) $("us-style").value = s.responseStyle || "natural";
@@ -5979,6 +6090,9 @@ ${sharedPwaScript}
               userId: selectedSettingsUserId,
               commandPrefix: $("us-prefix").value,
               aiModel: $("us-model").value.trim() || null,
+              aiImageModel: $("us-image-model") ? ($("us-image-model").value.trim() || null) : null,
+              aiAudioModel: $("us-audio-model") ? ($("us-audio-model").value.trim() || null) : null,
+              aiVideoModel: $("us-video-model") ? ($("us-video-model").value.trim() || null) : null,
               language: $("us-lang").value.trim() || "auto",
               responseStyle: $("us-style").value,
               flirtLevel: $("us-flirt").value,
@@ -6474,7 +6588,7 @@ ${sharedPwaScript}
         notice("wa-notice", error.message || "WhatsApp pairing could not start.", true);
       } finally {
         const hasSaved = Boolean(currentConnection && currentConnection.hasSavedSession);
-        setButtonLoading("connect-button", false, null, hasSaved ? "Disconnect Before New Pairing" : "Start New Pairing");
+        setButtonLoading("connect-button", false, null, hasSaved ? "Unlink Before Linking" : "Link WhatsApp");
         $("connect-button").disabled = hasSaved;
       }
     });
@@ -6495,7 +6609,7 @@ ${sharedPwaScript}
       } catch (error) {
         notice("wa-notice", error.message || "Reconnect could not start.", true);
       } finally {
-        setButtonLoading(this, false, null, "Reconnect Saved Session");
+        setButtonLoading(this, false, null, "Reconnect WhatsApp");
       }
     });
 
@@ -6511,7 +6625,7 @@ ${sharedPwaScript}
         resetDisconnectConfirm();
         return;
       }
-      setButtonLoading(this, true, "Disconnecting…");
+      setButtonLoading(this, true, "Unlinking…");
       try {
         await api("/admin/api/whatsapp/disconnect", {
           method: "POST",
@@ -6524,7 +6638,7 @@ ${sharedPwaScript}
       } catch (error) {
         notice("wa-notice", error.message || "Disconnect could not be completed.", true);
       } finally {
-        setButtonLoading(this, false, null, "Confirm Disconnect");
+        setButtonLoading(this, false, null, "Confirm Unlink");
       }
     });
 
@@ -6616,6 +6730,63 @@ ${sharedPwaScript}
         if (fastGrp2.children.length) usSelect.append(fastGrp2);
         if (currentModel && seenModels.has(currentModel)) usSelect.value = currentModel;
       }
+
+      const populateModalitySelect = (el, modality, autoLabel, activeVal) => {
+        if (!el) return;
+        el.replaceChildren();
+        const autoOpt = document.createElement("option");
+        autoOpt.value = "";
+        autoOpt.textContent = autoLabel;
+        el.append(autoOpt);
+
+        const freeGrp = document.createElement("optgroup");
+        freeGrp.label = "Free ($0 Credit) " + modality.toUpperCase() + " Models";
+        const fastGrp = document.createElement("optgroup");
+        fastGrp.label = "Fast OpenRouter " + modality.toUpperCase() + " Models";
+
+        for (const item of OPENROUTER_STARTER_MODELS) {
+          const mods = Array.isArray(item.modalities) ? item.modalities : ["text"];
+          if (!mods.includes(modality)) continue;
+          const opt = document.createElement("option");
+          opt.value = item.model;
+          opt.textContent = item.name + " (" + item.speedTag + ")";
+          if (item.tier === "free" || String(item.model).endsWith(":free") || item.model === "openrouter/free") {
+            freeGrp.append(opt);
+          } else {
+            fastGrp.append(opt);
+          }
+        }
+        if (freeGrp.children.length) el.append(freeGrp);
+        if (fastGrp.children.length) el.append(fastGrp);
+        const cleanActive = activeVal && activeVal !== "auto" ? activeVal : "";
+        if (cleanActive) {
+          const hasOpt = Array.from(el.options).some((o) => o.value === cleanActive);
+          if (!hasOpt) {
+            const customOpt = document.createElement("option");
+            customOpt.value = cleanActive;
+            customOpt.textContent = "Custom: " + cleanActive;
+            el.append(customOpt);
+          }
+          el.value = cleanActive;
+        } else {
+          el.value = "";
+        }
+      };
+
+      populateModalitySelect($("active-model-text"), "text", "Auto Free Router (24+ :free models + failover)", activeModalityModelsState.text);
+      populateModalitySelect($("active-model-image"), "image", "Auto Free Vision Pool (:free VL models)", activeModalityModelsState.image);
+      populateModalitySelect($("active-model-audio"), "audio", "Auto Free Audio Pool (:free audio models)", activeModalityModelsState.audio);
+      populateModalitySelect($("active-model-video"), "video", "Auto Free Video Pool (:free video/frame models)", activeModalityModelsState.video);
+
+      populateModalitySelect($("us-image-model"), "image", "Auto Free Vision Pool (:free)", $("us-image-model") ? $("us-image-model").value : "");
+      populateModalitySelect($("us-audio-model"), "audio", "Auto Free Audio Pool (:free)", $("us-audio-model") ? $("us-audio-model").value : "");
+      populateModalitySelect($("us-video-model"), "video", "Auto Free Video Pool (:free)", $("us-video-model") ? $("us-video-model").value : "");
+
+      const badge = $("modality-router-badge");
+      if (badge) {
+        const pinnedCount = ["text", "image", "audio", "video"].filter((k) => activeModalityModelsState[k] && activeModalityModelsState[k] !== "auto").length;
+        badge.textContent = pinnedCount ? (pinnedCount + " manual · " + (4 - pinnedCount) + " auto free") : "All Auto Free";
+      }
     }
 
     if ($("us-model-select")) {
@@ -6645,10 +6816,14 @@ ${sharedPwaScript}
         cb.setAttribute("data-bulk-name", preset.name);
         cb.setAttribute("data-bulk-tier", preset.tier || "fast");
         const span = document.createElement("span");
-        span.textContent = preset.name + " (" + (preset.speedTag || preset.tier || "Fast") + ") · " + preset.model;
+        const modTag = Array.isArray(preset.modalities) ? " [" + preset.modalities.join("/") + "]" : "";
+        span.textContent = preset.name + " (" + (preset.speedTag || preset.tier || "Fast") + modTag + ") · " + preset.model;
         label.append(cb, span);
         container.append(label);
       }
+      const freeCount = OPENROUTER_STARTER_MODELS.filter((m) => m.tier === "free" || String(m.model).endsWith(":free") || m.model === "openrouter/free").length;
+      if ($("bulk-select-free")) $("bulk-select-free").textContent = "Select " + freeCount + " Free ($0 Credit) Models";
+      if ($("bulk-select-all")) $("bulk-select-all").textContent = "Select All " + OPENROUTER_STARTER_MODELS.length + " Models";
     }
     renderBulkPresets();
     populateFastModelPickers();
@@ -6671,44 +6846,95 @@ ${sharedPwaScript}
       });
     });
 
-    if ($("quick-add-fast-openrouter")) {
-      $("quick-add-fast-openrouter").addEventListener("click", async function () {
-        clearNotice("provider-notice");
+    async function runSyncCapableOpenRouter(btnEl, defaultLabel, noticeId) {
+      clearNotice(noticeId);
+      if (navigator.onLine === false) {
+        notice(noticeId, "You are offline. Reconnect to sync OpenRouter models.", true);
+        return;
+      }
+      const typedKey = $("provider-key") ? $("provider-key").value.trim() : "";
+      setButtonLoading(btnEl, true, "Syncing models…");
+      try {
+        const data = await api("/admin/api/providers/sync-capable", {
+          method: "POST",
+          body: { apiKey: typedKey || "", preferFreeFirst: true }
+        });
+        const msg = data.usedKeySource
+          ? ("Synced " + data.totalOpenRouter + " OpenRouter workers (" + data.createdCount + " added, " + data.backfilledCount + " keys linked from " + data.usedKeySource + ").")
+          : "No OpenRouter API key saved yet — paste one OpenRouter key in the form below and save first.";
+        notice(noticeId, msg, !data.usedKeySource);
+        showToast(data.usedKeySource ? ("Synced " + data.totalOpenRouter + " OpenRouter models") : "Paste an OpenRouter key first", !data.usedKeySource);
+        await Promise.allSettled([loadProviders(editingProviderId), refreshOverview()]);
+      } catch (error) {
+        notice(noticeId, error.message || "Could not sync capable OpenRouter models.", true);
+      } finally {
+        setButtonLoading(btnEl, false, null, defaultLabel);
+      }
+    }
+
+    if ($("sync-capable-openrouter-btn")) {
+      $("sync-capable-openrouter-btn").addEventListener("click", function () {
+        void runSyncCapableOpenRouter(this, "⚡ Sync 40+ Capable OpenRouter Models", "modality-notice");
+      });
+    }
+
+    if ($("apply-modality-models-btn")) {
+      $("apply-modality-models-btn").addEventListener("click", async function () {
+        clearNotice("modality-notice");
         if (navigator.onLine === false) {
-          notice("provider-notice", "You are offline. Reconnect to add fast OpenRouter models.", true);
+          notice("modality-notice", "You are offline. Reconnect to save AI model choices.", true);
           return;
         }
-        const preset = PROVIDER_PRESETS.openrouter;
-        const typedKey = $("provider-key") ? $("provider-key").value.trim() : "";
-        setButtonLoading(this, true, "Adding 32 fast models…");
+        setButtonLoading(this, true, "Applying…");
         try {
-          const data = await api("/admin/api/providers/bulk-save", {
+          const data = await api("/admin/api/providers/select-model", {
             method: "POST",
             body: {
-              providerType: "openrouter",
-              baseUrl: preset.baseUrl,
-              apiKey: typedKey || "",
-              reuseExistingKey: true,
-              skipExisting: true,
-              enabled: true,
-              startPriority: nextPriority(),
-              items: OPENROUTER_STARTER_MODELS.map((m) => ({ name: m.name, defaultModel: m.model }))
+              applyAll: true,
+              textModel: $("active-model-text") ? ($("active-model-text").value || null) : null,
+              imageModel: $("active-model-image") ? ($("active-model-image").value || null) : null,
+              audioModel: $("active-model-audio") ? ($("active-model-audio").value || null) : null,
+              videoModel: $("active-model-video") ? ($("active-model-video").value || null) : null,
             }
           });
-          const msg = "Added " + data.createdCount + " fast OpenRouter model(s)" +
-            (data.skippedCount ? " (" + data.skippedCount + " already saved)" : "") +
-            (data.reusedExistingKeyFrom ? " · Reused key from " + data.reusedExistingKeyFrom : "") + ".";
-          notice("provider-notice", msg, false);
-          showToast(msg, false);
-          await Promise.allSettled([
-            loadProviders(data.providers && data.providers[0] ? data.providers[0].id : editingProviderId),
-            refreshOverview()
-          ]);
+          if (data.activeModalityModels) activeModalityModelsState = data.activeModalityModels;
+          populateFastModelPickers();
+          notice("modality-notice", "Saved AI routing for Text, Photos, Voice Notes, and Videos across active users.", false);
+          showToast("Saved modality AI preferences", false);
+          await Promise.allSettled([loadProviders(editingProviderId), selectedSettingsUserId ? loadUserSettings(selectedSettingsUserId) : Promise.resolve()]);
         } catch (error) {
-          notice("provider-notice", error.message || "Could not add fast OpenRouter models.", true);
+          notice("modality-notice", error.message || "Could not save modality AI preferences.", true);
         } finally {
-          setButtonLoading(this, false, null, "⚡ Add 32 Fast OpenRouter Models (Use Existing Key)");
+          setButtonLoading(this, false, null, "Apply Selected AIs");
         }
+      });
+    }
+
+    if ($("reset-modality-models-btn")) {
+      $("reset-modality-models-btn").addEventListener("click", async function () {
+        clearNotice("modality-notice");
+        setButtonLoading(this, true, "Resetting…");
+        try {
+          const data = await api("/admin/api/providers/select-model", {
+            method: "POST",
+            body: { applyAll: true, textModel: null, imageModel: null, audioModel: null, videoModel: null }
+          });
+          if (data.activeModalityModels) activeModalityModelsState = data.activeModalityModels;
+          populateFastModelPickers();
+          notice("modality-notice", "Reset all inputs (Text, Photo, Voice, Video) to Auto Free OpenRouter Pool.", false);
+          showToast("All AI inputs set to Auto Free Pool", false);
+          await Promise.allSettled([loadProviders(editingProviderId), selectedSettingsUserId ? loadUserSettings(selectedSettingsUserId) : Promise.resolve()]);
+        } catch (error) {
+          notice("modality-notice", error.message || "Could not reset AI preferences.", true);
+        } finally {
+          setButtonLoading(this, false, null, "Use Auto Free Pool");
+        }
+      });
+    }
+
+    if ($("quick-add-fast-openrouter")) {
+      $("quick-add-fast-openrouter").addEventListener("click", function () {
+        void runSyncCapableOpenRouter(this, "⚡ Sync All Free & Fast OpenRouter Models", "provider-notice");
       });
     }
 
