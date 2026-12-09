@@ -941,6 +941,35 @@ export class WhatsAppSessionManager {
     return this.isAuthenticatedSocket(sessionId);
   }
 
+  openSessionIds(): string[] {
+    const ids: string[] = [];
+    for (const sessionId of this.sockets.keys()) {
+      if (this.isAuthenticatedSocket(sessionId)) ids.push(sessionId);
+    }
+    return ids;
+  }
+
+  isSessionConnecting(sessionId: string): boolean {
+    if (this.isAuthenticatedSocket(sessionId)) return false;
+    return Boolean(
+      this.startingSessions.has(sessionId) ||
+        this.sessionStarts.has(sessionId) ||
+        this.timers.has(sessionId) ||
+        this.sockets.has(sessionId)
+    );
+  }
+
+  connectingSessionIds(): string[] {
+    const ids = new Set<string>();
+    for (const id of this.startingSessions) ids.add(id);
+    for (const id of this.sessionStarts.keys()) ids.add(id);
+    for (const id of this.timers.keys()) ids.add(id);
+    for (const id of this.sockets.keys()) {
+      if (!this.isAuthenticatedSocket(id)) ids.add(id);
+    }
+    return [...ids];
+  }
+
   getKeepAliveStatus(): {
     intervalMs: number;
     running: boolean;
@@ -1464,8 +1493,8 @@ export class WhatsAppSessionManager {
               : undefined;
             const startedSessionAt = this.sessionStartedAt.get(sessionId) ?? now;
             const isAuthed = this.isAuthenticatedSocket(sessionId);
-            const stuckHandshake = Boolean(sock && !isAuthed && now - startedSessionAt > 195_000);
-            const staleNotOpen = Boolean(sock && ws && !ws.isOpen && !ws.isConnecting && now - startedSessionAt > 195_000);
+            const stuckHandshake = Boolean(sock && !isAuthed && now - startedSessionAt > 55_000);
+            const staleNotOpen = Boolean(sock && ws && !ws.isOpen && !ws.isConnecting && now - startedSessionAt > 55_000);
 
             if (!sock || ws?.isClosed || stuckHandshake || staleNotOpen) {
               if (sock) this.stopLocal(sessionId);
@@ -1595,14 +1624,28 @@ export class WhatsAppSessionManager {
       }
 
       if (dbQueryOk) {
+        const stoppedIds: string[] = [];
         for (const [sessionId] of this.desiredSessions.entries()) {
           if (activeIds.has(sessionId)) continue;
           if (this.startingSessions.has(sessionId) || this.sessionStarts.has(sessionId)) continue;
           const startedAt = this.sessionStartedAt.get(sessionId) ?? 0;
-          if (!this.isAuthenticatedSocket(sessionId) && now - startedAt <= 195_000) continue;
+          if (!this.isAuthenticatedSocket(sessionId) && now - startedAt <= 55_000) continue;
           logger.info({ sessionId }, 'Stopping socket whose connection or plan is no longer active');
           this.desiredSessions.delete(sessionId);
           this.stopLocal(sessionId);
+          stoppedIds.push(sessionId);
+        }
+        if (stoppedIds.length > 0) {
+          await this.pool
+            .query(
+              `UPDATE bot_connections
+               SET status = 'disconnected',
+                   updated_at = NOW()
+               WHERE session_id = ANY($1::text[])
+                 AND status IN ('connected', 'reconnecting', 'initializing')`,
+              [stoppedIds]
+            )
+            .catch(() => {});
         }
       }
 
@@ -1626,8 +1669,8 @@ export class WhatsAppSessionManager {
           const ws = (sock as unknown as { ws?: { isOpen?: boolean; isClosed?: boolean; isConnecting?: boolean } }).ws;
           const startedAt = this.sessionStartedAt.get(sessionId) ?? now;
           const isAuthed = this.isAuthenticatedSocket(sessionId);
-          const stuckHandshake = !isAuthed && now - startedAt > 195_000;
-          const staleNotOpen = Boolean(ws && !ws.isOpen && !ws.isConnecting && now - startedAt > 195_000);
+          const stuckHandshake = !isAuthed && now - startedAt > 55_000;
+          const staleNotOpen = Boolean(ws && !ws.isOpen && !ws.isConnecting && now - startedAt > 55_000);
 
           if (ws?.isClosed || stuckHandshake || staleNotOpen) {
             logger.warn(
@@ -2026,6 +2069,12 @@ export class WhatsAppSessionManager {
     }
     const active = await this.isUserActive(params.userId);
     if (!active) {
+      await this.pool
+        .query(
+          `UPDATE bot_connections SET status = 'disconnected', last_error = 'User account is suspended or inactive', updated_at = NOW() WHERE session_id = $1`,
+          [params.sessionId]
+        )
+        .catch(() => {});
       throw new Error('Forbidden: User account is not active');
     }
 
@@ -3365,7 +3414,7 @@ export class WhatsAppSessionManager {
       }
       existing.timer = setTimeout(() => {
         this.flushPendingTextBatch(key);
-      }, 1400);
+      }, 600);
       return;
     }
 
@@ -3377,7 +3426,7 @@ export class WhatsAppSessionManager {
       items: [params.item],
       timer: setTimeout(() => {
         this.flushPendingTextBatch(key);
-      }, 1400),
+      }, 600),
     };
     this.pendingTextBatches.set(key, batch);
   }
@@ -3546,18 +3595,24 @@ export class WhatsAppSessionManager {
       aiPromptText = params.extracted.text;
     } else if (params.extracted.kind === 'media') {
       const { mediaKind, caption, mimeType, fileName, seconds, fileLength } = params.extracted;
+      const boundedMediaDownload = async (msg: WAMessage): Promise<Buffer> =>
+        Promise.race([
+          downloadMediaMessage(
+            msg,
+            'buffer',
+            {},
+            { logger: logger.child({ sessionId: params.sessionId }, { level: 'fatal' }), reuploadRequest: params.sock.updateMediaMessage }
+          ),
+          new Promise<Buffer>((_, reject) => setTimeout(() => reject(new Error('Media download timed out')), 6_500)),
+        ]);
+
       if (mediaKind === 'image' || mediaKind === 'sticker') {
         mediaModality = 'image';
         inboundContent = caption ? `[${mediaKind === 'sticker' ? 'Sticker' : 'Image'}]: ${caption}` : `[${mediaKind === 'sticker' ? 'Sticker' : 'Image'}]`;
         aiPromptText = caption || `The user sent a ${mediaKind}. Describe or respond helpfully to what is shown.`;
         if (!fileLength || fileLength <= 6 * 1024 * 1024) {
           try {
-            const buf = await downloadMediaMessage(
-              params.rawMessage,
-              'buffer',
-              {},
-              { logger: logger.child({ sessionId: params.sessionId }, { level: 'fatal' }), reuploadRequest: params.sock.updateMediaMessage }
-            );
+            const buf = await boundedMediaDownload(params.rawMessage);
             if (buf.length > 0 && buf.length <= 6 * 1024 * 1024) {
               const cleanMime = (mimeType || 'image/jpeg').split(';')[0].trim();
               mediaParts = [{ type: 'image_url', image_url: { url: `data:${cleanMime};base64,${buf.toString('base64')}` } }];
@@ -3573,15 +3628,10 @@ export class WhatsAppSessionManager {
       } else if (mediaKind === 'audio') {
         mediaModality = 'audio';
         let transcript: string | null = null;
-        if (!fileLength || fileLength <= 8 * 1024 * 1024) {
+        if (!fileLength || fileLength <= 6 * 1024 * 1024) {
           try {
-            const buf = await downloadMediaMessage(
-              params.rawMessage,
-              'buffer',
-              {},
-              { logger: logger.child({ sessionId: params.sessionId }, { level: 'fatal' }), reuploadRequest: params.sock.updateMediaMessage }
-            );
-            if (buf.length > 0 && buf.length <= 8 * 1024 * 1024) {
+            const buf = await boundedMediaDownload(params.rawMessage);
+            if (buf.length > 0 && buf.length <= 6 * 1024 * 1024) {
               const cleanAudioMime = (mimeType || 'audio/ogg').split(';')[0].trim().toLowerCase();
               const audioFmt =
                 cleanAudioMime.includes('mp4') || cleanAudioMime.includes('m4a') || cleanAudioMime.includes('aac')
@@ -3591,7 +3641,7 @@ export class WhatsAppSessionManager {
                     : cleanAudioMime.includes('wav')
                       ? 'wav'
                       : 'ogg';
-              if (buf.length <= 6 * 1024 * 1024) {
+              if (buf.length <= 5 * 1024 * 1024) {
                 audioParts = [{ type: 'input_audio', input_audio: { data: buf.toString('base64'), format: audioFmt } }];
               }
               transcript = await transcribeAudioBuffer(this.pool, buf, mimeType || 'audio/ogg');
@@ -3615,12 +3665,7 @@ export class WhatsAppSessionManager {
         inboundContent = caption ? `[Document: ${fileName || 'file'}] ${caption}` : `[Document: ${fileName || 'file'}]`;
         if (!fileLength || fileLength <= 8 * 1024 * 1024) {
           try {
-            const buf = await downloadMediaMessage(
-              params.rawMessage,
-              'buffer',
-              {},
-              { logger: logger.child({ sessionId: params.sessionId }, { level: 'fatal' }), reuploadRequest: params.sock.updateMediaMessage }
-            );
+            const buf = await boundedMediaDownload(params.rawMessage);
             if (buf.length > 0 && buf.length <= 8 * 1024 * 1024) {
               const extractedDoc = extractDocumentText(buf, fileName, mimeType, 10_000);
               if (extractedDoc) {
@@ -3639,21 +3684,20 @@ export class WhatsAppSessionManager {
           const thumbBuf = Buffer.isBuffer(thumbBytes) ? thumbBytes : Buffer.from(thumbBytes);
           fallbackImageParts = [{ type: 'image_url', image_url: { url: `data:image/jpeg;base64,${thumbBuf.toString('base64')}` } }];
         }
-        if (!fileLength || fileLength <= 8 * 1024 * 1024) {
+        // Inline full video data URIs only for short lightweight clips (<=1.8MB); larger videos use the instant keyframe thumbnail so replies never stall
+        if (!fileLength || fileLength <= 1.8 * 1024 * 1024) {
           try {
-            const buf = await downloadMediaMessage(
-              params.rawMessage,
-              'buffer',
-              {},
-              { logger: logger.child({ sessionId: params.sessionId }, { level: 'fatal' }), reuploadRequest: params.sock.updateMediaMessage }
-            );
-            if (buf.length > 0 && buf.length <= 8 * 1024 * 1024) {
+            const buf = await boundedMediaDownload(params.rawMessage);
+            if (buf.length > 0 && buf.length <= 1.8 * 1024 * 1024) {
               const cleanVidMime = (mimeType || 'video/mp4').split(';')[0].trim() || 'video/mp4';
               videoParts = [{ type: 'video_url', video_url: { url: `data:${cleanVidMime};base64,${buf.toString('base64')}` } }];
             }
           } catch (err) {
             logger.warn({ err: err instanceof Error ? err.message : String(err), sessionId: params.sessionId }, 'Failed to download video media');
           }
+        }
+        if (!videoParts?.length && fallbackImageParts?.length) {
+          mediaParts = fallbackImageParts;
         }
         inboundContent = caption
           ? `[Video${seconds ? ` (${seconds}s)` : ''}]: ${caption}`
@@ -3662,7 +3706,9 @@ export class WhatsAppSessionManager {
           ? `[User sent a ${seconds ?? '?'}s video (${mimeType || 'video/mp4'}) with caption]: ${caption}`
           : videoParts?.length || fallbackImageParts?.length
             ? `The user sent a${seconds ? ` ${seconds}s` : ''} video clip. Watch/inspect what happens in the video and reply warmly and naturally.`
-            : '';
+            : isGroup
+              ? ''
+              : `The contact sent a${seconds ? ` ${seconds}s` : ''} video clip. Respond warmly and naturally as yourself without technical errors.`;
       }
     }
 
@@ -4065,7 +4111,7 @@ export class WhatsAppSessionManager {
     const showComposing = simulateHuman || liveTyping;
 
     if (showComposing) {
-      await new Promise((r) => setTimeout(r, 120));
+      await new Promise((r) => setTimeout(r, 50));
       await params.sock.sendPresenceUpdate('composing', canonicalRemoteJid).catch(() => {});
     }
 
@@ -4142,10 +4188,10 @@ export class WhatsAppSessionManager {
       const wantsVoiceReply =
         params.extracted.kind === 'media' && params.extracted.mediaKind === 'audio' && /\b(voice|audio reply|speak)\b/i.test(aiPromptText);
 
-      // Simulate ~0.5s human typing pause before starting delivery so replies never pop in abruptly
+      // Quick crisp human typing pause before starting delivery
       if (showComposing) {
         await params.sock.sendPresenceUpdate('composing', canonicalRemoteJid).catch(() => {});
-        await new Promise((r) => setTimeout(r, 500));
+        await new Promise((r) => setTimeout(r, 180));
       }
 
       if (wantsVoiceReply) {
@@ -4173,7 +4219,7 @@ export class WhatsAppSessionManager {
           let streamBroken = false;
           for (let k = 1; k < chunks.length; k++) {
             await params.sock.sendPresenceUpdate('composing', targetJid).catch(() => {});
-            await new Promise((r) => setTimeout(r, 450));
+            await new Promise((r) => setTimeout(r, 180));
             try {
               await params.sock.sendMessage(targetJid, {
                 text: chunks[k],
@@ -4210,7 +4256,7 @@ export class WhatsAppSessionManager {
           const bubbleText = bubbles[i];
           if (i > 0 && simulateHuman) {
             await params.sock.sendPresenceUpdate('composing', canonicalRemoteJid).catch(() => {});
-            await new Promise((r) => setTimeout(r, 500));
+            await new Promise((r) => setTimeout(r, 220));
           }
           const { sent } = await sendWithJidFallback({ text: bubbleText });
           if (sent) this.rememberRecentMessage(params.sessionId, sent);

@@ -62,8 +62,70 @@ import {
 } from './user-settings.js';
 import { listDeletedMessages, listViewOnceItems } from './vault-service.js';
 import { getWsStats, publishWorkerEvent } from './ws-hub.js';
+import { getWorkerInstanceId, getWorkerLeaseOwner } from './worker-lease.js';
 
 const MAX_BODY_BYTES = 64 * 1024;
+const overviewRecoveryThrottle = new Map<string, number>();
+
+async function readClusterSocketSnapshot(pool: Pool): Promise<{
+  remoteLeaderAlive: boolean;
+  remoteOpenIds: Set<string>;
+  remoteConnectingIds: Set<string>;
+}> {
+  try {
+    const [hbRes, leaseOwner] = await Promise.all([
+      pool
+        .query<{ value: unknown }>(`SELECT value FROM system_settings WHERE key = 'worker_heartbeat' LIMIT 1`)
+        .catch(() => ({ rows: [] as Array<{ value: unknown }> })),
+      getWorkerLeaseOwner(pool).catch(() => null),
+    ]);
+    const raw = hbRes.rows[0]?.value;
+    let hb: Record<string, unknown> | null = null;
+    if (typeof raw === 'string') {
+      try {
+        const p: unknown = JSON.parse(raw);
+        if (p && typeof p === 'object' && !Array.isArray(p)) hb = p as Record<string, unknown>;
+      } catch {
+        hb = null;
+      }
+    } else if (raw && typeof raw === 'object' && !Array.isArray(raw)) {
+      hb = raw as Record<string, unknown>;
+    }
+    const selfId = getWorkerInstanceId();
+    const hbOwner = typeof hb?.instanceId === 'string' ? hb.instanceId : '';
+    const hbSeenMs = typeof hb?.lastSeenAt === 'string' ? Date.parse(hb.lastSeenAt) : 0;
+    const hbFresh = Number.isFinite(hbSeenMs) && Date.now() - hbSeenMs < 40_000;
+    const leaseOwnedByOther = Boolean(
+      leaseOwner &&
+        leaseOwner.ownerId !== selfId &&
+        !leaseOwner.released &&
+        leaseOwner.expiresAtMs > Date.now()
+    );
+    const remoteLeaderAlive = Boolean(
+      hbFresh &&
+        hbOwner &&
+        hbOwner !== selfId &&
+        (Boolean(hb?.leaderLeaseActive) || (leaseOwnedByOther && leaseOwner?.ownerId === hbOwner))
+    );
+    const remoteOpenIds = new Set<string>(
+      remoteLeaderAlive && Array.isArray(hb?.openSessionIds)
+        ? hb.openSessionIds.filter((v): v is string => typeof v === 'string')
+        : []
+    );
+    const remoteConnectingIds = new Set<string>(
+      remoteLeaderAlive && Array.isArray(hb?.connectingSessionIds)
+        ? hb.connectingSessionIds.filter((v): v is string => typeof v === 'string')
+        : []
+    );
+    return { remoteLeaderAlive, remoteOpenIds, remoteConnectingIds };
+  } catch {
+    return {
+      remoteLeaderAlive: false,
+      remoteOpenIds: new Set<string>(),
+      remoteConnectingIds: new Set<string>(),
+    };
+  }
+}
 const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i;
 const providerTypes = new Set(['openrouter', 'openai', 'groq', 'deepseek', 'gemini', 'together', 'custom']);
 const providerFields =
@@ -950,7 +1012,29 @@ async function getWhatsAppStatus(
     return;
   }
 
-  const credsInfo = inspectEncryptedCredsStatus(connection.encrypted_creds);
+  const [credsInfo, cluster] = [
+    inspectEncryptedCredsStatus(connection.encrypted_creds),
+    await readClusterSocketSnapshot(pool),
+  ];
+  const liveSocket = manager.isSocketOpen(connection.session_id) || cluster.remoteOpenIds.has(connection.session_id);
+  let connecting =
+    !liveSocket &&
+    (manager.isSessionConnecting(connection.session_id) || cluster.remoteConnectingIds.has(connection.session_id));
+  if (
+    !liveSocket &&
+    !connecting &&
+    !cluster.remoteLeaderAlive &&
+    credsInfo.registered &&
+    (connection.status === 'connected' || connection.status === 'reconnecting')
+  ) {
+    const lastKick = overviewRecoveryThrottle.get(connection.session_id) ?? 0;
+    if (Date.now() - lastKick > 15_000) {
+      overviewRecoveryThrottle.set(connection.session_id, Date.now());
+      void manager.ensureSessionOnline(userId, connection.session_id, 0).catch(() => {});
+    }
+    connecting = true;
+  }
+
   const now = Date.now();
   const qrIsLive = Boolean(connection.qr_code && connection.qr_expires_at && connection.qr_expires_at.getTime() > now);
   const pairingCodeIsLive = Boolean(
@@ -964,7 +1048,9 @@ async function getWhatsAppStatus(
 
   sendJson(res, 200, {
     exists: true,
-    status: connection.status,
+    status: liveSocket ? 'connected' : connection.status,
+    liveSocket,
+    connecting,
     method: connection.connection_method,
     phoneNumber: connection.phone_number,
     pairingCode: pairingCodeIsLive ? connection.pairing_code : null,
@@ -1133,7 +1219,7 @@ async function getAdminOverview(
   res: http.ServerResponse
 ): Promise<void> {
   await ensurePlatformTables(pool).catch(() => {});
-  const [fleetRes, trafficRes, jobsRes, retriesRes, providersRes, usersRes, platformRes, featureFlags] = await Promise.all([
+  const [fleetRes, trafficRes, jobsRes, retriesRes, providersRes, usersRes, platformRes, featureFlags, cluster] = await Promise.all([
     pool
       .query<{
         session_id: string;
@@ -1248,19 +1334,69 @@ async function getAdminOverview(
       )
       .catch(() => ({ rows: [{ contacts_total: '0', unresolved_lids: '0', statuses_24h: '0', pending_scheduled: '0' }] })),
     getGlobalFeatureFlags(pool),
+    readClusterSocketSnapshot(pool),
   ]);
 
   let connected = 0;
   let reconnecting = 0;
   let attention = 0;
   let disconnected = 0;
+  const stalePhantomIds: string[] = [];
 
   const connections = fleetRes.rows.map((row) => {
-    const liveSocket = manager.isSocketOpen(row.session_id);
-    if (row.last_error || row.status === 'error') attention += 1;
-    else if (row.status === 'connected' || liveSocket) connected += 1;
-    else if (row.status === 'reconnecting' || row.status === 'initializing' || row.status.startsWith('waiting_')) reconnecting += 1;
-    else disconnected += 1;
+    const localOpen = manager.isSocketOpen(row.session_id);
+    const liveSocket = localOpen || cluster.remoteOpenIds.has(row.session_id);
+    const hasSavedSession = inspectEncryptedCredsStatus(row.encrypted_creds).registered;
+    let effectiveStatus = liveSocket ? 'connected' : row.status;
+    let connecting =
+      !liveSocket &&
+      (manager.isSessionConnecting(row.session_id) || cluster.remoteConnectingIds.has(row.session_id));
+
+    if (!liveSocket && !connecting && !cluster.remoteLeaderAlive && (row.status === 'connected' || row.status === 'reconnecting')) {
+      if (!hasSavedSession || row.user_status !== 'active') {
+        effectiveStatus = 'disconnected';
+        stalePhantomIds.push(row.session_id);
+      } else {
+        const nowMs = Date.now();
+        const lastKick = overviewRecoveryThrottle.get(row.session_id) ?? 0;
+        if (nowMs - lastKick > 15_000) {
+          overviewRecoveryThrottle.set(row.session_id, nowMs);
+          if (overviewRecoveryThrottle.size > 500) overviewRecoveryThrottle.clear();
+          void manager
+            .ensureSessionOnline(row.user_id, row.session_id, 0)
+            .then((resEnsure) => {
+              if (
+                resEnsure.reason === 'plan_inactive' ||
+                resEnsure.reason === 'user_inactive' ||
+                resEnsure.reason === 'not_paired' ||
+                resEnsure.reason === 'logged_out'
+              ) {
+                void pool
+                  .query(
+                    `UPDATE bot_connections SET status = 'disconnected', updated_at = NOW() WHERE session_id = $1 AND status = 'connected'`,
+                    [row.session_id]
+                  )
+                  .catch(() => {});
+              }
+            })
+            .catch(() => {});
+        }
+        connecting = true;
+      }
+    }
+
+    if (row.last_error || effectiveStatus === 'error') attention += 1;
+    else if (liveSocket || effectiveStatus === 'connected') connected += 1;
+    else if (
+      connecting ||
+      effectiveStatus === 'reconnecting' ||
+      effectiveStatus === 'initializing' ||
+      effectiveStatus.startsWith('waiting_')
+    ) {
+      reconnecting += 1;
+    } else {
+      disconnected += 1;
+    }
 
     let accountName: string | null = null;
     if (row.metadata && typeof row.metadata === 'object' && !Array.isArray(row.metadata)) {
@@ -1273,11 +1409,12 @@ async function getAdminOverview(
       userId: row.user_id,
       phoneNumber: row.phone_number,
       accountName,
-      status: row.status,
+      status: effectiveStatus,
       method: row.connection_method,
       liveSocket,
-      hasSavedSession: inspectEncryptedCredsStatus(row.encrypted_creds).registered,
-      needsAttention: Boolean(row.last_error || row.status === 'error'),
+      connecting,
+      hasSavedSession,
+      needsAttention: Boolean(row.last_error || effectiveStatus === 'error'),
       lastError: row.last_error ? row.last_error.slice(0, 140) : null,
       lastConnectedAt: row.last_connected_at,
       lastActivityAt: row.last_activity_at,
@@ -1286,18 +1423,33 @@ async function getAdminOverview(
     };
   });
 
+  if (stalePhantomIds.length > 0) {
+    void pool
+      .query(
+        `UPDATE bot_connections
+         SET status = 'disconnected', updated_at = NOW()
+         WHERE session_id = ANY($1::text[])
+           AND status IN ('connected', 'reconnecting')`,
+        [stalePhantomIds]
+      )
+      .catch(() => {});
+  }
+
   const trafficRow = trafficRes.rows[0] ?? { inbound_24h: '0', outbound_24h: '0' };
   const provRow = providersRes.rows[0] ?? { total: '0', enabled: '0', with_key: '0', healthy: '0' };
   const usersRow = usersRes.rows[0] ?? { total: '0', active: '0', suspended: '0', sub_active: '0', sub_trial: '0' };
   const platRow = platformRes.rows[0] ?? { contacts_total: '0', unresolved_lids: '0', statuses_24h: '0', pending_scheduled: '0' };
+  const totalOpenSockets = cluster.remoteLeaderAlive
+    ? Math.max(manager.openSocketCount(), cluster.remoteOpenIds.size)
+    : manager.openSocketCount();
 
   sendJson(res, 200, {
     worker: {
       version: WORKER_VERSION,
       uptimeSec: Math.floor(process.uptime()),
       memoryMb: Math.round(process.memoryUsage().rss / (1024 * 1024)),
-      activeSockets: manager.activeSocketCount(),
-      openSockets: manager.openSocketCount(),
+      activeSockets: Math.max(manager.activeSocketCount(), totalOpenSockets),
+      openSockets: totalOpenSockets,
       keepAlive: manager.getKeepAliveStatus(),
       capabilities: WORKER_CAPABILITIES,
     },
@@ -1575,21 +1727,32 @@ export async function handleAdminApiRequest(
             wa_status: string | null;
           }>,
         }));
+      const cluster = await readClusterSocketSnapshot(pool);
       sendJson(res, 200, {
-        users: usersRes.rows.map((u) => ({
-          id: u.id,
-          name: u.name,
-          email: u.email,
-          phone: u.phone,
-          role: u.role,
-          status: u.status,
-          subscriptionStatus: u.sub_status || 'none',
-          trialEndsAt: u.trial_ends_at,
-          currentPeriodEnd: u.current_period_end,
-          sessionId: u.session_id,
-          waStatus: u.wa_status || 'none',
-          liveSocket: u.session_id ? manager.isSocketOpen(u.session_id) : false,
-        })),
+        users: usersRes.rows.map((u) => {
+          const live = u.session_id
+            ? manager.isSocketOpen(u.session_id) || cluster.remoteOpenIds.has(u.session_id)
+            : false;
+          const connecting = u.session_id
+            ? !live &&
+              (manager.isSessionConnecting(u.session_id) || cluster.remoteConnectingIds.has(u.session_id))
+            : false;
+          return {
+            id: u.id,
+            name: u.name,
+            email: u.email,
+            phone: u.phone,
+            role: u.role,
+            status: u.status,
+            subscriptionStatus: u.sub_status || 'none',
+            trialEndsAt: u.trial_ends_at,
+            currentPeriodEnd: u.current_period_end,
+            sessionId: u.session_id,
+            waStatus: live ? 'connected' : u.wa_status || 'none',
+            liveSocket: live,
+            connecting,
+          };
+        }),
       });
       return true;
     }

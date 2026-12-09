@@ -35,21 +35,20 @@ export interface FastOpenRouterModelPreset {
 
 export const FAST_OPENROUTER_MODELS: FastOpenRouterModelPreset[] = [
   { name: 'OR Free Auto Router', model: 'openrouter/free', tier: 'free', speedTag: 'Free · Auto Router', modalities: ['text', 'image', 'audio', 'video'] },
-  { name: 'OR Muse Ember 1.1 Free (Omni)', model: 'meta/muse-ember-1.1:free', tier: 'free', speedTag: 'Free · Text/Img/Audio/Vid', modalities: ['text', 'image', 'audio', 'video'] },
-  { name: 'OR Nemotron 3 Nano Omni Free', model: 'nvidia/nemotron-3-nano-omni-30b-a3b-reasoning:free', tier: 'free', speedTag: 'Free · Omni Audio/Img/Vid', modalities: ['text', 'image', 'audio', 'video'] },
   { name: 'OR Gemma 4 26B Free (Vision/Video)', model: 'google/gemma-4-26b-a4b-it:free', tier: 'free', speedTag: 'Free · Fast Vision/Video', modalities: ['text', 'image', 'video'] },
-  { name: 'OR Gemma 4 31B Free (Vision/Video)', model: 'google/gemma-4-31b-it:free', tier: 'free', speedTag: 'Free · Smart Vision/Video', modalities: ['text', 'image', 'video'] },
   { name: 'OR Nemotron 3.5 Super VL Free', model: 'nvidia/nemotron-3.5-super-vl:free', tier: 'free', speedTag: 'Free · Super Vision/Video', modalities: ['text', 'image', 'video'] },
+  { name: 'OR Gemma 4 31B Free (Vision/Video)', model: 'google/gemma-4-31b-it:free', tier: 'free', speedTag: 'Free · Smart Vision/Video', modalities: ['text', 'image', 'video'] },
   { name: 'OR Particle 1 Free (Vision)', model: 'particle-ai/particle-1:free', tier: 'free', speedTag: 'Free · Vision + Text', modalities: ['text', 'image'] },
   { name: 'OR Nemotron 3.5 Lightning Free', model: 'nvidia/nemotron-3.5-lightning:free', tier: 'free', speedTag: 'Free · Ultra-Fast Text', modalities: ['text'] },
+  { name: 'OR Nemotron 3 Nano Omni Free', model: 'nvidia/nemotron-3-nano-omni-30b-a3b-reasoning:free', tier: 'free', speedTag: 'Free · Omni Audio/Img/Vid', modalities: ['text', 'image', 'audio', 'video'] },
+  { name: 'OR Muse Ember 1.1 Free (Omni)', model: 'meta/muse-ember-1.1:free', tier: 'free', speedTag: 'Free · Text/Img/Audio/Vid', modalities: ['text', 'image', 'audio', 'video'] },
   { name: 'OR Nemotron 3 Ultra 550B Free', model: 'nvidia/nemotron-3-ultra-550b-a55b:free', tier: 'free', speedTag: 'Free · Flagship 550B', modalities: ['text'] },
-  { name: 'OR Flint Latest Free', model: 'recursive/flint-latest:free', tier: 'free', speedTag: 'Free · Fast Reasoning', modalities: ['text'] },
   { name: 'OR Flint v1.1 Free', model: 'recursive/flint-v1.1:free', tier: 'free', speedTag: 'Free · Reasoning', modalities: ['text'] },
-  { name: 'OR ScaleDown Toolcall Free', model: 'scaledown/toolcall:free', tier: 'free', speedTag: 'Free · Fast Text', modalities: ['text'] },
   { name: 'OR Liquid LFM 3 1.7B Free', model: 'liquid/lfm-3-1.7b:free', tier: 'free', speedTag: 'Free · Instant Lite', modalities: ['text'] },
   { name: 'OR Gemini 2.5 Flash (Omni)', model: 'google/gemini-2.5-flash', tier: 'fast', speedTag: 'Fast · Omni', modalities: ['text', 'image', 'audio', 'video'] },
   { name: 'OR Gemini 2.5 Flash Lite (Omni)', model: 'google/gemini-2.5-flash-lite', tier: 'fast', speedTag: 'Ultra-Fast · Omni', modalities: ['text', 'image', 'audio', 'video'] },
   { name: 'OR GPT-4o Mini (Vision)', model: 'openai/gpt-4o-mini', tier: 'fast', speedTag: 'Fast · Vision', modalities: ['text', 'image'] },
+  { name: 'OR GPT-4.1 Mini (Vision)', model: 'openai/gpt-4.1-mini', tier: 'fast', speedTag: 'Fast · Vision', modalities: ['text', 'image'] },
   { name: 'OR GPT-4.1 Nano (Vision)', model: 'openai/gpt-4.1-nano', tier: 'fast', speedTag: 'Ultra-Fast · Vision', modalities: ['text', 'image'] },
   { name: 'OR Claude 3.5 Haiku (Vision)', model: 'anthropic/claude-3.5-haiku', tier: 'fast', speedTag: 'Fast · Human', modalities: ['text', 'image'] },
   { name: 'OR DeepSeek V3', model: 'deepseek/deepseek-chat-v3-0324', tier: 'fast', speedTag: 'Fast · Low-Cost', modalities: ['text'] },
@@ -65,25 +64,25 @@ export const OPENROUTER_FREE_FALLBACK_MODELS: string[] = FAST_OPENROUTER_MODELS
 export const OPENROUTER_FREE_VISION_MODELS: string[] = [
   'google/gemma-4-26b-a4b-it:free',
   'nvidia/nemotron-3.5-super-vl:free',
-  'meta/muse-ember-1.1:free',
   'google/gemma-4-31b-it:free',
   'particle-ai/particle-1:free',
   'nvidia/nemotron-3-nano-omni-30b-a3b-reasoning:free',
+  'meta/muse-ember-1.1:free',
   'openrouter/free',
 ];
 
 export const OPENROUTER_FREE_AUDIO_MODELS: string[] = [
-  'meta/muse-ember-1.1:free',
   'nvidia/nemotron-3-nano-omni-30b-a3b-reasoning:free',
+  'meta/muse-ember-1.1:free',
   'openrouter/free',
 ];
 
 export const OPENROUTER_FREE_VIDEO_MODELS: string[] = [
-  'meta/muse-ember-1.1:free',
   'google/gemma-4-26b-a4b-it:free',
   'nvidia/nemotron-3.5-super-vl:free',
   'google/gemma-4-31b-it:free',
   'nvidia/nemotron-3-nano-omni-30b-a3b-reasoning:free',
+  'meta/muse-ember-1.1:free',
   'openrouter/free',
 ];
 
@@ -93,6 +92,35 @@ const OPENROUTER_FAST_MULTIMODAL_FALLBACKS: Record<AiModality, string[]> = {
   audio: ['google/gemini-2.5-flash-lite', 'google/gemini-2.5-flash'],
   video: ['google/gemini-2.5-flash-lite', 'google/gemini-2.5-flash'],
 };
+
+const TIMESTAMP_LINE_RE = /^\s*\[\d+(?:\.\d+)?(?::\d*(?:\.\d+)?)?\]\s*/;
+
+export function isExcludedNonChatModel(modelId: string, outModalities?: string[]): boolean {
+  const m = modelId.trim().toLowerCase();
+  if (!m) return true;
+  if (m.startsWith('~')) return true;
+  if (/(?:lyria|toolcall|whisper|tts|embedding|rerank|moderation|music-gen|suno)/i.test(m)) return true;
+  if (outModalities && outModalities.includes('audio')) return true;
+  return false;
+}
+
+export function hasTimestampedLyricOutput(text: string): boolean {
+  const lines = text
+    .split('\n')
+    .map((l) => l.trim())
+    .filter(Boolean);
+  if (lines.length < 2) return false;
+  const tsLines = lines.filter((l) => TIMESTAMP_LINE_RE.test(l));
+  return tsLines.length >= 2 && tsLines.length >= Math.ceil(lines.length * 0.45);
+}
+
+export function stripLeadingTimestampTags(text: string): string {
+  return text
+    .split('\n')
+    .map((l) => l.replace(TIMESTAMP_LINE_RE, ''))
+    .join('\n')
+    .trim();
+}
 
 // ── Live OpenRouter Catalog, Credit/Quota Shield & Self-Healing Health Cache ──
 
@@ -316,18 +344,17 @@ export async function refreshLiveOpenRouterCatalog(force = false): Promise<LiveO
         allIds.add(id.toLowerCase());
 
         const promptPrice = Number(item.pricing?.prompt ?? NaN);
-        const completionPrice = Number(item.pricing?.completion ?? NaN);
-        const isFree =
-          id === 'openrouter/free' ||
-          id.endsWith(':free') ||
-          (Number.isFinite(promptPrice) && promptPrice === 0 && Number.isFinite(completionPrice) && completionPrice === 0);
-
         const inMods = Array.isArray(item.architecture?.input_modalities)
           ? item.architecture!.input_modalities!.map((x) => String(x).toLowerCase())
           : ['text'];
         const outMods = Array.isArray(item.architecture?.output_modalities)
           ? item.architecture!.output_modalities!.map((x) => String(x).toLowerCase())
           : ['text'];
+
+        if (isExcludedNonChatModel(id, outMods)) continue;
+
+        // Only explicitly marked free/openrouter-free chat endpoints count as free (excludes clip-billed audio/song APIs)
+        const isFree = id === 'openrouter/free' || id.endsWith(':free');
         const outputsImage = outMods.includes('image');
 
         if (outputsImage) {
@@ -335,7 +362,7 @@ export async function refreshLiveOpenRouterCatalog(force = false): Promise<LiveO
           else if (promptPrice >= 0 && promptPrice <= 0.000002) imageOutputPaidIds.push(id);
         }
 
-        if (isFree) {
+        if (isFree && outMods.includes('text')) {
           const mods: AiModality[] = ['text'];
           if (inMods.includes('image')) mods.push('image');
           if (inMods.includes('audio')) mods.push('audio');
@@ -354,8 +381,14 @@ export async function refreshLiveOpenRouterCatalog(force = false): Promise<LiveO
       freeEntries.sort((a, b) => {
         if (a.id === 'openrouter/free') return 1;
         if (b.id === 'openrouter/free') return -1;
-        const aScore = a.modalities.length * 10 + (/gemma-4|nemotron-3\.5|muse-ember|lightning|particle|flint/i.test(a.id) ? 5 : 0);
-        const bScore = b.modalities.length * 10 + (/gemma-4|nemotron-3\.5|muse-ember|lightning|particle|flint/i.test(b.id) ? 5 : 0);
+        const aScore =
+          (/gemma-4|nemotron-3\.5|lightning|particle|flint-v1\.1/i.test(a.id) ? 20 : 0) +
+          (/muse-ember/i.test(a.id) ? -4 : 0) +
+          a.modalities.length * 4;
+        const bScore =
+          (/gemma-4|nemotron-3\.5|lightning|particle|flint-v1\.1/i.test(b.id) ? 20 : 0) +
+          (/muse-ember/i.test(b.id) ? -4 : 0) +
+          b.modalities.length * 4;
         return bScore - aScore;
       });
 
@@ -481,6 +514,7 @@ function isAuthKeyError(status: number, errText: string): boolean {
 
 export function isFreeOpenRouterModel(model: string): boolean {
   const m = model.trim().toLowerCase();
+  if (isExcludedNonChatModel(m)) return false;
   if (m === 'openrouter/free' || m.endsWith(':free')) return true;
   if (liveCatalogCache?.freeEntries.some((e) => e.id.toLowerCase() === m)) return true;
   return false;
@@ -518,6 +552,7 @@ function buildOpenRouterModelsToTry(
   const canConsiderModel = (m: string): boolean => {
     const trimmed = m.trim();
     if (!trimmed) return false;
+    if (isExcludedNonChatModel(trimmed)) return false;
     if (keyIsFreeOnly && !isFreeOpenRouterModel(trimmed)) return false;
     if (
       liveCatalogCache &&
@@ -1121,8 +1156,8 @@ export async function probeFastTinyImageModel(
       choices?: Array<{ message?: { content?: unknown }; text?: unknown }>;
     };
     const reply = extractChoiceText(json.choices?.[0]);
-    if (!reply) {
-      return { ok: false, status: res.status, latencyMs, resolvedModel: model, error: 'Empty vision choice' };
+    if (!reply || hasTimestampedLyricOutput(reply)) {
+      return { ok: false, status: res.status, latencyMs, resolvedModel: model, error: hasTimestampedLyricOutput(reply) ? 'Timestamped lyric output rejected' : 'Empty vision choice' };
     }
     const resolvedModel = json.model || model;
     markModelHealthy(apiKey, 'image', model, latencyMs);
@@ -1249,10 +1284,11 @@ export async function runSelfHealingAiCycle(
           if (r.provider_type !== 'openrouter') continue;
           const mLower = r.default_model.trim().toLowerCase();
           const isDeadSlug = Boolean(
-            catalog &&
-              catalog.allIds.size > 50 &&
-              !catalog.allIds.has(mLower) &&
-              mLower !== 'openrouter/free'
+            isExcludedNonChatModel(mLower) ||
+              (catalog &&
+                catalog.allIds.size > 50 &&
+                !catalog.allIds.has(mLower) &&
+                mLower !== 'openrouter/free')
           );
           const isVerifiedWorking =
             verifiedText.some((m) => m.toLowerCase() === mLower) ||
@@ -2338,7 +2374,8 @@ async function fetchOwnerVoiceSamples(pool: Pool, userId: string): Promise<strin
   const seen = new Set<string>();
   const samples: string[] = [];
   for (const r of res.rows) {
-    const clean = r.content.replace(/\s+/g, ' ').trim();
+    if (hasTimestampedLyricOutput(r.content)) continue;
+    const clean = stripLeadingTimestampTags(r.content).replace(/\s+/g, ' ').trim();
     if (!clean || seen.has(clean.toLowerCase())) continue;
     seen.add(clean.toLowerCase());
     samples.push(clean.slice(0, 140));
@@ -2852,10 +2889,20 @@ export async function generateClientAiReply(
 
   const history = histRes.rows
     .reverse()
-    .map((r) => ({
-      role: r.direction === 'inbound' ? ('user' as const) : ('assistant' as const),
-      content: typeof r.content === 'string' ? r.content.trim() : '',
-    }))
+    .map((r) => {
+      let clean = typeof r.content === 'string' ? r.content.trim() : '';
+      if (!clean) return { role: 'user' as const, content: '' };
+      if (hasTimestampedLyricOutput(clean)) {
+        clean = stripLeadingTimestampTags(clean);
+        if (clean.split('\n').length >= 4 && clean.length < 350) clean = '';
+      } else {
+        clean = stripLeadingTimestampTags(clean);
+      }
+      return {
+        role: r.direction === 'inbound' ? ('user' as const) : ('assistant' as const),
+        content: clean,
+      };
+    })
     .filter((m) => m.content.length > 0);
 
   const emotionAnalysis = analyzeEmotionalSubtext(raw, history);
@@ -3110,14 +3157,16 @@ export async function generateClientAiReply(
 
   const failureDetails: string[] = [];
   const ordered = providersRes.rows;
-  const overallDeadline = Date.now() + 38_000;
 
   const executeReplyAttempt = async (
     attemptModality: AiModality,
     attemptMessages: Array<{ role: 'system' | 'user' | 'assistant'; content: unknown }>,
-    attemptFallbackImgMessages: Array<{ role: 'system' | 'user' | 'assistant'; content: unknown }> | null
+    attemptFallbackImgMessages: Array<{ role: 'system' | 'user' | 'assistant'; content: unknown }> | null,
+    attemptBudgetMs: number
   ): Promise<string | null> => {
+    const attemptDeadline = Date.now() + attemptBudgetMs;
     const isMediaAttempt = attemptModality !== 'text';
+    let forceVideoFrameOnly = false;
     const pinnedForAttempt =
       attemptModality === activeModality
         ? activePinnedModel
@@ -3180,7 +3229,7 @@ export async function generateClientAiReply(
       const preProbedVisionKeys = new Set<string>();
 
       for (const p of candidates) {
-        if (Date.now() > overallDeadline) break;
+        if (Date.now() > attemptDeadline) break;
 
         const apiKeys = resolveApiKeyCandidatesForRow(p, ordered);
         if (apiKeys.length === 0) {
@@ -3205,9 +3254,9 @@ export async function generateClientAiReply(
           cfg.response_length === 'concise' ? 320 : cfg.response_length === 'detailed' ? 950 : 600;
 
         for (const apiKey of apiKeys) {
-          if (Date.now() > overallDeadline) break;
+          if (Date.now() > attemptDeadline) break;
 
-          // Fast tiny-image vision pre-probe when handling an image/video frame and no verified vision model is warm
+          // Race tiny-image vision pre-probes for first healthy model (max 2.8s cap instead of waiting 6.5s on slow candidates)
           if (
             p.provider_type === 'openrouter' &&
             (attemptModality === 'image' || (attemptModality === 'video' && Boolean(attemptFallbackImgMessages))) &&
@@ -3217,11 +3266,19 @@ export async function generateClientAiReply(
             preProbedVisionKeys.add(keyFingerprint(apiKey));
             const visionProbePool = getDynamicFreeModelsForModality('image')
               .filter((m) => !isModelCoolingDown(apiKey, m) && !isModelCoolingDown(apiKey, `image:${m}`))
-              .slice(0, 4);
+              .slice(0, 3);
             if (visionProbePool.length > 0) {
-              await Promise.all(
-                visionProbePool.map((m) => probeFastTinyImageModel(chatCompletionsUrl, apiKey, m, 6_500))
-              ).catch(() => {});
+              const firstWinnerPromise = Promise.any(
+                visionProbePool.map(async (m) => {
+                  const pr = await probeFastTinyImageModel(chatCompletionsUrl, apiKey, m, 3_500);
+                  if (!pr.ok) throw new Error(pr.error || 'probe failed');
+                  return pr;
+                })
+              );
+              await Promise.race([
+                firstWinnerPromise.catch(() => null),
+                new Promise((r) => setTimeout(r, 2_800)),
+              ]);
             }
           }
 
@@ -3234,9 +3291,12 @@ export async function generateClientAiReply(
           let keyInvalid = false;
 
           for (let mIdx = 0; mIdx < modelsToTry.length; mIdx += 1) {
-            if (Date.now() > overallDeadline) break;
+            if (Date.now() > attemptDeadline) break;
             const model = modelsToTry[mIdx];
 
+            if (p.provider_type === 'openrouter' && isExcludedNonChatModel(model)) {
+              continue;
+            }
             if (p.provider_type === 'openrouter' && isKeyFreeTierOnly(apiKey) && !isFreeOpenRouterModel(model)) {
               continue;
             }
@@ -3247,13 +3307,16 @@ export async function generateClientAiReply(
             if (triedKeyModelPairs.has(pairKey)) continue;
             triedKeyModelPairs.add(pairKey);
 
-            const remainingMs = overallDeadline - Date.now();
-            if (remainingMs < 2_500) break;
-            const timeoutMs = Math.min(remainingMs, mIdx === 0 ? 18_000 : 13_000);
+            const remainingMs = attemptDeadline - Date.now();
+            if (remainingMs < 2_000) break;
+            const timeoutMs = Math.min(remainingMs, mIdx === 0 ? 11_000 : 8_000);
             const reqT0 = Date.now();
 
             try {
-              let activeMessages = attemptMessages;
+              let activeMessages =
+                attemptModality === 'video' && forceVideoFrameOnly && attemptFallbackImgMessages
+                  ? attemptFallbackImgMessages
+                  : attemptMessages;
               let res = await fetch(chatCompletionsUrl, {
                 method: 'POST',
                 headers: {
@@ -3266,8 +3329,14 @@ export async function generateClientAiReply(
                 signal: AbortSignal.timeout(timeoutMs),
               });
 
-              // If a video model doesn't accept inline video_url data URI, try its vision frame thumbnail if available
-              if (attemptModality === 'video' && (res.status === 400 || res.status === 422) && attemptFallbackImgMessages) {
+              // If a video model rejects inline video_url data URI, switch to fast crisp frame thumbnail immediately
+              if (
+                attemptModality === 'video' &&
+                !forceVideoFrameOnly &&
+                (res.status === 400 || res.status === 413 || res.status === 415 || res.status === 422) &&
+                attemptFallbackImgMessages
+              ) {
+                forceVideoFrameOnly = true;
                 activeMessages = attemptFallbackImgMessages;
                 res = await fetch(chatCompletionsUrl, {
                   method: 'POST',
@@ -3278,7 +3347,7 @@ export async function generateClientAiReply(
                     'X-Title': 'Ultimate Bot',
                   },
                   body: JSON.stringify({ model, messages: activeMessages, max_tokens: desiredMaxTokens }),
-                  signal: AbortSignal.timeout(Math.min(13_000, Math.max(4_000, overallDeadline - Date.now()))),
+                  signal: AbortSignal.timeout(Math.min(9_000, Math.max(3_000, attemptDeadline - Date.now()))),
                 });
               }
 
@@ -3297,7 +3366,7 @@ export async function generateClientAiReply(
                     'X-Title': 'Ultimate Bot',
                   },
                   body: JSON.stringify({ model, messages: textOnlyMessages, max_tokens: desiredMaxTokens }),
-                  signal: AbortSignal.timeout(Math.min(13_000, Math.max(4_000, overallDeadline - Date.now()))),
+                  signal: AbortSignal.timeout(Math.min(9_000, Math.max(3_000, attemptDeadline - Date.now()))),
                 });
               }
 
@@ -3338,6 +3407,15 @@ export async function generateClientAiReply(
                 continue;
               }
 
+              // Reject timestamped song-lyric / subtitle hallucinations (e.g. [0.0:] ... [4.8:] ...)
+              if (hasTimestampedLyricOutput(reply) || (json.model && isExcludedNonChatModel(json.model))) {
+                failureDetails.push(`${p.name}(${model}): rejected lyric/timestamp format`);
+                markModelCooldown(apiKey, model, 60 * 60_000, 'timestamp_lyric_hallucination');
+                continue;
+              }
+              reply = stripLeadingTimestampTags(reply);
+              if (!reply) continue;
+
               if (!isRecapCommand && isSilentModelOutput(reply)) {
                 const retryMessages = [
                   ...(attemptModality === 'text' ? textOnlyMessages : activeMessages),
@@ -3356,15 +3434,15 @@ export async function generateClientAiReply(
                     'X-Title': 'Ultimate Bot',
                   },
                   body: JSON.stringify({ model, messages: retryMessages, max_tokens: Math.min(desiredMaxTokens, 450) }),
-                  signal: AbortSignal.timeout(14_000),
+                  signal: AbortSignal.timeout(9_000),
                 }).catch(() => null);
                 if (retryRes?.ok) {
                   const retryJson = (await retryRes.json().catch(() => null)) as {
                     choices?: Array<{ message?: { content?: unknown }; text?: unknown }>;
                   } | null;
                   const retried = extractChoiceText(retryJson?.choices?.[0]);
-                  if (retried && !isSilentModelOutput(retried)) {
-                    reply = retried;
+                  if (retried && !isSilentModelOutput(retried) && !hasTimestampedLyricOutput(retried)) {
+                    reply = stripLeadingTimestampTags(retried);
                   } else {
                     failureDetails.push(`${p.name}(${model}): empty/suppressed output`);
                     continue;
@@ -3418,6 +3496,9 @@ export async function generateClientAiReply(
               return reply;
             } catch (err) {
               const msg = err instanceof Error ? err.message : String(err);
+              if (attemptModality === 'video' && !forceVideoFrameOnly && attemptFallbackImgMessages) {
+                forceVideoFrameOnly = true;
+              }
               failureDetails.push(`${p.name}(${model}): ${msg.slice(0, 100)}`);
               console.warn(`[Worker AI] Provider ${p.name} (${model}) error:`, msg);
               continue;
@@ -3431,7 +3512,7 @@ export async function generateClientAiReply(
     }
 
     const geminiKey = cleanEnv('GEMINI_API_KEY');
-    if (geminiKey && Date.now() < overallDeadline) {
+    if (geminiKey && Date.now() < attemptDeadline) {
       for (const geminiModel of ['gemini-2.5-flash', 'gemini-2.5-flash-lite', 'gemini-2.0-flash']) {
         try {
           const res = await fetch('https://generativelanguage.googleapis.com/v1beta/openai/chat/completions', {
@@ -3441,7 +3522,7 @@ export async function generateClientAiReply(
               Authorization: `Bearer ${geminiKey}`,
             },
             body: JSON.stringify({ model: geminiModel, messages: attemptMessages, max_tokens: 600 }),
-            signal: AbortSignal.timeout(18_000),
+            signal: AbortSignal.timeout(12_000),
           });
           if (res.ok) {
             const json = (await res.json()) as {
@@ -3481,11 +3562,12 @@ export async function generateClientAiReply(
     return null;
   };
 
-  // Primary attempt using exact active modality (text, image, audio, or video)
-  const primaryReply = await executeReplyAttempt(activeModality, messages, fallbackImageMessages);
+  // Primary attempt using exact active modality (20s multimodal budget so guaranteed Text AI failover always has dedicated budget!)
+  const primaryBudgetMs = activeModality === 'text' ? 24_000 : 19_000;
+  const primaryReply = await executeReplyAttempt(activeModality, messages, fallbackImageMessages, primaryBudgetMs);
   if (primaryReply) return primaryReply;
 
-  // Automatic Multimodal -> Verified Text AI Failover (never fail silently or leak credit errors on photos/voice/video)
+  // Automatic Multimodal -> Verified Text AI Failover (has its own fresh 14s budget so it NEVER dies after a photo/video!)
   if (activeModality !== 'text') {
     const mediaLabel =
       activeModality === 'image' ? 'photo/image' : activeModality === 'audio' ? 'voice note' : 'video clip';
@@ -3506,7 +3588,7 @@ export async function generateClientAiReply(
       ...history,
       { role: 'user' as const, content: mediaContextFallbackPrompt },
     ];
-    const failoverReply = await executeReplyAttempt('text', textFailoverMessages, null);
+    const failoverReply = await executeReplyAttempt('text', textFailoverMessages, null, 14_000);
     if (failoverReply) return failoverReply;
   }
 

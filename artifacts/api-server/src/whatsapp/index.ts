@@ -195,6 +195,8 @@ async function writeHeartbeat(publicUrl: string | null): Promise<void> {
           lastSeenAt: new Date().toISOString(),
           activeSessions: manager.activeSocketCount(),
           connectedSessions: manager.openSocketCount(),
+          openSessionIds: manager.openSessionIds(),
+          connectingSessionIds: manager.connectingSessionIds(),
           keepAliveIntervalMs: keepAlive.intervalMs,
           lastKeepAliveAt: keepAlive.lastSweep?.checkedAt ?? null,
           lastKeepAliveAlive: keepAlive.lastSweep?.alive ?? null,
@@ -1659,19 +1661,30 @@ async function verifyNeonAndRestore(): Promise<void> {
       await ensurePlatformTables(pool);
       await syncEnvAiProviders(pool);
       startAiSelfHealingLoop(pool);
-      // Coordinate rolling-deploy handoff via Neon lease so only one replica opens WhatsApp sockets at a time
-      const leaseDeadline = Date.now() + 24_000;
+      // Coordinate rolling-deploy handoff via Neon lease without stalling boot on stale replicas
       let leaseRes = await acquireOrRenewWorkerLease(pool, getWorkerInstanceId(), 30_000);
-      while (!leaseRes.acquired && !shuttingDown && Date.now() < leaseDeadline) {
-        logger.info(
-          { currentOwner: leaseRes.currentOwner },
-          'Waiting briefly for previous worker replica to yield leader lease'
-        );
-        await new Promise((r) => setTimeout(r, 1500));
-        leaseRes = await acquireOrRenewWorkerLease(pool, getWorkerInstanceId(), 30_000);
+      if (!leaseRes.acquired && !shuttingDown) {
+        const hbRes = await pool
+          .query<{ value: unknown }>(`SELECT value FROM system_settings WHERE key = 'worker_heartbeat' LIMIT 1`)
+          .catch(() => ({ rows: [] as Array<{ value: unknown }> }));
+        const hbObj = parseSettingObj(hbRes.rows[0]?.value);
+        const hbSeenMs = typeof hbObj?.lastSeenAt === 'string' ? Date.parse(hbObj.lastSeenAt) : 0;
+        const ownerStillAlive =
+          Boolean(hbObj?.instanceId && hbObj.instanceId === leaseRes.currentOwner) &&
+          Number.isFinite(hbSeenMs) &&
+          Date.now() - hbSeenMs < 15_000;
+
+        const leaseDeadline = ownerStillAlive ? Date.now() + 6_000 : Date.now();
+        while (!leaseRes.acquired && !shuttingDown && Date.now() < leaseDeadline) {
+          logger.info(
+            { currentOwner: leaseRes.currentOwner },
+            'Waiting briefly for previous worker replica to yield leader lease'
+          );
+          await new Promise((r) => setTimeout(r, 400));
+          leaseRes = await acquireOrRenewWorkerLease(pool, getWorkerInstanceId(), 30_000);
+        }
       }
       if (!leaseRes.acquired && !shuttingDown) {
-        // Persist force-claim in Neon so any lingering prior replica sees the new owner and yields immediately
         await forceClaimWorkerLease(pool, getWorkerInstanceId(), 30_000).catch(() => false);
         workerLeaseHeld = true;
       } else {

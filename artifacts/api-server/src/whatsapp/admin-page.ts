@@ -3356,21 +3356,20 @@ ${sharedPwaScript}
 
     let OPENROUTER_STARTER_MODELS = [
       { name: "OR Free Auto Router", model: "openrouter/free", tier: "free", speedTag: "Free · Auto Router", modalities: ["text", "image", "audio", "video"] },
-      { name: "OR Muse Ember 1.1 Free (Omni)", model: "meta/muse-ember-1.1:free", tier: "free", speedTag: "Free · Text/Img/Audio/Vid", modalities: ["text", "image", "audio", "video"] },
-      { name: "OR Nemotron 3 Nano Omni Free", model: "nvidia/nemotron-3-nano-omni-30b-a3b-reasoning:free", tier: "free", speedTag: "Free · Omni Audio/Img/Vid", modalities: ["text", "image", "audio", "video"] },
       { name: "OR Gemma 4 26B Free (Vision/Video)", model: "google/gemma-4-26b-a4b-it:free", tier: "free", speedTag: "Free · Fast Vision/Video", modalities: ["text", "image", "video"] },
-      { name: "OR Gemma 4 31B Free (Vision/Video)", model: "google/gemma-4-31b-it:free", tier: "free", speedTag: "Free · Smart Vision/Video", modalities: ["text", "image", "video"] },
       { name: "OR Nemotron 3.5 Super VL Free", model: "nvidia/nemotron-3.5-super-vl:free", tier: "free", speedTag: "Free · Super Vision/Video", modalities: ["text", "image", "video"] },
+      { name: "OR Gemma 4 31B Free (Vision/Video)", model: "google/gemma-4-31b-it:free", tier: "free", speedTag: "Free · Smart Vision/Video", modalities: ["text", "image", "video"] },
       { name: "OR Particle 1 Free (Vision)", model: "particle-ai/particle-1:free", tier: "free", speedTag: "Free · Vision + Text", modalities: ["text", "image"] },
       { name: "OR Nemotron 3.5 Lightning Free", model: "nvidia/nemotron-3.5-lightning:free", tier: "free", speedTag: "Free · Ultra-Fast Text", modalities: ["text"] },
+      { name: "OR Nemotron 3 Nano Omni Free", model: "nvidia/nemotron-3-nano-omni-30b-a3b-reasoning:free", tier: "free", speedTag: "Free · Omni Audio/Img/Vid", modalities: ["text", "image", "audio", "video"] },
+      { name: "OR Muse Ember 1.1 Free (Omni)", model: "meta/muse-ember-1.1:free", tier: "free", speedTag: "Free · Text/Img/Audio/Vid", modalities: ["text", "image", "audio", "video"] },
       { name: "OR Nemotron 3 Ultra 550B Free", model: "nvidia/nemotron-3-ultra-550b-a55b:free", tier: "free", speedTag: "Free · Flagship 550B", modalities: ["text"] },
-      { name: "OR Flint Latest Free", model: "recursive/flint-latest:free", tier: "free", speedTag: "Free · Fast Reasoning", modalities: ["text"] },
       { name: "OR Flint v1.1 Free", model: "recursive/flint-v1.1:free", tier: "free", speedTag: "Free · Reasoning", modalities: ["text"] },
-      { name: "OR ScaleDown Toolcall Free", model: "scaledown/toolcall:free", tier: "free", speedTag: "Free · Fast Text", modalities: ["text"] },
       { name: "OR Liquid LFM 3 1.7B Free", model: "liquid/lfm-3-1.7b:free", tier: "free", speedTag: "Free · Instant Lite", modalities: ["text"] },
       { name: "OR Gemini 2.5 Flash (Omni)", model: "google/gemini-2.5-flash", tier: "fast", speedTag: "Fast · Omni", modalities: ["text", "image", "audio", "video"] },
       { name: "OR Gemini 2.5 Flash Lite (Omni)", model: "google/gemini-2.5-flash-lite", tier: "fast", speedTag: "Ultra-Fast · Omni", modalities: ["text", "image", "audio", "video"] },
       { name: "OR GPT-4o Mini (Vision)", model: "openai/gpt-4o-mini", tier: "fast", speedTag: "Fast · Vision", modalities: ["text", "image"] },
+      { name: "OR GPT-4.1 Mini (Vision)", model: "openai/gpt-4.1-mini", tier: "fast", speedTag: "Fast · Vision", modalities: ["text", "image"] },
       { name: "OR GPT-4.1 Nano (Vision)", model: "openai/gpt-4.1-nano", tier: "fast", speedTag: "Ultra-Fast · Vision", modalities: ["text", "image"] },
       { name: "OR Claude 3.5 Haiku (Vision)", model: "anthropic/claude-3.5-haiku", tier: "fast", speedTag: "Fast · Human", modalities: ["text", "image"] },
       { name: "OR DeepSeek V3", model: "deepseek/deepseek-chat-v3-0324", tier: "fast", speedTag: "Fast · Low-Cost", modalities: ["text"] },
@@ -3752,12 +3751,9 @@ ${sharedPwaScript}
         } else if (item.liveSocket) {
           st.className = "state-ok";
           st.textContent = "Connected · Live";
-        } else if (item.status === "connected") {
+        } else if (item.connecting || item.status === "reconnecting" || item.status === "initializing" || item.status === "connected") {
           st.className = "state-warn";
-          st.textContent = "Synced · Restoring";
-        } else if (item.status === "reconnecting" || item.status === "initializing") {
-          st.className = "state-warn";
-          st.textContent = "Reconnecting";
+          st.textContent = item.connecting ? "Restoring socket…" : "Reconnecting…";
         } else {
           st.className = "state-muted";
           st.textContent = String(item.status || "disconnected").replaceAll("_", " ");
@@ -4667,6 +4663,30 @@ ${sharedPwaScript}
           $("kpi-sockets-sub").textContent = data.fleet.connected + " linked · " + data.fleet.attention + " attention · " + data.fleet.total + " total";
           renderFleetTable();
           saveSnapshot({ fleetConnections: fleetConnections.slice(0, 100) });
+          const primaryConn =
+            fleetConnections.find((c) => c.userRole === "admin" && c.phoneNumber) ||
+            fleetConnections.find((c) => c.liveSocket && c.phoneNumber) ||
+            fleetConnections[0];
+          if (primaryConn) {
+            if ($("wa-phone") && !$("wa-phone").value.trim() && primaryConn.phoneNumber) {
+              $("wa-phone").value = primaryConn.phoneNumber;
+            }
+            if (!currentConnection && $("wa-state")) {
+              applyWhatsAppSnapshot({
+                exists: true,
+                status: primaryConn.status,
+                liveSocket: Boolean(primaryConn.liveSocket),
+                connecting: Boolean(primaryConn.connecting),
+                method: primaryConn.method,
+                phoneNumber: primaryConn.phoneNumber,
+                hasSavedSession: Boolean(primaryConn.hasSavedSession),
+                needsAttention: Boolean(primaryConn.needsAttention),
+                lastError: primaryConn.lastError || null,
+                lastConnectedAt: primaryConn.lastConnectedAt || null,
+                lastActivityAt: primaryConn.lastActivityAt || null
+              }, false);
+            }
+          }
         }
         if (data.traffic) {
           const totalMsg = (data.traffic.inbound24h || 0) + (data.traffic.outbound24h || 0);
@@ -4869,7 +4889,14 @@ ${sharedPwaScript}
 
     function applyWhatsAppSnapshot(data, fromCache) {
       currentConnection = data;
-      $("wa-state").textContent = (data.exists ? String(data.status || "disconnected").replaceAll("_", " ") : "No session") + (fromCache ? " (cached)" : "");
+      const stateLabel = !data.exists
+        ? "No session"
+        : data.liveSocket
+          ? "Connected · Live"
+          : data.connecting
+            ? "Restoring socket…"
+            : String(data.status || "disconnected").replaceAll("_", " ");
+      $("wa-state").textContent = stateLabel + (fromCache ? " (cached)" : "");
       $("reconnect-button").classList.toggle("hidden", !data.hasSavedSession);
       $("disconnect-button").classList.toggle("hidden", !data.exists);
       $("connect-button").disabled = Boolean(data.hasSavedSession);
@@ -4880,11 +4907,11 @@ ${sharedPwaScript}
       if (!fromCache && data.qrDataUrl) $("qr-image").src = data.qrDataUrl;
       if (fromCache || (!data.pairingCode && !data.qrDataUrl)) $("qr-image").removeAttribute("src");
 
-      if (data.status === "connected") {
+      if (data.status === "connected" && data.liveSocket !== false) {
         $("pairing-hint").textContent = fromCache
           ? "Last known status: Linked and always-on. Refresh to confirm live state."
           : "WhatsApp is linked and always-on. Incoming messages and !commands run 24/7 even when the phone is offline.";
-      } else if (data.status === "reconnecting" || data.status === "initializing") {
+      } else if (data.connecting || data.status === "reconnecting" || data.status === "initializing" || data.status === "connected") {
         $("pairing-hint").textContent = "WhatsApp session is auto-reconnecting in the background using saved Neon keys.";
       } else if (data.status === "waiting_pairing_code" || data.status === "waiting_qr") {
         $("pairing-hint").textContent = (!fromCache && !data.pairingCode && !data.qrDataUrl)
@@ -5038,8 +5065,12 @@ ${sharedPwaScript}
 
         const tdWa = document.createElement("td");
         const waSpan = document.createElement("span");
-        waSpan.className = u.liveSocket ? "state-ok" : u.waStatus === "connected" ? "state-warn" : "state-muted";
-        waSpan.textContent = u.liveSocket ? "Connected · Live" : String(u.waStatus || "none").replaceAll("_", " ");
+        waSpan.className = u.liveSocket ? "state-ok" : (u.connecting || u.waStatus === "connected" || u.waStatus === "reconnecting") ? "state-warn" : "state-muted";
+        waSpan.textContent = u.liveSocket
+          ? "Connected · Live"
+          : u.connecting
+            ? "Restoring socket…"
+            : String(u.waStatus || "none").replaceAll("_", " ");
         tdWa.append(waSpan);
 
         const tdAct = document.createElement("td");
